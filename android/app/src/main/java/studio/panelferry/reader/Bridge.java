@@ -1,0 +1,55 @@
+package studio.panelferry.reader;
+import android.os.Build;
+import android.webkit.JavascriptInterface;
+import org.json.*;
+public final class Bridge {
+    final ReaderActivity activity;
+    Bridge(ReaderActivity a) { activity = a; }
+    @JavascriptInterface public void open(final String url, final String id, final boolean blockAds) {
+        activity.runOnUiThread(() -> activity.openPublisher(url, id, false, blockAds));
+    }
+    @JavascriptInterface public void preload(final String url,final String id, final boolean blockAds){
+        activity.runOnUiThread(() -> activity.openPublisher(url, id, true, blockAds));
+    }
+    @JavascriptInterface public void stopPreload(final String id){
+        activity.runOnUiThread(new Runnable(){public void run(){if(activity.background&&id.equals(activity.token))activity.closePublisher();}});
+    }
+    @JavascriptInterface public void layout(final String raw) {
+        if (raw.length() > 171000) return;
+        activity.runOnUiThread(() -> {
+            try { activity.website.handle(new JSONObject(raw)); } catch (JSONException ignored) {}
+        });
+    }
+    @JavascriptInterface public void catalog(final String raw){
+        activity.runOnUiThread(new Runnable(){public void run(){try{Catalog.handle(activity,new JSONObject(raw));}catch(JSONException ignored){}}});
+    }
+    @JavascriptInterface public void account(final String raw) {
+        try { activity.accounts.handle(new JSONObject(raw)); } catch (JSONException ignored) {}
+    }
+    @JavascriptInterface public void cloud(final String raw) {
+        activity.runOnUiThread(new Runnable(){public void run(){try{activity.contextTranslation.handle(new JSONObject(raw));}catch(JSONException ignored){}}});
+    }
+    @JavascriptInterface public void vision(final String raw) {
+        try { activity.comicModels.recognize(new JSONObject(raw)); } catch (RuntimeException | JSONException ignored) {}
+    }
+    @JavascriptInterface public void identify(final String raw) {
+        activity.runOnUiThread(() -> {
+            try { activity.comicModels.identify(new JSONObject(raw)); } catch (RuntimeException | JSONException ignored) {}
+        });
+    }
+    @JavascriptInterface public void compact(final String raw) {
+        activity.runOnUiThread(() -> {
+            try { activity.comicModels.translate(new JSONObject(raw)); } catch (RuntimeException | JSONException ignored) {}
+        });
+    }
+    @JavascriptInterface public void translate(final String data) {
+        activity.runOnUiThread(new Runnable() { public void run() {
+            try {
+                JSONObject input = new JSONObject(data);
+                if (Build.VERSION.SDK_INT >= 31) DeviceTranslator.perform(activity, input);
+                else activity.emit("panelDeviceReply", ReaderActivity.message("id", input.getString("id")));
+            } catch (Exception ignored) { }
+        }});
+    }
+}
+

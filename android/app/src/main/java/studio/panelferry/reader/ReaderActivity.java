@@ -1,0 +1,394 @@
+package studio.panelferry.reader;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.os.Build;
+import android.os.Handler;
+import android.net.Uri;
+import android.view.View;
+import android.view.WindowInsets;
+import android.webkit.*;
+import android.widget.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import org.json.*;
+
+/** Trusted bundled reader and a separate, unprivileged browser for publisher pages. */
+public final class ReaderActivity extends Activity {
+    static String HOST = "appassets.androidplatform.net";
+    final ContextTranslation contextTranslation=new ContextTranslation(this);
+    String browserAgent;
+    final Handler handler = new Handler();
+    FrameLayout root;
+    LinearLayout browserPane;
+    WebView reader, browser;
+    String capture, layoutScript, publisherCleaner, token, initialURL;
+    private PublisherBlocklist publisherAds;
+    int generation;
+    boolean background, sourceAds = true;
+
+    static byte[] bytes(InputStream stream, int limit) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        try {
+            int n;
+            while ((n = stream.read(buf)) != -1) {
+                if (n > limit - out.size()) throw new IOException("File exceeds the size limit");
+                out.write(buf, 0, n);
+            }
+        } finally { stream.close(); }
+        return out.toByteArray();
+    }
+    final WebsiteLayout website = new WebsiteLayout(this);
+    final ComicModels comicModels = new ComicModels(this);
+    final AccountBridge accounts = new AccountBridge(this);
+    private android.webkit.ValueCallback<android.net.Uri[]> files;
+    private int fileRequest() { return 483; }
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
+        super.onActivityResult(request,result,data);
+        if(request!=fileRequest()||files==null)return;
+        android.webkit.ValueCallback<android.net.Uri[]> callback=files;
+        files=null;
+        android.net.Uri[] selected=WebChromeClient.FileChooserParams.parseResult(result,data);
+        if(selected!=null)for(android.net.Uri uri:selected)if(!"content".equals(uri.getScheme())){selected=null;break;}
+        callback.onReceiveValue(selected);
+    }
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        requestWindowFeature(1);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().setStatusBarColor(0xfff7f5ed);getWindow().setNavigationBarColor(0xfff7f5ed);
+        root = new FrameLayout(this);
+        root.setBackgroundColor(0xfff7f5ed);
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
+                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                return insets;
+            }
+        });
+        setContentView(root);
+        reader = makeBrowser();
+        browserAgent=reader.getSettings().getUserAgentString();
+        reader.addJavascriptInterface(new Bridge(this), "PanelHost");
+        reader.setWebViewClient(new Assets(this));
+        reader.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onShowFileChooser(WebView view,android.webkit.ValueCallback<android.net.Uri[]> callback,FileChooserParams params) {
+                if(view!=reader)return false;
+                if(files!=null)files.onReceiveValue(null);
+                try{startActivityForResult(params.createIntent(),fileRequest());files=callback;return true;}
+                catch(RuntimeException e){files=null;return false;}
+            }
+        });
+        root.addView(reader);
+        try {
+            capture = new String(bytes(getAssets().open("capture.js"), 160000), StandardCharsets.UTF_8);
+            publisherCleaner = new String(bytes(getAssets().open("publisher-clean.js"), 25000), StandardCharsets.UTF_8);
+            layoutScript = new String(bytes(getAssets().open("publisher-layout.js"), 25000), StandardCharsets.UTF_8);
+            JSONArray ads = new JSONArray(new String(bytes(getAssets().open("publisher-blocklist.json"), 16000), StandardCharsets.UTF_8));
+            java.util.List<String> extraHosts = new java.util.ArrayList<>();
+            for (int i = 0; i < ads.length(); i++) extraHosts.add(ads.getString(i));
+            publisherAds = new PublisherBlocklist(extraHosts, getAssets().open("publisher-network.txt"));
+        }
+        catch (IOException | JSONException e) { throw new IllegalStateException(e); }
+        reader.loadUrl("https://" + HOST + "/index.html");
+    }
+    WebView makeBrowser() {
+        WebView w = new WebView(this);
+        WebSettings settings = w.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        return w;
+    }
+    WebView makePublisherBrowser() {
+        WebView w = makeBrowser();
+        w.getSettings().setSupportMultipleWindows(true);
+        w.setWebChromeClient(new android.webkit.WebChromeClient());
+        return w;
+    }
+    boolean publisherAd(Uri uri) {
+        String path = uri.getEncodedPath();
+        if (uri.getEncodedQuery() != null) path = (path == null ? "/" : path) + "?" + uri.getEncodedQuery();
+        return publisherAds.blocks(uri.getHost(), path);
+    }
+    static boolean https(String raw) {
+        if (raw == null || raw.length() > 8192) return false;
+        try {
+            URI u = new URI(raw);
+            return "https".equalsIgnoreCase(u.getScheme()) && u.getHost() != null && u.getUserInfo() == null
+                    && !HOST.equalsIgnoreCase(u.getHost());
+        } catch (Exception e) { return false; }
+    }
+    /** Reject local, link-local, multicast, benchmark and documentation targets before media fetches. */
+    static URL safeMediaUrl(String raw) throws IOException {
+        if (!https(raw)) throw new IOException();
+        final URI uri;
+        try { uri = new URI(raw); } catch (URISyntaxException e) { throw new IOException(e); }
+        String host = uri.getHost();
+        if (host == null) throw new IOException();
+        String normalized = host.toLowerCase(Locale.ROOT);
+        if (normalized.endsWith(".")) normalized = normalized.substring(0, normalized.length() - 1);
+        if (normalized.equals("localhost") || normalized.endsWith(".localhost")
+                || normalized.endsWith(".local") || normalized.endsWith(".internal")
+                || normalized.endsWith(".home.arpa") || normalized.endsWith(".lan")) throw new IOException();
+        try {
+            for (InetAddress address : InetAddress.getAllByName(host)) {
+                if (privateOrReserved(address)) throw new IOException();
+            }
+        } catch (UnknownHostException e) {
+            throw new IOException(e);
+        }
+        return new URL(uri.toString());
+    }
+    private static boolean privateOrReserved(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()) return true;
+        byte[] bytes = address.getAddress();
+        if (bytes.length == 4) {
+            int a = bytes[0] & 255, b = bytes[1] & 255, c = bytes[2] & 255;
+            return a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127)
+                    || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31)
+                    || (a == 192 && (b == 0 || b == 168)) || (a == 198 && (b == 18 || b == 19))
+                    || (a == 198 && b == 51 && c == 100) || (a == 203 && b == 0 && c == 113)
+                    || a >= 224;
+        }
+        return (bytes[0] & 0xff) == 0xff || (bytes[0] & 0xfe) == 0xfc
+                || (bytes[0] & 0xff) == 0x20 && (bytes[1] & 0xff) == 0x01
+                        && (bytes[2] & 0xff) == 0x0d && (bytes[3] & 0xff) == 0xb8;
+    }
+    static JSONObject message(String key, Object value) {
+        JSONObject o = new JSONObject();
+        try { o.put(key, value); } catch (JSONException e) { throw new IllegalArgumentException(e); }
+        return o;
+    }
+    void emit(String name, JSONObject payload) {
+        if(reader==null||isDestroyed())return;
+        String js = "window." + name + " && window." + name + "(JSON.parse(" + JSONObject.quote(payload.toString()) + "));";
+        reader.evaluateJavascript(js, null);
+    }
+    void openPublisher(String url,String id,boolean behind,boolean blockAds) {
+        closePublisher();
+        if (!behind) website.discardRetained();
+        background=behind;
+        sourceAds=blockAds;
+        token = id;
+        initialURL = url;
+        if (!https(url)) { finishCapture(message("error", "Choose a public HTTPS website or image.")); return; }
+        browserPane = new LinearLayout(this);
+        browserPane.setOrientation(LinearLayout.VERTICAL);
+        browserPane.setBackgroundColor(0xffffffff);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(17);
+        Button cancel = new Button(this);
+        cancel.setText("Cancel");
+        cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finishCapture(message("cancelled", true)); }});
+        TextView address = new TextView(this);
+        address.setText(Uri.parse(url).getHost());
+        address.setGravity(17);
+        address.setSingleLine(true);
+        Button scan = new Button(this);
+        scan.setText("Read page");
+        scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { startScan(++generation); }});
+        bar.addView(cancel);
+        bar.addView(address, new LinearLayout.LayoutParams(0, -2, 1f));
+        bar.addView(scan);
+        browserPane.addView(bar);
+        browser = makePublisherBrowser();
+        browser.setWebViewClient(new Publisher(this, blockAds));
+        browserPane.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1f));
+        if(behind){browserPane.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);root.addView(browserPane,0);}else root.addView(browserPane);
+        browser.loadUrl(url);
+    }
+    void scanSoon() {
+        final int current = ++generation;
+        handler.postDelayed(new Runnable() { public void run() { startScan(current); }}, 700);
+    }
+    void startScan(int current) {
+        if (current != generation || browser == null) return;
+        browser.evaluateJavascript((sourceAds ? publisherCleaner + "\n" : "") + layoutScript + "\n" + capture, null);
+        poll(current, 0);
+    }
+    void poll(final int current, final int count) {
+        if (browser == null || current != generation) return;
+        if (count > 50) { finishCapture(message("error", "This site did not finish opening. Try a chapter or a direct image link.")); return; }
+        browser.evaluateJavascript("window.__panelFerryScan && window.__panelFerryScan.ready ? JSON.stringify(window.__panelFerryScan) : null",
+            new ValueCallback<String>() { public void onReceiveValue(String result) {
+                if (current != generation || browser == null) return;
+                try {
+                    Object raw = new JSONTokener(result).nextValue();
+                    if (raw instanceof String) {
+                        JSONObject out = new JSONObject((String)raw);
+                        if (out.has("error")) { finishCapture(message("error", out.getString("error"))); return; }
+                        JSONObject doc = out.getJSONObject("value");
+                        doc.put("url", browser.getUrl());
+                        if (sourceAds) {
+                            JSONArray items = doc.getJSONArray("items"), kept = new JSONArray();
+                            for (int i = 0; i < items.length(); i++) {
+                                JSONObject item = items.getJSONObject(i);
+                                if (!"image".equals(item.optString("type")) || !publisherAd(Uri.parse(item.optString("src")))) kept.put(item);
+                            }
+                            doc.put("items", kept);
+                        }
+                        finishCapture(message("snapshot", doc));
+                        return;
+                    }
+                } catch (Exception e) { finishCapture(message("error", "The website could not be read.")); return; }
+                handler.postDelayed(new Runnable() { public void run() { poll(current, count+1); }}, 300);
+            }});
+    }
+    void finishCapture(JSONObject result) {
+        try { result.put("token", token); } catch (JSONException ignored) { }
+        if (!background && browser != null && result.has("snapshot")) {
+            website.retain(detachPublisher(), sourceAds);
+        } else closePublisher();
+        emit("panelCaptured", result);
+    }
+    private WebView detachPublisher() {
+        ++generation;
+        background = false;
+        WebView previous = browser;
+        browser = null;
+        if (previous != null) {
+            browserPane.removeView(previous);
+            root.removeView(browserPane);
+            browserPane = null;
+        }
+        return previous;
+    }
+    void closePublisher() {
+        WebView previous = detachPublisher();
+        if (previous != null) {
+            previous.setWebViewClient(new WebViewClient());
+            previous.stopLoading();
+            previous.destroy();
+        }
+    }
+    void rendererClosed(WebView lost) {
+        if(lost==browser){
+            ++generation;browser=null;
+            browserPane.removeView(lost);root.removeView(browserPane);browserPane=null;lost.destroy();
+            JSONObject reply=message("error","The website closed during import. Reopen its link to resume.");
+            try{reply.put("token",token);}catch(JSONException ignored){}
+            emit("panelCaptured",reply);
+        }else if(lost==reader){
+            reader=null;root.removeView(lost);lost.destroy();
+            if(!isDestroyed())recreate();
+        }
+    }
+    @Override public void onBackPressed() {
+        if (website.close(null)) return;
+        if (browser != null && !background) { finishCapture(message("cancelled", true)); return; }
+        reader.evaluateJavascript("window.ferryBack && window.ferryBack()", new ValueCallback<String>() {
+            public void onReceiveValue(String v) { if (!"true".equals(v)) finish(); }
+        });
+    }
+    @Override public void onDestroy() {
+        website.close(null);
+        website.discardRetained();
+        comicModels.close();
+        accounts.close();
+        contextTranslation.close();
+        closePublisher();
+        handler.removeCallbacksAndMessages(null);
+        if(reader!=null){reader.removeJavascriptInterface("PanelHost");reader.destroy();reader=null;}
+        super.onDestroy();
+    }
+}
+
+class PublisherSafeClient extends WebViewClient {
+    final ReaderActivity activity;
+    final boolean blockAds;
+    PublisherSafeClient(ReaderActivity activity, boolean blockAds) { this.activity = activity; this.blockAds = blockAds; }
+    @Override public void onPageCommitVisible(WebView w, String url) {
+        if (blockAds && ReaderActivity.https(url)) w.evaluateJavascript(activity.publisherCleaner, null);
+    }
+    @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest req) {
+        return !ReaderActivity.https(req.getUrl().toString()) || blockAds && activity.publisherAd(req.getUrl());
+    }
+    @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest req) {
+        if (!blockAds || !activity.publisherAd(req.getUrl())) return null;
+        return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content",
+            java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+    }
+}
+
+final class Publisher extends PublisherSafeClient {
+    Publisher(ReaderActivity a, boolean blockAds) { super(a, blockAds); }
+    @Override public boolean onRenderProcessGone(WebView w, RenderProcessGoneDetail detail) { activity.rendererClosed(w);return true; }
+    @Override public void onPageStarted(WebView w, String u, android.graphics.Bitmap icon) { activity.generation++; }
+    @Override public void onPageFinished(WebView w, String u) { if (w == activity.browser) activity.scanSoon(); }
+    @Override public void onReceivedError(WebView w, WebResourceRequest req, WebResourceError err) {
+        if (req.isForMainFrame() && w == activity.browser)
+            activity.finishCapture(ReaderActivity.message("error", "The website could not be opened. Check the link and connection."));
+    }
+}
+
+final class Assets extends WebViewClient {
+    final ReaderActivity activity;
+    Assets(ReaderActivity a) { activity = a; }
+    static String mime(String path) {
+        if (path.endsWith(".js")) return "application/javascript";
+        if (path.endsWith(".css")) return "text/css";
+        if (path.endsWith(".html")) return "text/html";
+        if (path.endsWith(".png")) return "image/png";
+        if (path.endsWith(".webp")) return "image/webp";
+        if (path.endsWith(".wasm")) return "application/wasm";
+        if (path.endsWith(".json")) return "application/json";
+        return "application/octet-stream";
+    }
+    @Override public boolean onRenderProcessGone(WebView w, RenderProcessGoneDetail detail) { activity.rendererClosed(w);return true; }
+    @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) { return true; }
+    @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {
+        Uri uri = r.getUrl();
+        if (!ReaderActivity.HOST.equals(uri.getHost()) || !"https".equals(uri.getScheme())) return null;
+        String path = uri.getPath();
+        try {
+            if ("/media".equals(path)) return image(uri.getQueryParameter("url"), uri.getQueryParameter("page"));
+            if (path == null || path.contains("..") || path.contains("\\") || !path.startsWith("/")) throw new IOException();
+            return new WebResourceResponse(mime(path), null, activity.getAssets().open(path.substring(1)));
+        } catch (Exception e) {
+            return new WebResourceResponse("text/plain", "UTF-8", 404, "Unavailable", new java.util.HashMap<String,String>(), new ByteArrayInputStream(new byte[0]));
+        }
+    }
+    WebResourceResponse image(String raw, String page) throws IOException {
+        if (!ReaderActivity.https(raw) || !ReaderActivity.https(page)) throw new IOException();
+        URL source = new URL(page);
+        URL url = ReaderActivity.safeMediaUrl(raw);
+        for (int hop=0; hop<5; hop++) {
+            url = ReaderActivity.safeMediaUrl(url.toString());
+            HttpURLConnection c = (HttpURLConnection)url.openConnection();
+            try {
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(12000);
+                c.setReadTimeout(22000);
+                if(activity.browserAgent!=null)c.setRequestProperty("User-Agent",activity.browserAgent);
+                c.setRequestProperty("Accept", "image/avif,image/webp,image/*");
+                c.setRequestProperty("Referer", "https://" + source.getAuthority() + "/");
+                if (source.getHost().equalsIgnoreCase(url.getHost())) {
+                    String cookies = android.webkit.CookieManager.getInstance().getCookie(url.toString());
+                    if (cookies != null) c.setRequestProperty("Cookie",cookies);
+                }
+                int status = c.getResponseCode();
+                if (status >= 300 && status < 400) {
+                    String location=c.getHeaderField("Location");
+                    if (location==null) throw new IOException();
+                    url=new URL(url, location);
+                    continue;
+                }
+                if (status != 200 || c.getContentLength() > 20*1024*1024) throw new IOException();
+                byte[] data=ReaderActivity.bytes(c.getInputStream(),20*1024*1024);
+                String kind=c.getContentType();
+                if(kind==null) kind="application/octet-stream";
+                return new WebResourceResponse(kind.split(";")[0], null, new ByteArrayInputStream(data));
+            } finally { c.disconnect(); }
+        }
+        throw new IOException();
+    }
+}
