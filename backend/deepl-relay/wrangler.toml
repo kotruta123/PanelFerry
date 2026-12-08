@@ -1,0 +1,17 @@
+name = "panelferry-deepl-relay"
+main = "index.mjs"
+compatibility_date = "2026-12-07"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT = "panel-ferry"
+TOTAL_CHARACTERS = "900000"
+DAILY_CHARACTERS = "6000"
+
+[[durable_objects.bindings]]
+name = "QUOTA"
+class_name = "TranslationQuota"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TranslationQuota"]
