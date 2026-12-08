@@ -400,7 +400,9 @@
   }
   function failOpen(e) {
     change("error");notice=e.message;
-    main.innerHTML='<section class="single">'+back("home","Reader")+'<h1>Page unavailable</h1><p class="lede">'+esc(notice)+'</p>'+action(libraryContext?"library":"home",libraryContext?"Back to library":"Try another link",libraryContext?"shelf":"link")+'</section>';
+    main.innerHTML='<section class="single">'+back("home","Reader")+'<h1>Page unavailable</h1><p class="lede">'+esc(notice)+'</p><div class="actions">'+
+      action(libraryContext?"library":"home",libraryContext?"Back to library":"Try another link",libraryContext?"shelf":"link")+
+      action("importFiles","Import images or CBZ","image")+'</div></section>';
   }
   async function openLink(raw,chapter=null){
     let url;try{url=safeUrl(raw);}catch(e){const el=$("#formerror");if(el)el.textContent=e.message;else toast(e.message);return;}

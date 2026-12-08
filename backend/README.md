@@ -1,6 +1,6 @@
 # Panel Ferry Firebase backend
 
-The production project is Panel Ferry, project ID panel-ferry. It uses Firebase Spark with email and password authentication and a Standard Cloud Firestore database in europe-west1 (Belgium). The app uses the Firebase Web client identifier for REST requests over HTTPS. The backend has no custom server process, paid services, analytics integration, or billing account. On-device OCR and translation continue offline after any needed model downloads.
+The production project is Panel Ferry, project ID panel-ferry. It uses Firebase Spark with email and password authentication and a Standard Cloud Firestore database in europe-west1 (Belgium). The app uses the Firebase Web client identifier for REST requests over HTTPS. Firebase has no custom server process, paid services, analytics integration, or billing account. The optional publisher import and contextual AI Workers use Cloudflare Workers Free with daily quotas. On-device OCR and translation continue offline after any needed model downloads.
 
 ## Data model
 

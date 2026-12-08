@@ -12,7 +12,7 @@ The browser never activates imported publisher scripts, frames, or popups. The a
 
 ## Cloud configuration
 
-Set the following repository variables under **Settings → Secrets and variables → Actions → Variables**. Each value is the HTTPS origin of an authorized Worker. The Pages workflow will pick them up on a new run. Native packaging uses the public endpoints in `reader/web-config.js` and needs a new app build when those change.
+The Pages build uses the deployed public Worker origins in `reader/web-config.js` by default. To use different Workers, set the following repository variables under **Settings → Secrets and variables → Actions → Variables**. Each value is the HTTPS origin of an authorized Worker. The Pages workflow will pick them up on a new run. Native packaging uses the public endpoints in `reader/web-config.js` and needs a new app build when those change.
 
 | Variable | Service |
 | --- | --- |

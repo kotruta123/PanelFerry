@@ -6,15 +6,22 @@ import {createHash} from "node:crypto";
 const root=fileURLToPath(new URL("..",import.meta.url));
 const destination=path.join(root,"outputs","pages");
 const reader=path.join(root,"reader");
-function origin(name){
-  const setting=process.env[name]?.trim();
+function origin(name,value=process.env[name]){
+  const setting=value?.trim();
   if(!setting)return "";
   const url=new URL(setting);
   if(url.protocol!=="https:"||url.username||url.password||url.port||url.pathname!=="/"||url.search||url.hash)
     throw Error(name+" must be a bare HTTPS origin.");
   return url.origin;
 }
-const config={importOrigin:origin("PANELFERRY_IMPORT_ORIGIN"),aiOrigin:origin("PANELFERRY_AI_ORIGIN")};
+const configScript=await fs.readFile(path.join(reader,"web-config.js"),"utf8");
+const configMatch=/Object\.freeze\((\{[\s\S]*?\})\)/.exec(configScript);
+if(!configMatch)throw Error("reader/web-config.js does not contain a valid deployment config.");
+const defaults=JSON.parse(configMatch[1]);
+const config={
+  importOrigin:origin("PANELFERRY_IMPORT_ORIGIN",process.env.PANELFERRY_IMPORT_ORIGIN?.trim()||defaults.importOrigin),
+  aiOrigin:origin("PANELFERRY_AI_ORIGIN",process.env.PANELFERRY_AI_ORIGIN?.trim()||defaults.aiOrigin)
+};
 await fs.mkdir(destination,{recursive:true});
 await fs.cp(reader,destination,{recursive:true});
 await fs.cp(path.join(root,"web","fixtures"),path.join(destination,"fixtures"),{recursive:true});

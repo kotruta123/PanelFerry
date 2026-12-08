@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.9.0 (build 13) is a free testing build. The APK is debug-signed and the Android App Bundle is unsigned. Build and verify a release package with the original Android signing identity before installing over an existing release or uploading to Google Play. Keep a copy of the old installation on your device while testing on an emulator or a separate phone.
+Panel Ferry 2.10.0 (build 14) is a free testing build. The APK is debug-signed and the Android App Bundle is unsigned. Build and verify a release package with the original Android signing identity before installing over an existing release or uploading to Google Play. Keep a copy of the old installation on your device while testing on an emulator or a separate phone.
 
 ## Google Play
 
@@ -26,6 +26,12 @@ Panel Ferry 2.9.0 (build 13) is a free testing build. The APK is debug-signed an
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
 
+## 2.10.0 release notes
+
+- Add opt-in contextual AI translation through Cloudflare Workers AI with verified-account access, per-reader and service-wide daily limits, and on-device fallback.
+- Automatically retry unknown-language browser OCR with Japanese and Simplified Chinese models when the initial scan finds no text.
+- Offer image and CBZ import directly from the unavailable-page screen when a publisher blocks browser imports.
+
 ## 2.9.0 release notes
 
 - Retry missing text lines in Korean speech bubbles and keep the original lettering visible when a complete repair is unavailable.
@@ -38,7 +44,7 @@ Panel Ferry 2.9.0 (build 13) is a free testing build. The APK is debug-signed an
 
 **Panel Ferry**
 
-Translate websites, manga and webtoons as you read. Paste a link or pick a series from the Library, select a language and start reading as translated dialogue appears. Follow series for new chapter updates or import your own comic images. Switch between captions and original artwork, compare translations, correct a line and save chapters offline. Some language pairs require a model download or an optional DeepL account.
+Translate websites, manga and webtoons as you read. Paste a link or pick a series from the Library, select a language and start reading as translated dialogue appears. Follow series for new chapter updates or import your own comic images. Switch between captions and original artwork, compare translations, correct a line and save chapters offline. Verified accounts can opt into limited free contextual translation. Some language pairs require a model download or an optional DeepL account.
 
 ## Future paid products
 

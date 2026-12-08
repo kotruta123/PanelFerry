@@ -543,9 +543,14 @@
                     if(candidate.some(r=>r.lang==="ko")){
                       evidence.push(...(candidate.evidence||[]));uncertain.push(...(candidate.uncertain||[]));
                     }
-                    if(!p.regions.length&&probes<=2&&device.nativeOCR&&p.height<p.width*1.8){
+                    if(!p.regions.length&&probes<=2&&p.height<p.width*1.8){
                       const candidate=await recognize(img,"ja",false,false).catch(()=>[]);
                       p.regions=candidate.filter(row=>row.lang==="ja"&&row.confidence>=.72&&/[\u3040-\u30ff]/u.test(row.text));
+                      if(!p.regions.length){
+                        const candidate=await recognize(img,"zh",false,false).catch(()=>[]);
+                        p.regions=candidate.filter(row=>row.lang==="zh"&&row.confidence>=.72&&
+                          /\p{Script=Han}{2}/u.test(row.text)&&!/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(row.text));
+                      }
                     }
                   }
                   p.ocrReview=checkLineCoverage(p.regions,evidence,uncertain);

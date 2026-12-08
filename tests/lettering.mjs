@@ -119,6 +119,13 @@ const recognition={data:{blocks:[{paragraphs:[{lines:[{text:"스, 슬아…",con
 const settings={artLanguage:"ko"};
 const page={local:true,url:"https://fixture.invalid/chapter/7",lang:"en",items:[{type:"image",localImage:"balloon"}]};
 let tookPortable=0,nativeCalls=0;
+const indexedDB={open(){
+  const request={result:{createObjectStore(){},transaction(){
+    const transaction={objectStore:()=>({get:()=>({result:undefined}),put:()=>({result:undefined})})};
+    queueMicrotask(()=>transaction.oncomplete?.());return transaction;
+  }}};
+  queueMicrotask(()=>request.onupgradeneeded?.());queueMicrotask(()=>request.onsuccess?.());return request;
+}};
 const fullCanvas=()=>({getContext:()=>({
   drawImage(){},fillRect(){},getImageData:()=>({data:artwork}),
   createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}
@@ -127,7 +134,7 @@ const scanEnv=vm.createContext({TextEncoder,URL,AbortController,crypto:globalThi
   document:{baseURI:page.url,createElement:fullCanvas},
   setTimeout:(fn,ms)=>ms===45000?setTimeout(fn,ms).unref():setTimeout(fn,ms),clearTimeout,
   Image:class{complete=true;naturalWidth=width;naturalHeight=height;},
-  indexedDB:{open:()=>({})},FerryImports:{validKey:()=>true},FerryData:{read:async()=>[],write:async()=>{}},
+  indexedDB,FerryImports:{validKey:()=>true},FerryData:{read:async()=>[],write:async()=>{}},
   fetch:async()=>({ok:true,arrayBuffer:async()=>new ArrayBuffer(120000)}),
   Tesseract:{createWorker:async()=>({
     setParameters:async()=>{},recognize:async(_,options)=>{
@@ -155,6 +162,37 @@ const missedBoth=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{nativ
   settings,{localBlob:()=>sourceBlob});
 assert.ok(missedBoth.items[0].ocrReview,"An empty native result cannot certify a panel with unrecognized multiline lettering.");
 assert.equal(missedBoth.items[0].regions[0].text,"스, 슬아…");
+
+const fallbackModels=[],createWorker=scanEnv.Tesseract.createWorker;
+let automaticScript="ja";
+scanEnv.Tesseract.createWorker=async models=>{
+  const codes=models.map(model=>model.code);fallbackModels.push(codes);
+  return {setParameters:async()=>{},recognize:async()=>({data:{blocks:
+    automaticScript==="ja"&&codes.includes("jpn")?[{paragraphs:[{lines:[{
+      text:"こんにちは",confidence:96,bbox:{x0:100,y0:25,x1:300,y1:75}
+    }]}]}]:automaticScript==="zh"&&codes.includes("chi_sim")?[{paragraphs:[{lines:[{
+      text:"汉字测试",confidence:96,bbox:{x0:100,y0:25,x1:300,y1:75}
+    }]}]}]:[]
+  }}),terminate(){}};
+};
+const unknownSnapshot={local:true,url:"https://fixture.invalid/unknown-chapter/",items:[
+  {type:"image",localImage:"unknown-panel"}
+]};
+const unknownPage=scanEnv.FerryLanguage.describe(unknownSnapshot);
+assert.equal(unknownPage.lang,"und");
+const automaticJapanese=await scanEnv.FerryLanguage.analyze(unknownSnapshot,()=>{},()=>true,{nativeOCR:false},{},
+  {page:unknownPage,localBlob:()=>sourceBlob});
+assert.ok(fallbackModels.some(codes=>codes.includes("jpn")),"A browser without native OCR probes Japanese when the initial script-neutral pass finds no text.");
+assert.ok(automaticJapanese.items[0].regions.some(region=>region.lang==="ja"&&region.text.includes("こんにちは")),
+  "Japanese kana OCR is retained as an automatic browser-recognition result.");
+automaticScript="zh";
+const chineseSnapshot={...unknownSnapshot,url:"https://fixture.invalid/unknown-chapter-2/"};
+const automaticChinese=await scanEnv.FerryLanguage.analyze(chineseSnapshot,()=>{},()=>true,{nativeOCR:false},{},
+  {page:scanEnv.FerryLanguage.describe(chineseSnapshot),localBlob:()=>sourceBlob});
+assert.ok(fallbackModels.some(codes=>codes.includes("chi_sim")),"An unclassified browser scan also probes simplified Chinese when Japanese kana is absent.");
+assert.ok(automaticChinese.items[0].regions.some(region=>region.lang==="zh"&&region.text.includes("汉字测试")),
+  "Chinese Han OCR is retained as an automatic browser-recognition result.");
+scanEnv.Tesseract.createWorker=createWorker;
 
 let current=true;
 const cancelled=scanEnv.FerryLanguage.describe(page,settings);

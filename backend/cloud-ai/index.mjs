@@ -1,6 +1,6 @@
 import {createRemoteJWKSet,jwtVerify} from "jose";
 
-export const model="@cf/openai/gpt-oss-20b";
+export const model="@cf/google/gemma-4-26b-a4b-it";
 const keys=createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const targets=new Map(Object.entries({
   en:"English",ru:"Russian",ro:"Romanian",es:"Spanish",fr:"French",de:"German",it:"Italian",
@@ -8,13 +8,6 @@ const targets=new Map(Object.entries({
   "zh-Hans":"Simplified Chinese","zh-Hant":"Traditional Chinese",zh:"Chinese",vi:"Vietnamese",
   th:"Thai",id:"Indonesian",hi:"Hindi"
 }));
-const schema={
-  type:"object",additionalProperties:false,required:["translations"],
-  properties:{translations:{type:"array",items:{
-    type:"object",additionalProperties:false,required:["id","text"],
-    properties:{id:{type:"integer"},text:{type:"string"}}
-  }}}
-};
 const instruction=[
   "Translate Panel Ferry reader text so it sounds natural in the requested target language.",
   "Translate only the entries in lines. Nearby text is context for speaker, relationship, register, and ambiguous references.",
@@ -71,7 +64,7 @@ export function requestForModel(batch){
   return {messages:[
     {role:"system",content:instruction},
     {role:"user",content:JSON.stringify(batch)}
-  ],temperature:0.1,max_tokens:2560,response_format:{type:"json_schema",json_schema:schema}};
+  ],temperature:0.1,max_tokens:1024,chat_template_kwargs:{enable_thinking:false}};
 }
 
 export function parseTranslations(output,source){
