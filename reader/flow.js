@@ -1,0 +1,122 @@
+/* One OCR lane and one translation lane. Each finished section is published and saved independently. */
+const FerryFlow=(()=>{
+  async function create(snapshot,scanOptions,events,saved,initialBlobs={}){
+    const doc=FerryLanguage.describe(snapshot,scanOptions),token=saved?.token||("chapter-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9));
+    if(saved&&saved.recognition!==doc.recognition)saved={...saved,titleDone:false,translatedTitle:"",engines:[]};
+    const keys=doc.items.map((_,i)=>token+"/"+i),dirty=new Map(),engines=new Set(saved?.engines||[]),images=new Map();
+    let target=saved?.target||"",options=saved?.options||{},override=saved?.override||"",priority=saved?.priority??0;
+    let running=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",complete=false,bytes=0;
+    let firstArtwork=false;
+    let writes=Promise.resolve(),timer=null,revision=0,disposed=false;
+    if(saved){
+      if(saved.recognition===doc.recognition){
+        const rows=await FerryData.read("session",keys);rows.forEach((v,i)=>{if(v)doc.items[i]=v;});
+      }else await FerryData.write("session",keys.map(k=>[k,null]));
+      doc.translatedTitle=saved.translatedTitle||"";doc.sourceRevision=saved.sourceRevision||"";
+      doc.engine=(saved.engines||[]).join(" · ");doc.target=target;doc.sourceOverride=override;
+      firstArtwork=doc.items.some(item=>item.type==="image"&&item.outputTarget===target&&item.regions?.length);
+      for(const it of doc.items)if(it.type==="image"&&it.ocr==="ready")for(const r of it.regions){if(r.lang&&r.lang!=="und"&&!doc.languages.includes(r.lang))doc.languages.push(r.lang);}
+    }
+    const state=i=>{
+      const it=doc.items[i];
+      if(it.ocr==="failed")return "failed";
+      if(it.promotion)return "skipped";
+      if(it.ocr==="pending")return "scan";
+      if(!target||it.outputTarget!==target)return "translate";
+      return it.translationIssue||it.ocrReview?"partial":"ready";
+    };
+    function getStatus(){
+      let ready=0,scanned=0,failed=0,partial=0,panels=0,skipped=0,issue="";
+      doc.items.forEach((it,i)=>{
+        const status=state(i);
+        if(status==="ready")ready++;
+        if(status==="skipped")skipped++;
+        if(status==="partial"){partial++;issue||=it.translationIssue||(it.ocrReview?"Some speech bubbles need another scan.":"");}
+        if(it.type==="image"){panels++;if(it.ocr!=="pending")scanned++;if(it.ocr==="failed")failed++;}
+      });
+      return {ready,scanned,panels,failed,partial,issue,total:doc.items.length-skipped,running,error,complete,target,priority};
+    }
+    function flush(){
+      clearTimeout(timer);timer=null;if(dirty.size){const rows=[...dirty];dirty.clear();writes=writes.catch(()=>{}).then(()=>FerryData.write("session",rows));}return writes;
+    }
+    function saveItem(i){const it=doc.items[i];dirty.set(keys[i],{...it,regions:it.regions?.map(r=>({...r}))});if(!timer)timer=setTimeout(flush,100);}
+    function changed(i){saveItem(i);events.item?.(i);events.status?.();}
+    function header(){return {stage:"live",token,snapshot,scanOptions,recognition:doc.recognition,target,options,override,priority,titleDone,translatedTitle:doc.translatedTitle||"",sourceRevision:doc.sourceRevision||"",engines:[...engines]};}
+    const valid=stamp=>!disposed&&running&&pass===stamp;
+    function saveBlob(i,blob){if(blob.size>12*1048576)return;if(images.has(i)){bytes-=images.get(i).size;images.delete(i);}images.set(i,blob);bytes+=blob.size;while(bytes>18*1048576||images.size>6){const k=images.keys().next().value;bytes-=images.get(k).size;images.delete(k);}}
+    async function recognize(stamp){
+      if(recognizing||!valid(stamp))return;recognizing=true;
+      try{await FerryLanguage.analyze(snapshot,()=>{},()=>valid(stamp),FerryDevice,scanOptions,{page:doc,priority:()=>priority,
+        onCancel:cb=>scanCancel=cb,localBlob:it=>initialBlobs[it.src],blob:saveBlob,ready:i=>{if(valid(stamp)){changed(i);pump(stamp);}}});
+      }catch(e){if(valid(stamp)){error=e.message;events.status?.();}}
+      finally{if(pass===stamp){recognizing=false;scanCancel=null;events.status?.();pump(stamp);}}
+    }
+    function ordered(){return doc.items.map((_,i)=>i).sort((a,b)=>(a<priority)-(b<priority)||a-b);}
+    async function pump(stamp){
+      if(!valid(stamp)||!target||translating||error||complete)return;translating=true;
+      try{
+        while(valid(stamp)&&!error){
+          const ids=ordered().filter(i=>state(i)==="translate");
+          const openingPanel=doc.comic&&!firstArtwork?ids.find(i=>doc.items[i].type==="image"&&doc.items[i].regions?.length):undefined;
+          if(doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined)break;
+          const selected=openingPanel!==undefined?[openingPanel]:ids.slice(0,titleDone?8:2);
+          const fallback=override||doc.lang;
+          const includeTitle=openingPanel===undefined&&!titleDone&&!!fallback&&fallback!=="und";
+          const emptyImages=selected.filter(i=>doc.items[i].type==="image"&&!doc.items[i].regions.length);
+          if(emptyImages.length){emptyImages.forEach(i=>{doc.items[i].outputTarget=target;changed(i);});continue;}
+          if(!selected.length&&(!includeTitle||!fallback||fallback==="und")){
+            if(recognizing||doc.items.some(it=>it.ocr==="pending"))break;
+            titleDone=true;doc.translatedTitle=doc.translatedTitle||doc.title;break;
+          }
+          const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
+          const first=selected.length?Math.min(...selected):0,last=selected.length?Math.max(...selected):0;
+          const neighbors=[...doc.items.slice(Math.max(0,first-2),first),...doc.items.slice(last+1,last+3)].flatMap(it=>it.type==="text"?[it]:it.regions||[]).map(r=>({lang:r.lang,text:r.text}));
+          const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{if(valid(stamp))events.phase?.(p,d,t);},events.packs,()=>valid(stamp),{...options,neighbors});
+          if(!valid(stamp))return;
+          if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}
+          if(!result.engine.startsWith("Page is already"))engines.add(result.engine);
+          doc.engine=[...engines].join(" · ")||"Original language";doc.target=target;
+          selected.forEach((i,j)=>{
+            const dest=doc.items[i],out=result.items[j];dest.outputTarget=target;
+            if(dest.type==="text"){dest.translated=out.translated;dest.translationIssue=out.translationIssue||"";}
+            else{
+              dest.regions=out.regions.map((r,k)=>dest.regions[k]?.edited?dest.regions[k]:r);
+              dest.translationIssue=dest.regions.find(r=>r.translationIssue)?.translationIssue||"";
+              firstArtwork||=dest.regions.some(r=>r.translated&&!r.translationIssue);
+            }changed(i);
+          });
+          await new Promise(ok=>setTimeout(ok,0));
+        }
+      }catch(e){if(valid(stamp)){error=e.message;events.status?.();}}
+      finally{if(pass===stamp){translating=false;events.status?.();
+        if(valid(stamp)&&!error&&titleDone&&!recognizing&&doc.items.every((_,i)=>["ready","failed","partial","skipped"].includes(state(i)))){
+          complete=true;events.status?.();await flush();if(valid(stamp))await events.finished?.();
+        }
+      }}
+    }
+    function start(){
+      if(disposed)return;running=true;error="";const stamp=pass;
+      if(doc.items.some(it=>it.ocr==="pending"))recognize(stamp);
+      pump(stamp);events.status?.();
+    }
+    function pause(){running=false;pass++;recognizing=false;translating=false;scanCancel?.();scanCancel=null;FerryDevice.cancel();flush();events.status?.();}
+    function select(to,source,settings){
+      if(target&&(to!==target||source!==override||JSON.stringify(settings)!==JSON.stringify(options))){pause();for(const [i,it] of doc.items.entries()){delete it.outputTarget;delete it.translated;delete it.translationIssue;for(const r of it.regions||[]){delete r.translated;delete r.edited;delete r.translationIssue;}saveItem(i);}titleDone=false;firstArtwork=false;engines.clear();doc.translatedTitle="";}
+      target=to;doc.target=to;doc.sourceOverride=source;options=settings;override=source;complete=false;start();
+    }
+    function retry(i){if(!doc.items[i]||doc.items[i].type!=="image")return;doc.items[i].ocr="pending";delete doc.items[i].outputTarget;priority=i;complete=false;changed(i);start();}
+    function retryRemaining(){
+      if(disposed)return;
+      pause();
+      for(const [i,it] of doc.items.entries()){
+        if(it.ocr==="failed"||it.ocrReview){it.ocr="pending";delete it.outputTarget;changed(i);}
+        else if(it.translationIssue){delete it.outputTarget;changed(i);}
+      }
+      complete=false;start();
+    }
+    function advance(i){if(Number.isInteger(i)&&i>=0&&i<doc.items.length){priority=i;events.status?.();pump(pass);}}
+    return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,start,pause,retry,retryRemaining,advance,flush,saveItem,getBlob:i=>images.get(i),
+      dispose(){pause();disposed=true;images.clear();}, async forget(){await flush();await FerryData.write("session",[...keys,token+"/position"].map(k=>[k,null]));}};
+  }
+  return {create};
+})();

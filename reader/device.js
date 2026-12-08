@@ -1,0 +1,215 @@
+(() => {
+  "use strict";
+  const ios=window.webkit?.messageHandlers?.panel,pending=new Map(),unavailable=new Map(),readyPairs=new Set();
+  let serial=0,worker=null,workerTask=null,idle;const id=()=>String(++serial);
+  window.panelDeviceReply=r=>{const p=pending.get(r.id);if(p){clearInterval(p.timer);pending.delete(r.id);p.resolve(r);}};
+  function call(kind,payload) {
+    const key=id(),wait=kind==="catalog"?35000:kind==="account"?38000:kind==="ocr"?150000:kind==="compact"?210000:kind==="vision"?30000:kind==="cloud"?120000:ios?180000:20000;
+    return new Promise(resolve=>{
+      let left=wait,at=Date.now();
+      const timer=setInterval(()=>{const now=Date.now(),delta=now-at;at=now;
+        if(!document.hidden && delta<5000 && !(kind==="cloud"&&payload.op==="configure"))left-=delta;
+        if(left<=0)window.panelDeviceReply({id:key,timeout:true});
+      },1000);
+      pending.set(key,{resolve,timer});const message={...payload,id:key};
+      try{if(ios)ios.postMessage({kind,...message});else if(window.PanelHost?.[kind])window.PanelHost[kind](JSON.stringify(message));else window.panelDeviceReply({id:key});}
+      catch{window.panelDeviceReply({id:key});}
+    });
+  }
+  function open(url,token,blockAds=true){
+    if(ios){ios.postMessage({kind:"open",url,token,blockAds});return true;}
+    if(window.PanelHost){PanelHost.open(url,token,blockAds);return true;}return false;
+  }
+  function stopWorker(){clearTimeout(idle);worker?.terminate();worker=null;}
+  function cancel(){if(workerTask){const task=workerTask;workerTask=null;stopWorker();task.reject(Error("Paused."));}}
+  function run(payload,progress,onPart){
+    clearTimeout(idle);if(!worker)worker=new Worker("translator-worker.js");
+    return new Promise((resolve,reject)=>{
+      const key=id();workerTask={reject};
+      worker.onmessage=({data:r})=>{
+        if(r.id!==key)return;
+        if(Number.isInteger(r.part)&&typeof r.text==="string"&&r.text.trim())onPart(r.part,r.text);
+        if(r.phase){if(r.bytes)progress(r.phase+" (MB)",Math.floor(r.done/1048576),Math.ceil((r.total||0)/1048576));else progress(r.phase,r.done||0,r.total||0);return;}
+        workerTask=null;idle=setTimeout(stopWorker,90000);if(r.error)reject(Error(r.error));else resolve(r);
+      };
+      worker.onerror=e=>{stopWorker();workerTask=null;reject(Error(e.message||"The translation engine could not start."));};
+      worker.postMessage({...payload,id:key});
+    });
+  }
+  async function installed(pair){try{const d=await openModels();return await new Promise((ok,no)=>{const r=d.transaction("data").objectStore("data").count(prefix(pair)+"ready");r.onsuccess=()=>ok(r.result>0);r.onerror=()=>no(r.error);});}catch{return false;}}
+  function split(text){
+    const list=String(text).match(/[^。！？.!?\n]+(?:[。！？.!?]+[”」’"]*)?|[。！？.!?]+|\n+/gu)||[text],chunks=[];let buf="";
+    for(const t of list){
+      if((buf+t).length>480&&buf.trim()){chunks.push(buf.trim());buf="";}
+      if(t.length>640){if(buf.trim()){chunks.push(buf.trim());buf="";}
+        for(let pos=0;pos<t.length;){let end=Math.min(t.length,pos+470),cut=t.lastIndexOf(" ",end);if(end<t.length&&cut>pos+220)end=cut;chunks.push(t.slice(pos,end).trim());pos=end;}}
+      else buf+=t;
+    }if(buf.trim())chunks.push(buf.trim());return chunks.filter(Boolean);
+  }
+  const valid=(values,n)=>Array.isArray(values)&&values.length===n;
+  const compactLanguages=new Set(("af ar be bg bn ca cs cy da de el en eo es et fa fi fr ga gl gu "+
+    "he hi hr ht hu id is it ja ka kn ko lt lv mk mr ms mt nl no pl pt ro ru sk sl sq sv sw ta te th tl tr uk ur vi zh").split(" "));
+  const deeplWait=new Map();
+  function smoothDialogue(value,target){
+    if(target!=="en")return value;
+    return value.replace(/^(Do|Does|Did) not (I|you|he|she|we|they) (.+\?)$/iu,(_,verb,pronoun,rest)=>
+      verb[0].toUpperCase()+verb.slice(1).toLowerCase()+"n’t "+(pronoun.toLowerCase()==="i"?"I":pronoun.toLowerCase())+" "+rest);
+  }
+  function usable(value,job,target){
+    if(typeof value!=="string"||!value.trim())return false;
+    if(job.from!=="ko"||(target!=="en"&&target!=="ru"))return true;
+    const original=(job.text.match(/\p{Script=Hangul}/gu)||[]).length;
+    if(!original)return true;
+    const foreign=(value.match(/\p{Script=Hangul}/gu)||[]).length;
+    const expected=target==="ru"?/\p{Script=Cyrillic}/gu:/\p{Script=Latin}/gu;
+    return (value.match(expected)||[]).length>foreign&&foreign<original;
+  }
+  async function translate(page,to,override,progress,confirm,active,options={}){
+    const quality=options.quality==="quick"?"quick":"best",cloud=options.engine==="cloud",fallbackOnly=options.engine==="portable";
+    const shared=cloud&&options.relay===true;
+    const compact=typeof window.PanelHost?.compact==="function"&&!fallbackOnly;
+    const check=()=>{if(!active())throw Error("Paused.");};
+    const doc=JSON.parse(JSON.stringify(page));doc.target=to;doc.originalOnly=false;
+    const title={text:doc.title||"",lang:FerryLanguage.detect(doc.title,doc.lang)};
+    const speech=new Set(doc.items.flatMap(item=>item.type==="image"?item.regions||[]:[]));
+    const all=[title,...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
+    const ordered=all.map(rec=>{
+      const lettering=speech.has(rec);
+      const detected=lettering&&/\p{Script=Hangul}/u.test(rec.text)?"ko":rec.lang&&rec.lang!=="und"?rec.lang:doc.lang;
+      const from=lettering?detected:override||detected;
+      const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",cloud,rec.sourceLines):[rec.text];
+      return {rec,from,parts:units.flatMap(split)};
+    });
+    const groups=new Map(),engines=new Set(),approved=new Set(),jobs=new Map(),links=[];
+    for(const [i,e] of ordered.entries()){
+      delete e.rec.edited;delete e.rec.translationIssue;
+      if(e.from===to||!/\p{L}/u.test(e.rec.text)){e.rec.translated=e.rec.text;continue;}
+      if(!e.from||e.from==="und"){
+        if(!cloud){e.rec.translated=e.rec.text;e.rec.translationIssue="Source language uncertain.";continue;}
+        e.from="";
+      }
+      const start=Math.floor(i/8)*8;
+      const context=cloud?[...ordered.slice(Math.max(0,start-2),start+10).filter(r=>r.from===e.from).map(r=>r.rec.text),...(options.neighbors||[]).filter(r=>r.lang===e.from).map(r=>r.text)].join("\n").slice(0,3500):"";
+      const group=JSON.stringify([e.from,context]);
+      if(!groups.has(group))groups.set(group,[]);
+      const refs=e.parts.map(text=>{
+        const key=JSON.stringify(["pf28",cloud?"cloud":compact?"compact":fallbackOnly?"portable":"local",cloud?"context":quality,e.from,to,context,text]);
+        if(!jobs.has(key)){const j={key,text,from:e.from,context};jobs.set(key,j);groups.get(group).push(j);}
+        return jobs.get(key);
+      });links.push([e.rec,refs]);
+    }
+    const entries=[...jobs.values()],hits=await FerryData.read("phrases",entries.map(j=>j.key));check();
+    let done=0;
+    hits.forEach((value,i)=>{if(usable(value,entries[i],to)){entries[i].value=value;done++;}});
+    if(done)engines.add("Translation memory");
+    const update=()=>progress("Translating text and dialogue",done,entries.length);
+    async function accept(batch,values,engine,cacheResult=true){
+      if(!valid(values,batch.length))return 0;
+      const writes=[];
+      batch.forEach((job,i)=>{
+        if(usable(values[i],job,to)){job.value=values[i];writes.push([job.key,job.value]);}
+      });
+      if(writes.length){
+        if(cacheResult)await FerryData.write("phrases",writes);
+        done+=writes.length;engines.add(engine);update();
+      }
+      return writes.length;
+    }
+    // One unsupported or failed language leaves its own passages pending while other groups keep going.
+    for(const group of groups.values()){
+      const pendingJobs=()=>group.filter(j=>!j.value);
+      if(!pendingJobs().length)continue;
+      const {from,context}=group[0],pairId=from+":"+to;
+      let reason="";
+      try{
+        const cached=!(cloud);
+        if(cloud&&Date.now()>=(deeplWait.get(shared)||0)){
+          const missing=pendingJobs();
+          for(let i=0;i<missing.length;i+=12){
+            check();const batch=missing.slice(i,i+12);
+            const request={from,to,context,texts:batch.map(j=>j.text)};
+            const r=shared?await FerryRelay.translate(request):await call("cloud",{op:"translate",...request});check();
+            if(r.error||r.timeout){
+              reason=r.error||"DeepL did not respond.";
+              if(r.timeout||[401,403,429,456].includes(r.status)||r.connected===false)deeplWait.set(shared,Date.now()+60000);
+              break;
+            }
+            await accept(batch,r.texts,shared?"DeepL · shared":"DeepL · contextual");
+          }
+        }
+        if(!pendingJobs().length)continue;
+        const route=from?packRoute(from,to):null;
+        const hasCompact=compact&&compactLanguages.has(from)&&compactLanguages.has(to.split("-")[0]);
+        let compactProblem=false;
+        if(hasCompact){
+          const missing=pendingJobs();
+          for(let n=0;n<missing.length;n+=12){
+            check();
+            if(!readyPairs.has(pairId))progress("Preparing "+(FerryTargets[to]?.name||to)+" on this device",0,0);
+            const batch=missing.slice(n,n+12);
+            const r=await call("compact",{from,to,texts:batch.map(j=>j.text)});check();
+            if(valid(r.texts,batch.length)){
+              readyPairs.add(pairId);
+              await accept(batch,r.texts,"On-device translation",cached);
+            }else{compactProblem=!r.unsupported;break;}
+          }
+        }
+        if(!fallbackOnly&&from&&(!compact||hasCompact)&&(unavailable.get(pairId)||0)<Date.now()){
+          const missing=pendingJobs();
+          for(let n=0;n<missing.length;n+=24){
+            check();const batch=missing.slice(n,n+24),r=await call("translate",{from,to,texts:batch.map(j=>j.text)});check();
+            if(r.cancelled){reason="The language model download was paused.";break;}
+            if(!valid(r.texts,batch.length)){unavailable.set(pairId,Date.now()+5*60000);break;}
+            await accept(batch,r.texts,ios?"Apple Translation":"Android translation",cached);
+          }
+        }
+        const rest=pendingJobs();
+        if(!rest.length)continue;
+        if(!route)throw Error(reason||"No translation model is available for this passage.");
+        if(compactProblem&&from!=="ko"&&!(await Promise.all(route.map(installed))).every(Boolean))
+          throw Error(reason||"The on-device language model could not finish preparing.");
+        let result=rest.map(j=>j.text);
+        for(const [stage,pair] of route.entries()){
+          check();const target=pair.endsWith("-en")?"en":to;
+          const keys=result.map(text=>JSON.stringify(["pack26",quality,pair,target,text]));
+          const saved=await FerryData.read("phrases",keys),indices=keys.map((_,i)=>i).filter(i=>!saved[i]);
+          if(indices.length){
+            if(!approved.has(pair)&&!await installed(pair)){
+              if(!await confirm([pair]))throw Error("Language model download paused.");approved.add(pair);
+            }check();
+            const r=await run({op:"translate",pair,target,quality,texts:indices.map(i=>result[i])},progress,()=>{});
+            if(!valid(r.texts,indices.length)||r.texts.some(t=>typeof t!=="string"||!t.trim()))throw Error("The language model returned an incomplete result.");
+            indices.forEach((i,j)=>saved[i]=r.texts[j]);
+            if(stage===route.length-1){
+              const write=indices.filter(i=>usable(saved[i],rest[i],to)).map(i=>[keys[i],saved[i]]);
+              if(write.length)await FerryData.write("phrases",write);
+            }else await FerryData.write("phrases",indices.map(i=>[keys[i],saved[i]]));
+          }result=saved;
+        }
+        check();
+        await accept(rest,result,route.length===1?"OPUS-MT":"OPUS-MT via English",cached);
+        if(pendingJobs().length)throw Error("Some lettering needs a clearer source or another translation engine.");
+      }catch(error){
+        check();
+        for(const job of pendingJobs())job.issue=error.message||"Translation was unavailable for this passage.";
+        done+=pendingJobs().length;update();
+      }
+    }
+    check();
+    for(const [rec,refs] of links){
+      const stalled=refs.find(j=>j.issue||!j.value);
+      rec.translated=stalled?rec.text:refs.map(j=>speech.has(rec)?smoothDialogue(j.value,to):j.value).join(" ");
+      if(stalled)rec.translationIssue=stalled.issue||"Translation was unavailable for this passage.";
+    }
+    doc.translatedTitle=title.translated||doc.title;
+    doc.engine=engines.size?[...engines].join(" · "):all.some(r=>r.translationIssue)?"Original where translation is unavailable":"Page is already in "+(FerryTargets[to]?.name||to);
+    return doc;
+  }
+  function preload(url,token,blockAds=true){if(ios){ios.postMessage({kind:"preload",url,token,blockAds});return true;}if(window.PanelHost?.preload){PanelHost.preload(url,token,blockAds);return true;}return false;}
+  function stopPreload(token){if(ios)ios.postMessage({kind:"stopPreload",token});else window.PanelHost?.stopPreload?.(token);}
+  window.FerryDevice={preload,stopPreload,apple:!!ios,
+    get nativeOCR(){return typeof window.PanelHost?.vision==="function";},
+    get identify(){return !!ios||typeof window.PanelHost?.identify==="function";},
+    get compact(){return typeof window.PanelHost?.compact==="function";},
+    call,open,translate,cancel,installed,resetDeepL:()=>deeplWait.clear(),remove:async pair=>{cancel();stopWorker();await deletePack(pair);}};
+})();

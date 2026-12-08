@@ -1,0 +1,161 @@
+/* Convert OCR fragments into complete, individually positioned speech regions. */
+const FerryDialogue=(()=>{
+  const shortWords=new Set("no sí si yes oui ja nein da nu não nao sim ok non hey eh ah oh hi hola why qué que va go ou ya moi toi yo tú tu me mi el la uh да нет ах ой ну эх ок ага 嗯 啊 呃 喔 はい うん いや ええ 응 네 아니 왜 뭐 어 예 아 야 아냐 아님 अरे".split(" "));
+  const spanishShort=new Set("me mi te ti tu yo tú él el la lo le se sí si no qué que".split(" "));
+  const east=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+  const normalize=s=>String(s||"").normalize("NFC").replace(/[\p{Cc}]/gu," ").replace(/\s+/gu," ").trim();
+  const key=s=>normalize(s).toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
+  function clean(s,lang){
+    let result=normalize(s).replace(/\. ?\. ?\. ?\.*|…+/gu,"…").replace(/\s*([,.!?:;…])/gu,"$1").replace(/…(?=[\p{L}¡¿])/gu,"… ");
+    if(lang==="es"){
+      result=result.replace(/(^|[ …])i(?=[A-ZÑÁÉÍÓÚÜ]{2,}\b)/gu,"$1¡");
+      result=result.replace(/\b([A-ZÑ]{2,3})…\s*([A-ZÑ]{2,3})(?=\s+\p{L})/gu,(all,a,b)=>{
+        if(a.length!==b.length||spanishShort.has(a.toLowerCase())||!spanishShort.has(b.toLowerCase()))return all;
+        return Array.from(a).filter((c,i)=>c!==b[i]).length===1?b+"… "+b:all;
+      });
+    }
+    if(lang==="ko"){
+      // OCR may insert spaces into the common Korean past-tense ending.
+      result=result.replace(/(\p{Script=Hangul})\s+(았|었|였)\s*(어(?:요)?|다|지|죠|습니다|나요)(?=$|[^\p{Script=Hangul}])/gu,"$1$2$3");
+    }
+    return result;
+  }
+  function sensible(s,confidence,cropped=false){
+    const value=normalize(s);
+    if(value.length>900||value.length<1||!Number.isFinite(confidence))return false;
+    const letters=value.match(/\p{L}/gu)||[];
+    if(!letters.length)return false;
+    if(letters.length<4&&!east.test(value)){
+      return shortWords.has(key(value))&&confidence>=(cropped?.66:.84);
+    }
+    if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
+      (/[!?？！]/u.test(value)||cropped&&/\p{Script=Hangul}/u.test(value));
+    if(/(\p{L})\1{5}/iu.test(value))return false;
+    const words=value.match(/[\p{L}\p{N}]+/gu)||[];
+    const unique=new Set(letters.map(x=>x.toLowerCase())).size;
+    if(unique<=2&&letters.length>=5)return false;
+    if(cropped)return confidence>=(words.length>=3?.47:.59);
+    if(east.test(value))return confidence>=(letters.length>=4?.67:.78);
+    return confidence>=(words.length>=3?.66:words.length===2?.75:.86);
+  }
+
+  function validBox(b){
+    return Array.isArray(b)&&b.length===4&&b.every(Number.isFinite)&&b[2]>0&&b[3]>0&&b[2]<=1&&b[3]<=1&&b[0]<1&&b[1]<1&&b[0]+b[2]>0&&b[1]+b[3]>0;
+  }
+  function united(a,b){
+    const l=Math.min(a[0],b[0]),t=Math.min(a[1],b[1]),r=Math.max(a[0]+a[2],b[0]+b[2]),bottom=Math.max(a[1]+a[3],b[1]+b[3]);
+    return [l,t,r-l,bottom-t];
+  }
+  function coverage(a,b){
+    const x=Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0]);
+    const y=Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]);
+    return Math.max(0,x)*Math.max(0,y)/Math.min(a[2]*a[3],b[2]*b[3]);
+  }
+  function similarity(a,b){
+    a=key(a);b=key(b);
+    if(a===b)return true;
+    if(a.length<8||b.length<8)return false;
+    return a.includes(b)||b.includes(a);
+  }
+  function compatible(a,b,width,height){
+    const A=a.box,B=b.box;
+    const dx=Math.min(A[0]+A[2],B[0]+B[2])-Math.max(A[0],B[0]);
+    const gap=(B[1]-A[1]-A[3])*height;
+    const letterHeight=Math.max(A[3],B[3])*height;
+    const sameLanguage=a.lang===b.lang||a.lang==="und"||b.lang==="und";
+    const opposite=/\p{Script=Hangul}/u.test(a.text)!==/\p{Script=Hangul}/u.test(b.text);
+    if(a.group!==undefined&&a.group===b.group&&a.cropped&&b.cropped&&!opposite)return true;
+    if(!sameLanguage||gap<-.29*letterHeight||gap>Math.min(48,letterHeight*.69))return false;
+    const overlap=dx*width/Math.min(A[2]*width,B[2]*width);
+    return overlap>.58&&Math.min(A[3],B[3])>Math.max(A[3],B[3])*.45;
+  }
+
+  function promotion(value){
+    const text=normalize(value);
+    return /\b(?:read|watch)\s+(?:comics?|manga|manhwa|webtoons?).{0,44}online.{0,32}(?:free|18\+)|\b(?:join\s+instacams|cam\s+to\s+cam\s+now)\b/iu.test(text);
+  }
+  function equivalent(a,b){return !!key(a)&&key(a)===key(b);}
+  function finish(rows,width,height,detect,hint="",force=""){
+    const dedup=[];
+    for(const row of rows){
+      const text=normalize(row.text);
+      if(!validBox(row.box)||!text||text.length>900||row.box[2]*width<7||row.box[3]*height<6)continue;
+      const lang=force||detect(text,row.lang||hint);
+      if(!sensible(text,row.confidence,!!row.cropped)&&(!(row.cropped||row.group!==undefined)||
+          (text.match(/\p{L}/gu)||[]).length<2||row.confidence<.42)) continue;
+      const prior=dedup.find(x=>coverage(x.box,row.box)>.62&&
+        (similarity(x.text,text)||x.lang===lang&&coverage(x.box,row.box)>.84));
+      if(!prior) dedup.push({...row,text,lang});
+      else if(prior.confidence<row.confidence)Object.assign(prior,row,{text,lang});
+    }
+
+    const bubbles=[];
+    for(const row of dedup.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0])){
+      const cluster=bubbles.find(c=>{
+        const prev=c.lines.at(-1);
+        return c.lines.length<14&&compatible(prev,row,width,height);
+      });
+      if(!cluster){
+        bubbles.push({box:row.box,lines:[row]});
+      }else{
+        cluster.box=united(cluster.box,row.box);cluster.lines.push(row);
+      }
+    }
+    const results=[];
+    for(const group of bubbles){
+      const {lines,box}=group;
+      const cropped=lines.some(r=>r.cropped);
+      const joined=lines.map(r=>r.text).join(" ");
+      const confidence=lines.reduce((sum,r)=>sum+r.confidence,0)/lines.length;
+      const sourceHint=lines.find(r=>r.lang!=="und")?.lang||hint;
+      const lang=force||detect(joined,sourceHint);
+      const text=clean(joined,lang);
+      if(!sensible(text,confidence,cropped)||promotion(text)||/^(?:https?:\/\/|www\.)?[^\s]+\.(?:com|net|org|io)(?:\/\S*)?$/i.test(text)||
+        /^read (?:manga|manhwa|webtoons?) (?:online|on).{0,50}(?:free|english)$/i.test(text))continue;
+      results.push({text,lang,confidence,box,ink:lines.map(r=>r.box),cropped,
+        ...(lang==="ko"&&lines.length>1?{sourceLines:lines.map(r=>clean(r.text,lang))}:{})});
+    }
+    return results.slice(0,120);
+  }
+
+  function translationUnits(raw,lang,contextual=false,lines){
+    let text=clean(raw,lang);
+    if(lang==="ko"&&lines?.length>1&&equivalent(raw,lines.join(" "))&&
+      lines.every(line=>equivalent(line,lines[0]))){
+      const clause=clean(lines[0],lang).replace(/[~～〜:]+$/u,".").replace(/([가-힣])$/u,"$1.");
+      return lines.map(()=>clause);
+    }
+    const letters=text.match(/[\p{Lu}\p{Ll}]/gu)||[];
+    if(letters.length>=8&&!letters.some(c=>c.toLocaleLowerCase()===c)){
+      text=text.toLocaleLowerCase(lang==="und"?"en":lang);
+      if(lang==="en")text=text.replace(/\bi\b/g,"I");
+    }
+    function capitalize(part){
+      return part.trim().replace(/\p{Ll}/u,c=>c.toLocaleUpperCase(lang==="und"?"en":lang));
+    }
+    // In Korean comics this trailing mark lengthens the spoken ending.
+    // Sentence punctuation helps the on-device model interpret the verb.
+    if(lang==="ko")text=text.replace(/(\p{Script=Hangul})\s*[~～〜:]+(?=\s*$)/u,"$1.");
+    if(contextual)return [capitalize(text)];
+    const chunks=text.match(/[^…]+(?:…[!?？！]*)?|…+/gu)||[text],out=[];
+    let current="",substantive=false;
+    const words=s=>s?.match(/[\p{L}\p{N}]+/gu)||[];
+    for(let i=0;i<chunks.length;i++){
+      const phrase=chunks[i];
+      current+=phrase;
+      substantive||=words(phrase).length>=3;
+      const lead=words(chunks[i+1]),after=words(chunks[i+2]);
+      // A new stutter after a complete clause is a useful boundary for a small translation model.
+      if(substantive&&/…[!?？！]*$/u.test(phrase)&&lead.length===1&&lead[0].toLowerCase()===after[0]?.toLowerCase()){
+        out.push(capitalize(current));current="";substantive=false;
+      }
+    }
+    if(current.trim())out.push(capitalize(current));
+    return out;
+  }
+
+  function visible(region){
+    return !!region&&!!normalize(region.text)&&(region.edited||sensible(region.text,region.confidence,!!region.cropped));
+  }
+  return {coverage,normalize,clean,sensible,finish,visible,promotion,equivalent,translationUnits};
+})();

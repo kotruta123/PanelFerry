@@ -1,0 +1,153 @@
+/* Find groups of glyphs surrounded by uniform light or dark backgrounds before asking OCR to read them. */
+const FerryPanels = (() => {
+  function spots(pixels, width, height, inverted=false, short=false) {
+    if (width < 36 || height < 25) return [];
+    const stride = width + 1;
+    const paper = new Uint32Array(stride * (height + 1));
+    const dark = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) {
+      let inRow = 0;
+      for (let x = 0, j = y * width; x < width; x++, j++) {
+        const i = j * 4, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+        const raw = (77*r+150*g+29*b)>>8;
+        const light=inverted?255-raw:raw;
+        if(light<168&&pixels[i+3]>=248)dark[j]=1;
+        const neutral=inverted?Math.max(r,g,b)<=59:Math.min(r,g,b)>=201;
+        if(light>=(inverted?211:226)&&neutral&&pixels[i+3]>=248)inRow++;
+        const seen = (y + 1) * stride + x + 1;
+        paper[seen] = paper[seen - stride] + inRow;
+      }
+    }
+    const paperCount = (l, t, r, b) => paper[b * stride + r] - paper[b * stride + l]
+      - paper[t * stride + r] + paper[t * stride + l];
+    const glyphs = [], queue = new Int32Array(width * height);
+    const tallest = Math.min(115, width * .15, height * .39);
+    const smallest = Math.max(5, Math.floor(width * .006));
+    for (let i = 0; i < dark.length; i++) {
+      if (!dark[i]) continue;
+      let l = width, r = -1, t = height, b = -1, read = 0, end = 1;
+      queue[0] = i;
+      dark[i] = 0;
+      while (read < end) {
+        const here = queue[read++], y = Math.floor(here / width), x = here - y * width;
+        if (x < l) l = x;
+        if (x > r) r = x;
+        if (y < t) t = y;
+        if (y > b) b = y;
+        for (let ny = Math.max(0, y - 1); ny <= Math.min(y + 1, height - 1); ny++) {
+          for (let nx = Math.max(0, x - 1); nx <= Math.min(x + 1, width - 1); nx++) {
+            const next = ny * width + nx;
+            if (dark[next]) { dark[next] = 0; queue[end++] = next; }
+          }
+        }
+      }
+      r++; b++;
+      const w = r - l, h = b - t, margin = Math.max(2, Math.min(6, Math.round(h * .16)));
+      if (l < margin || t < margin || r + margin > width || b + margin > height ||
+          h < smallest || h > tallest || w < 2 || w > 3.9 * h || end < w * h * .1) continue;
+      const ring = (w + 2 * margin) * (h + 2 * margin) - w * h;
+      const clear = paperCount(l - margin, t - margin, r + margin, b + margin) - paperCount(l, t, r, b);
+      if (clear / ring >= .59) glyphs.push({l, r, t, b, h});
+    }
+    // Break horizontal rows at larger gaps. Letters in different balloons should not share a row.
+    const rows = [];
+    for (const g of glyphs.sort((a, b) => (a.t + a.b) - (b.t + b.b) || a.l - b.l)) {
+      const y = (g.t + g.b) / 2;
+      let row = rows.find(item => Math.abs(item.mid - y) <= .46 * Math.max(item.unit, g.h) &&
+        Math.max(item.unit, g.h) / Math.min(item.unit, g.h) < 2.6);
+      if (!row) { row = {mid:y, unit:g.h, letters:[]}; rows.push(row); }
+      row.letters.push(g);
+      row.mid += (y - row.mid) / row.letters.length;
+      row.unit += (g.h - row.unit) / row.letters.length;
+    }
+    const lines = [];
+    for (const row of rows) {
+      let next;
+      for (const g of row.letters.sort((a, b) => a.l - b.l)) {
+        if (next && g.l - next.r > Math.max(7, row.unit * 1.28)) { add(next); next = null; }
+        if (!next) next = {...g, letters:1, unit:row.unit};
+        else {
+          next.r = Math.max(next.r, g.r);
+          next.t = Math.min(next.t, g.t);
+          next.b = Math.max(next.b, g.b);
+          next.letters++;
+        }
+      }
+      if (next) add(next);
+    }
+    function add(line) {
+      if (line.letters >= (short?2:3) && line.r - line.l >= Math.max(18, line.unit * (short?1.15:1.65))) lines.push(line);
+    }
+    const groups = [];
+    for (const line of lines.sort((a, b) => a.t - b.t || a.l - b.l)) {
+      const match = groups.find(g => {
+        const below = line.t - g.b;
+        const overlap = Math.min(line.r, g.r) - Math.max(line.l, g.l);
+        return below >= -line.unit * .34 && below <= Math.max(g.unit, line.unit) * .86 &&
+          overlap >= Math.min(line.r - line.l, g.r - g.l) * .48 &&
+          Math.max(g.unit, line.unit) / Math.min(g.unit, line.unit) <= 2;
+      });
+      if (!match) groups.push({...line, rows:1});
+      else {
+        match.l = Math.min(match.l, line.l);
+        match.r = Math.max(match.r, line.r);
+        match.b = Math.max(match.b, line.b);
+        match.letters += line.letters;
+        match.rows++;
+      }
+    }
+    const outside = groups.filter(a => !groups.some(b => a !== b && b.letters > a.letters &&
+      a.l >= b.l-2 && a.r <= b.r+2 && a.t >= b.t-2 && a.b <= b.b+b.unit*.2));
+    return outside
+      .filter(g => g.letters >= (short?2:4) && (g.rows > 1 || g.r - g.l >= g.unit * (short?1.3:2.4)))
+      .sort((a,b) => b.letters - a.letters).slice(0,14)
+      .sort((a,b) => a.t-b.t || a.l-b.l).map(g => {
+        const pad = Math.max(5, Math.round(g.unit * .24));
+        const l = Math.max(0, g.l-pad), t = Math.max(0, g.t-pad);
+        const r = Math.min(width, g.r+pad), b = Math.min(height, g.b+pad);
+        return {rect:[l,t,r-l,b-t],rows:g.rows,letters:g.letters,inverted};
+      });
+  }
+
+  function sheet(pixels, width, height, regions, crop) {
+    if (!regions.length || !crop) {
+      return {width,height,bytes:FerryRaster.pack(pixels,width,height)?.bytes||null, mapping:null};
+    }
+    const w = Math.max(...regions.map(s=>s.rect[2])) + 24;
+    const heightWithGutters = regions.reduce((n,s)=>n+s.rect[3]+24,12);
+    if (heightWithGutters > 3000 || w * heightWithGutters > 3800000) {
+      return {width,height,bytes:FerryRaster.pack(pixels,width,height)?.bytes||null,mapping:null};
+    }
+    const header = new TextEncoder().encode("P5\n"+w+" "+heightWithGutters+"\n255\n");
+    const bytes = new Uint8Array(header.length+w*heightWithGutters).fill(255);
+    bytes.set(header);
+    let cursor = 12;
+    const positions = [];
+    for (const [group,s] of regions.entries()) {
+      const [x,y,cw,ch]=s.rect, sx=Math.floor((w-cw)/2);
+      positions.push({x,y,sx,sy:cursor,cw,ch,group,region:s.rect});
+      for (let yy=0;yy<ch;yy++) {
+        for (let xx=0;xx<cw;xx++) {
+          const i=((y+yy)*width+x+xx)*4;
+          const paper=s.inverted?255-Math.max(pixels[i],pixels[i+1],pixels[i+2]):Math.min(pixels[i],pixels[i+1],pixels[i+2]);
+          // Preserve red lettering and strengthen its contrast against flat paper.
+          bytes[header.length+(cursor+yy)*w+sx+xx]=paper<175?Math.max(0,paper-38):paper>220?255:paper;
+        }
+      }
+      cursor+=ch+24;
+    }
+    return {bytes,width:w,height:heightWithGutters,mapping:positions};
+  }
+
+  function locate(box, mapping) {
+    const [l,t,r,b] = box;
+    if (!mapping) return {box};
+    const row = mapping.find(({sy,ch})=>(t+b)/2>=sy&&(t+b)/2<=sy+ch);
+    if(!row) return null;
+    const {x,y,sx,sy,cw,ch,group,region}=row;
+    const limit=(v,a,b)=>Math.max(a,Math.min(b,v));
+    return {box:[x+limit(l-sx,0,cw),y+limit(t-sy,0,ch),x+limit(r-sx,0,cw),y+limit(b-sy,0,ch)],group,region};
+  }
+
+  return {spots,sheet,locate};
+})();
