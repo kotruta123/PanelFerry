@@ -2,6 +2,8 @@
 
 Panel Ferry reads translated websites, manga and webtoons from publisher links and opens local images or ZIP/CBZ comics. Version 2.9.0 improves recovery of multiline Korean dialogue, prevents partially recognized balloons from being lettered, and keeps website translations attached to the loaded image.
 
+Try the [Panel Ferry web reader](https://kotruta123.github.io/PanelFerry/). It uses the same reader, account, and library sync as the mobile apps. Choose **Open Korean test chapter** to exercise browser import, OCR, ad filtering, and translation with a same-origin fixture. See the [web deployment guide](web/README.md) for supported sites and cloud configuration.
+
 ## Repository layout
 
 The source code is checked in directly using its project folder structure. Android is in android/, iOS is in ios/PanelFerry/, the reader application is in reader/, backend sources are in backend/, and tests, build tools, and store documents are in tests/, tools/, and store/. Generated build outputs, Gradle caches, and node_modules are excluded.

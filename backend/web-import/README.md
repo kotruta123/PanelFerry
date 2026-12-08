@@ -1,0 +1,15 @@
+# Panel Ferry web imports
+
+The optional web import worker supports the browser reader with a fixed list of public publisher hosts and associated image hosts. GitHub Pages can also open CORS-enabled HTTPS sources directly. Local image and CBZ imports run entirely in the browser.
+
+The web reader preserves paragraph and image order in a clean reading view. It extracts content from detached HTML and applies the bundled ad host and slot filters before an approved image is loaded. It cannot run a publisher's JavaScript or reproduce publishers' live layout, embedded iframes, private sessions, or script-only chapters. Use the Android or iOS reader for the publisher layout and use local files for content that requires browser credentials.
+
+## Deployment
+
+1. From this directory, run `node --test index.test.mjs`.
+2. In `wrangler.toml`, set `READER_ORIGINS` to the exact HTTPS reader origin, without a path. Include additional exact origins separated by commas when moving to a custom domain. The default is the Panel Ferry GitHub Pages account.
+3. In a Cloudflare account using Workers Free, run `npx wrangler login` and `npx wrangler deploy`. Add the Worker origin to the web deployment's `importOrigin` setting. Deployment requires authorized access to the operator's Cloudflare account.
+
+The Worker sends HTTPS GET requests to allowlisted publisher and image hosts. It does not forward reader credentials, cookies, source HTML as active content, or arbitrary request headers. Each redirect is checked again. Images and HTML have separate type and size limits. Review and update the allowlist if a publisher changes endpoints. CORS limits browser access to configured origins. Cloudflare enforces its own request quotas, and publisher availability still varies by network and region.
+
+[Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/)

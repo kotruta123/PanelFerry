@@ -57,14 +57,19 @@ private final class TranslatorQueue: ObservableObject {
 }
 private struct ReaderWindow: View {
     @StateObject private var queue = TranslatorQueue()
+    @State private var immersive = false
     var body: some View {
-        ReaderScreen(queue: queue)
+        ReaderScreen(queue: queue, onImmersiveChange: { immersive = $0 })
+            .ignoresSafeArea(.container, edges: immersive ? .vertical : [])
+            .statusBar(hidden: immersive)
+            .persistentSystemOverlays(immersive ? .hidden : .automatic)
             .translationTask(queue.config) { session in await queue.handle(session) }
     }
 }
 private struct ReaderScreen: UIViewControllerRepresentable {
     let queue: TranslatorQueue
-    func makeUIViewController(context: Context) -> ReaderController { ReaderController(queue) }
+    let onImmersiveChange: (Bool) -> Void
+    func makeUIViewController(context: Context) -> ReaderController { ReaderController(queue, onImmersiveChange) }
     func updateUIViewController(_ view: ReaderController, context: Context) {}
 }
 
@@ -250,14 +255,20 @@ private enum PageOCR {
 }
 
 @MainActor
-private final class ReaderController:UIViewController,WKNavigationDelegate,WKScriptMessageHandler {
+private final class ReaderController:UIViewController,WKNavigationDelegate,WKScriptMessageHandler,UIGestureRecognizerDelegate {
     let queue:TranslatorQueue
     private var shell: WKWebView!
     private var source: WKWebView?
     private var overlay: UIStackView?
     private var layout:WKWebView?
     private var retainedLayout:WKWebView?
-    private var layoutPane:UIStackView?
+    private var layoutPane:UIView?
+    private var layoutBar:UIStackView?
+    private var layoutFullscreenButton:UIButton?
+    private var layoutTop:NSLayoutConstraint?
+    private var layoutUnderBar:NSLayoutConstraint?
+    private var layoutImmersive=false
+    private var layoutChromeTimer:DispatchWorkItem?
     private var layoutStatus:UILabel?
     private var layoutURL:URL?
     private var layoutScript=""
@@ -282,8 +293,21 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     private var capture="",token=""
     private var backgroundSource=false
     private var generation=0
-    init(_ queue:TranslatorQueue){self.queue=queue;super.init(nibName:nil,bundle:nil)}
+    private let onImmersiveChange: (Bool) -> Void
+    private var immersive = false
+    init(_ queue:TranslatorQueue,_ onImmersiveChange:@escaping (Bool) -> Void){
+        self.queue=queue;self.onImmersiveChange=onImmersiveChange;super.init(nibName:nil,bundle:nil)
+    }
     required init?(coder:NSCoder){fatalError("Use ReaderWindow")}
+    override var prefersStatusBarHidden: Bool { immersive }
+    override var prefersHomeIndicatorAutoHidden: Bool { immersive }
+    private func setImmersive(_ enabled:Bool) {
+        guard immersive != enabled else{return}
+        immersive=enabled
+        onImmersiveChange(enabled)
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+    }
     override func viewDidLoad(){
         super.viewDidLoad();view.backgroundColor = .systemBackground
         let assets=Bundle.main.resourceURL!.appendingPathComponent("reader",isDirectory:true)
@@ -340,6 +364,9 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         }
         if kind=="stopPreload",backgroundSource,e["token"] as? String == token{closeSource();return}
         guard let id=e["id"] as? String else{return}
+        if kind=="immersive",let enabled=e["enabled"] as? Bool {
+            setImmersive(enabled);emit("panelDeviceReply",["id":id]);return
+        }
         if kind=="layout" {handleLayout(e,id);return}
         if kind=="catalog",let raw=e["url"] as? String,let url=publicURL(raw){
             if e["op"] as? String == "external"{UIApplication.shared.open(url);emit("panelDeviceReply",["id":id]);return}
@@ -643,12 +670,62 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         let label=UILabel();label.textAlignment = .center;label.font = .preferredFont(forTextStyle:.footnote);label.text="Opening website…";label.numberOfLines=0
         label.setContentCompressionResistancePriority(.defaultLow,for:.horizontal);layoutStatus=label
         let toggle=UIButton(type:.system);toggle.setTitle("Show original",for:.normal);toggle.addTarget(self,action:#selector(toggleLayout(_:)),for:.touchUpInside)
-        let bar=UIStackView(arrangedSubviews:[back,label,toggle]);bar.spacing=8;bar.isLayoutMarginsRelativeArrangement=true
+        let fullscreen=UIButton(type:.system);fullscreen.setImage(UIImage(systemName:"arrow.up.left.and.arrow.down.right"),for:.normal)
+        fullscreen.accessibilityLabel="Enter fullscreen"
+        fullscreen.widthAnchor.constraint(greaterThanOrEqualToConstant:44).isActive=true
+        fullscreen.addTarget(self,action:#selector(toggleLayoutFullscreen),for:.touchUpInside);layoutFullscreenButton=fullscreen
+        let bar=UIStackView(arrangedSubviews:[back,label,toggle,fullscreen]);bar.spacing=6;bar.isLayoutMarginsRelativeArrangement=true
         bar.layoutMargins=UIEdgeInsets(top:3,left:12,bottom:3,right:12);bar.heightAnchor.constraint(greaterThanOrEqualToConstant:44).isActive=true
-        let pane=UIStackView(arrangedSubviews:[bar,w]);pane.axis = .vertical;pane.backgroundColor = .systemBackground
+        bar.backgroundColor = .systemBackground;layoutBar=bar
+        let pane=UIView();pane.backgroundColor = .systemBackground
+        pane.addSubview(w);pane.addSubview(bar)
+        w.translatesAutoresizingMaskIntoConstraints=false;bar.translatesAutoresizingMaskIntoConstraints=false
+        layoutTop=w.topAnchor.constraint(equalTo:pane.topAnchor)
+        let below=w.topAnchor.constraint(equalTo:bar.bottomAnchor);layoutUnderBar=below
+        NSLayoutConstraint.activate([w.leadingAnchor.constraint(equalTo:pane.leadingAnchor),w.trailingAnchor.constraint(equalTo:pane.trailingAnchor),
+            w.bottomAnchor.constraint(equalTo:pane.bottomAnchor),below,
+            bar.topAnchor.constraint(equalTo:pane.topAnchor),bar.leadingAnchor.constraint(equalTo:pane.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo:pane.trailingAnchor)])
+        let tap=UITapGestureRecognizer(target:self,action:#selector(tapLayout(_:)))
+        tap.delegate=self;tap.cancelsTouchesInView=false;w.addGestureRecognizer(tap)
         layoutPane=pane;shell.accessibilityElementsHidden=true;pin(pane)
         if reuse {didPrepareLayout(w)} else {w.load(URLRequest(url:url))}
     }
+    @objc private func toggleLayoutFullscreen() { setLayoutImmersive(!layoutImmersive) }
+    private func setLayoutImmersive(_ enabled:Bool) {
+        guard layoutImmersive != enabled else{return}
+        layoutImmersive=enabled
+        layoutTop?.isActive=false;layoutUnderBar?.isActive=false
+        (enabled ? layoutTop : layoutUnderBar)?.isActive=true
+        let symbol=enabled ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+        layoutFullscreenButton?.setImage(UIImage(systemName:symbol),for:.normal)
+        layoutFullscreenButton?.accessibilityLabel=enabled ? "Exit fullscreen" : "Enter fullscreen"
+        showLayoutChrome(true)
+        setImmersive(enabled)
+    }
+    private func showLayoutChrome(_ shown:Bool) {
+        layoutChromeTimer?.cancel();layoutChromeTimer=nil
+        layoutBar?.isHidden = !shown
+        guard shown,layoutImmersive,!UIAccessibility.isVoiceOverRunning else{return}
+        let task=DispatchWorkItem { [weak self] in self?.layoutBar?.isHidden=true }
+        layoutChromeTimer=task
+        DispatchQueue.main.asyncAfter(deadline:.now()+3.2,execute:task)
+    }
+    @objc private func tapLayout(_ gesture:UITapGestureRecognizer) {
+        guard layoutImmersive,let w=gesture.view as? WKWebView,w === layout,
+              w.bounds.width>0,w.bounds.height>0 else{return}
+        let point=gesture.location(in:w)
+        let x=point.x/w.bounds.width,y=point.y/w.bounds.height
+        guard (0.28...0.72).contains(x) else{return}
+        if !layoutReady {showLayoutChrome(layoutBar?.isHidden==true);return}
+        w.callAsyncJavaScript("return window.__panelFerryLayout?.controlsHit(x,y) ?? false",
+            arguments:["x":x,"y":y],in:nil,in:.defaultClient){[weak self,weak w] result in
+                guard let self,let w,w === layout,layoutImmersive,case .success(let hit)=result,hit as? Bool==true else{return}
+                showLayoutChrome(layoutBar?.isHidden==true)
+            }
+    }
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer)->Bool { true }
     @objc private func returnToReader(){
         guard !layoutReturning,let w=layout else{return}
         guard layoutReady else{closeLayout();return}
@@ -730,9 +807,11 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     }
     private func closeLayout(_ error:String?=nil){
         guard let previous=layout else{return}
+        setLayoutImmersive(false)
         layout=nil;layoutReady=false;layoutURL=nil
         previous.navigationDelegate=nil;previous.stopLoading();layoutPane?.removeFromSuperview()
-        layoutPane=nil;layoutStatus=nil;shell.accessibilityElementsHidden=false
+        layoutPane=nil;layoutBar=nil;layoutFullscreenButton=nil;layoutTop=nil;layoutUnderBar=nil
+        layoutStatus=nil;shell.accessibilityElementsHidden=false
         var event:[String:Any]=["token":layoutToken,"closed":true]
         if let error {event["error"]=error}
         emit("panelLayoutEvent",event);layoutToken=""

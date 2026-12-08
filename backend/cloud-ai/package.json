@@ -1,0 +1,7 @@
+{
+  "name": "panelferry-cloud-ai",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test index.test.mjs" },
+  "dependencies": { "jose": "6.1.0" }
+}

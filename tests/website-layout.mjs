@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import {spawnSync} from "node:child_process";
-import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
 import vm from "node:vm";
+import {chrome,openChromium} from "./chromium.mjs";
 
 const read = name => readFileSync(new URL("../reader/"+name,import.meta.url),"utf8");
 const messages=[];
@@ -56,14 +56,7 @@ env.panelLayoutEvent({ready:true,token:opening.token});
 assert.equal(messages.at(-1).op,"close");
 console.log("Publisher bridge waited for readiness, prioritized the visible panel, delivered 430 patches and surfaced rejected patches.");
 
-const chrome=[
-  process.env.CHROME_PATH,
-  join(process.env.ProgramFiles||"C:/Program Files","Google/Chrome/Application/chrome.exe"),
-  join(process.env["ProgramFiles(x86)"]||"C:/Program Files (x86)","Microsoft/Edge/Application/msedge.exe"),
-  "/usr/bin/google-chrome","/usr/bin/chromium","/usr/bin/chromium-browser",
-].filter(Boolean).find(existsSync);
 if(!chrome){
-  if(process.env.CHROME_PATH)throw Error("CHROME_PATH does not point to a browser.");
   console.log("Chromium fixture skipped. Set CHROME_PATH to run the DOM regression.");
   process.exit(0);
 }
@@ -85,7 +78,7 @@ try{
   const layout=window.__panelFerryLayout,panel=document.querySelector("#panel"),source=document.querySelector("#source"),root=document.querySelector("#strip");
   const wait=ms=>new Promise(ok=>setTimeout(ok,ms));
   function check(ok,message){if(!ok)throw Error(message);}
-  async function until(checker,message){for(let i=0;i<40;i++){if(checker())return;await wait(25);}throw Error(message);}
+  async function until(checker,message){for(let i=0;i<100;i++){if(checker())return;await wait(25);}throw Error(message);}
   async function setImage(el,src){el.src=src;await el.decode();}
   await setImage(panel,painted);
   const original=source.textContent;
@@ -144,18 +137,25 @@ try{
   document.body.append(first,second);
   await wait(145);late.data="Join InstaCams / Cam to Cam now!";
   await until(()=>!first.isConnected&&!second.isConnected,"delayed advertisement containers remained visible");
+  const host=document.createElement("div");host.style.position="fixed";
+  const shadow=host.attachShadow({mode:"open"});
+  const lateShadow=document.createTextNode("Waiting…"),card=document.createElement("aside");
+  card.className="toast-card";card.append(lateShadow);shadow.append(card);
+  document.body.append(host);
+  await wait(155);lateShadow.data="Cam to Cam now!";
+  await until(()=>!card.isConnected,"delayed ad in a publisher component remained visible");
   check(quote.isConnected&&recycled.isConnected,"the ad cleaner removed legitimate comic content");
+  check(window.__panelFerryClean.hidden>=3,"removed elements were not counted");
   document.documentElement.dataset.result="passed";
 })().catch(error=>{document.documentElement.dataset.result=error.message;});
 </script>`;
   const file=join(dir,"index.html");
   writeFileSync(file,html);
-  const result=spawnSync(chrome,["--headless","--disable-gpu","--no-first-run","--no-default-browser-check",
-    "--no-sandbox","--disable-background-timer-throttling","--disable-renderer-backgrounding",
-    "--user-data-dir="+join(dir,"profile"),"--dump-dom","--window-size=920,800","--virtual-time-budget=5500",
-    pathToFileURL(file).href],{encoding:"utf8",timeout:25000,maxBuffer:2*1024*1024});
-  assert.equal(result.status,0,result.error?.message||result.stderr);
-  assert.equal(result.stdout.match(/<html[^>]*data-result="([^"]+)"/)?.[1],"passed","Chromium fixture");
+  const chromium=await openChromium(pathToFileURL(file).href);
+  try{
+    const result=await chromium.until('document.documentElement?.dataset.result');
+    assert.equal(result,"passed","Chromium fixture");
+  }finally{await chromium.close();}
   console.log("Chromium passed original restoration, scroll/scale alignment, source reuse, and delayed ad filtering.");
 }finally{
   rmSync(dir,{recursive:true,force:true,maxRetries:5});

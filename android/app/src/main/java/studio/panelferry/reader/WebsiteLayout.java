@@ -3,13 +3,16 @@ package studio.panelferry.reader;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import org.json.JSONException;
@@ -18,7 +21,13 @@ import org.json.JSONObject;
 /** Keeps the publisher's real DOM in a WebView without access to the reader bridge. */
 final class WebsiteLayout {
     private final ReaderActivity activity;
-    private LinearLayout pane;
+    private FrameLayout pane;
+    private LinearLayout bar;
+    private Button fullscreenButton;
+    private boolean immersive;
+    private final Runnable hideChrome = () -> {
+        if (immersive && bar != null && !bar.hasFocus()) bar.setVisibility(View.INVISIBLE);
+    };
     private WebView browser, retained;
     private TextView indicator;
     private String token = "", address = "", progress = "";
@@ -103,12 +112,12 @@ final class WebsiteLayout {
         review = placing = returning = false;
         firstRef = ref;
         firstOffset = Double.isFinite(position) ? Math.max(0, Math.min(1, position)) : 0;
-        pane = new LinearLayout(activity);
-        pane.setOrientation(LinearLayout.VERTICAL);
+        pane = new FrameLayout(activity);
         pane.setBackgroundColor(0xfff7f5ed);
 
-        LinearLayout bar = new LinearLayout(activity);
+        bar = new LinearLayout(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(0xfff7f5ed);
         Button back = new Button(activity);
         back.setText("Reader");
         back.setAllCaps(false);
@@ -128,7 +137,13 @@ final class WebsiteLayout {
         bar.addView(back);
         bar.addView(indicator, new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(toggle);
-        pane.addView(bar);
+        fullscreenButton = new Button(activity);
+        fullscreenButton.setText("⛶");
+        fullscreenButton.setContentDescription("Enter fullscreen");
+        fullscreenButton.setMinimumWidth(0);
+        fullscreenButton.setMinWidth(0);
+        fullscreenButton.setOnClickListener(v -> setImmersive(!immersive));
+        bar.addView(fullscreenButton, new LinearLayout.LayoutParams(-2, -2));
 
         boolean reuse = retained != null && retainedAds == blockAds && same(url, retained.getUrl());
         if (reuse) {
@@ -141,6 +156,36 @@ final class WebsiteLayout {
         browser.getSettings().setSupportZoom(true);
         browser.getSettings().setBuiltInZoomControls(true);
         browser.getSettings().setDisplayZoomControls(false);
+        browser.setOnTouchListener(new View.OnTouchListener() {
+            private final int slop = ViewConfiguration.get(activity).getScaledTouchSlop();
+            private float startX, startY;
+            private boolean tap;
+
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                float x = e.getX(), y = e.getY();
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startX = x;
+                        startY = y;
+                        tap = true;
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        tap &= Math.abs(x-startX) < slop && Math.abs(y-startY) < slop;
+                        break;
+                    case MotionEvent.ACTION_CANCEL:
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        tap = false;
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        if (immersive && tap && e.getEventTime()-e.getDownTime() < 350 &&
+                                v.getWidth() > 0 && v.getHeight() > 0) {
+                            toggleChrome((WebView)v, x/v.getWidth(), y/v.getHeight());
+                        }
+                        break;
+                }
+                return false;
+            }
+        });
         browser.setWebViewClient(new PublisherSafeClient(activity, blockAds) {
             @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest req) {
                 String next = req.getUrl().toString();
@@ -179,11 +224,58 @@ final class WebsiteLayout {
                 return true;
             }
         });
-        pane.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1f));
+        pane.addView(browser, new FrameLayout.LayoutParams(-1, -1));
+        pane.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        bar.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> sizeBrowser());
         activity.reader.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        activity.root.addView(pane);
+        activity.root.addView(pane, new FrameLayout.LayoutParams(-1, -1));
         if (reuse) didPrepare(browser);
         else browser.loadUrl(url);
+        return true;
+    }
+
+    private void sizeBrowser() {
+        if (browser == null || bar == null) return;
+        FrameLayout.LayoutParams size = (FrameLayout.LayoutParams) browser.getLayoutParams();
+        int margin = immersive ? 0 : bar.getHeight();
+        if (size.topMargin != margin) {
+            size.topMargin = margin;
+            browser.setLayoutParams(size);
+        }
+    }
+
+    private void setImmersive(boolean enabled) {
+        if (immersive == enabled) return;
+        immersive = enabled;
+        fullscreenButton.setText(enabled ? "×" : "⛶");
+        fullscreenButton.setContentDescription(enabled ? "Exit fullscreen" : "Enter fullscreen");
+        fullscreenButton.clearFocus();
+        showChrome(true);
+        sizeBrowser();
+        activity.setReaderImmersive(enabled);
+    }
+
+    private void showChrome(boolean shown) {
+        activity.handler.removeCallbacks(hideChrome);
+        bar.setVisibility(shown ? View.VISIBLE : View.INVISIBLE);
+        android.view.accessibility.AccessibilityManager accessibility =
+            activity.getSystemService(android.view.accessibility.AccessibilityManager.class);
+        if (immersive && shown && (accessibility == null || !accessibility.isTouchExplorationEnabled()))
+            activity.handler.postDelayed(hideChrome, 3200);
+    }
+
+    private void toggleChrome(WebView w, float x, float y) {
+        if (x < .28 || x > .72) return;
+        if (!ready) {showChrome(bar.getVisibility() != View.VISIBLE);return;}
+        w.evaluateJavascript("window.__panelFerryLayout?.controlsHit(" + x + "," + y + ")", hit -> {
+            if (immersive && w == browser && "true".equals(hit))
+                showChrome(bar.getVisibility() != View.VISIBLE);
+        });
+    }
+
+    boolean leaveFullscreen() {
+        if (!immersive) return false;
+        setImmersive(false);
         return true;
     }
 
@@ -286,10 +378,12 @@ final class WebsiteLayout {
     boolean close(String error) {
         if (browser == null) return false;
         WebView prior = browser;
+        leaveFullscreen();
         browser = null;
         ready = false;
         activity.root.removeView(pane);
         pane.removeView(prior);
+        prior.setOnTouchListener(null);
         prior.setWebViewClient(new WebViewClient());
         prior.stopLoading();
         prior.destroy();

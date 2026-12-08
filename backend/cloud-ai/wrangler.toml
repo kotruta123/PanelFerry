@@ -1,0 +1,21 @@
+name = "panelferry-cloud-ai"
+main = "index.mjs"
+compatibility_date = "2026-12-07"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT = "panel-ferry"
+CORS_ORIGINS = "https://kotruta123.github.io,https://appassets.androidplatform.net,null"
+DAILY_READER_REQUESTS = "30"
+DAILY_GLOBAL_REQUESTS = "150"
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "AI_QUOTA"
+class_name = "AIQuota"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AIQuota"]

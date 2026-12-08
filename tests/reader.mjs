@@ -117,6 +117,48 @@ assert.ok(bounded.length>1);
 assert.ok(bounded.every(values=>values.length<=12&&values.reduce((n,s)=>n+Array.from(s).length,0)<=6000));
 console.log("Complete Korean questions, repeated dialogue, artwork-specific context, incomplete OCR and relay batch limits passed with mocked providers.");
 
+env.FERRY_WEB_CONFIG={aiOrigin:"https://panelferry-test.workers.dev"};
+let signedIn=true;
+env.FerryAccount={profile:()=>({verified:signedIn}),relayToken:async()=>"test-id-token"};
+env.AbortController=AbortController;
+const aiRequests=[];
+env.fetch=async(url,options)=>{
+  assert.equal(url,"https://panelferry-test.workers.dev/v1/translate");
+  assert.equal(options.headers.authorization,"Bearer test-id-token");
+  const payload=JSON.parse(options.body);aiRequests.push(payload);
+  assert.deepEqual(Object.keys(payload).sort(),["context","dialogue","from","texts","to"]);
+  if(payload.texts.some(text=>text.includes("한도")))return {ok:false,status:429,json:async()=>({error:"Daily allowance reached."})};
+  return {ok:true,status:200,json:async()=>({texts:payload.texts.map(()=>payload.to==="ru"?"С-Сыль-а… ты пришла…?":"S-Seul-a… you’re here…?")})};
+};
+vm.runInContext(fs.readFileSync(new URL("cloud-ai.js",root),"utf8"),context);
+const aiFixture={lang:"en",url:"https://chapter.example/",items:[{type:"image",regions:[{text:whole,lang:"ko"}]}]};
+const automatic=()=>env.FerryDevice.translate(aiFixture,"en","",()=>{},()=>true,()=>true,{engine:"device",contextAI:true,
+  neighbors:[{lang:"ko",lettering:true,text:"친구가 문을 열었다."},{lang:"ko",lettering:false,text:"페이지 제목"}]});
+const aiEdition=await automatic();
+assert.equal(aiEdition.engine,"Context AI");
+assert.equal(aiEdition.items[0].regions[0].translated,"S-Seul-a… you’re here…?");
+assert.equal(aiRequests.length,1);
+assert.equal(aiRequests[0].dialogue,true);
+assert.match(aiRequests[0].context,/친구가 문을 열었다/u);
+assert.doesNotMatch(aiRequests[0].context,/페이지 제목/u);
+await automatic();
+assert.equal(aiRequests.length,1,"Automatic Context AI reuses matches for identical text and context.");
+const aiRussian=await run(aiFixture,"ai","ru");
+assert.equal(aiRussian.items[0].regions[0].translated,"С-Сыль-а… ты пришла…?");
+env.PanelHost.compact=raw=>{
+  const payload=JSON.parse(raw);
+  env.panelDeviceReply({id:payload.id,texts:payload.texts.map(()=>"The device translated this.")});
+};
+const fallbackFixture={lang:"ko",items:[{type:"image",regions:[{text:"오늘 한도를 다 썼어.",lang:"ko"}]}]};
+const localEdition=await run(fallbackFixture,"ai","en");
+assert.match(localEdition.engine,/On-device/u);
+assert.equal(localEdition.items[0].regions[0].translated,"The device translated this.");
+assert.equal(aiRequests.length,3);
+signedIn=false;
+await run({lang:"ko",items:[{type:"text",lang:"ko",text:"손님 모드"}]},"ai","en");
+assert.equal(aiRequests.length,3,"A guest cannot submit text to Context AI.");
+console.log("Context AI passed authenticated opt-in, scoped neighboring context, EN/RU output, isolated caching and quota fallback with a mocked endpoint.");
+
 const f=vm.runInContext("FerryLettering",context),W=60,H=24;
 const pixels=new Uint8ClampedArray(W*H*4).fill(255);
 function paint(x,y,v){const i=(y*W+x)*4;pixels.fill(v,i,i+3);}

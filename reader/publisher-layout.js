@@ -311,5 +311,10 @@
     }
     window.scrollBy({top:delta,behavior:"instant"});
   }
-  window.__panelFerryLayout={register,receive,show,near,scrollToRef};
+  function controlsHit(x,y){
+    if(x<.28||x>.72||y<0||y>1||(window.visualViewport?.scale||1)>1.05||window.getSelection()?.toString())return false;
+    const target=document.elementFromPoint(x*innerWidth,y*innerHeight);
+    return !!target&&!target.closest("a,button,input,select,textarea,summary,iframe,[role=button],[contenteditable],dialog");
+  }
+  window.__panelFerryLayout={register,receive,show,near,scrollToRef,controlsHit};
 })();

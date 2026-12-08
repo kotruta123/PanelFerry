@@ -122,6 +122,8 @@
       window.scrollTo({top : start, behavior : "auto"});
       await sleep(150);
       window.__panelFerryClean?.clean();
+      const hiddenAds=window.__panelFerryClean?.hidden||0;
+      if(hiddenAds)notes.push("Filtered "+hiddenAds+" identified advertising elements.");
       window[key] = {ready : true, value : snapshot(notes)};
     } catch (e) {
       window[key] = {ready : true, error : String(e.message || "This page could not be captured.")};

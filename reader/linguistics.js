@@ -140,12 +140,16 @@
     canvas.width=canvas.height=1;
     return boundary?Math.min(.47,Math.round(boundary/scale)/H):0;
   }
-  function media(url,page) {return "media?url="+encodeURIComponent(url)+"&page="+encodeURIComponent(page);}
+  function media(url,page) {
+    if(typeof FerryWeb!=="undefined"&&FerryWeb.web)return FerryWeb.media(url,page);
+    return "media?url="+encodeURIComponent(url)+"&page="+encodeURIComponent(page);
+  }
   function hash(s){let n=2166136261;for(let i=0;i<s.length;i++)n=Math.imul(n^s.charCodeAt(i),16777619);return(n>>>0).toString(36);}
   function describe(snapshot,options={}){
     const url=snapshot.url,title=snapshot.title||new URL(url).hostname,items=[],warnings=[...(snapshot.warnings||[])],counts={};
+    const web=typeof FerryWeb!=="undefined"&&FerryWeb.web;
     const imported=snapshot.items||[];
-    const comic=snapshot.local||!!snapshot.catalog||/\/(chapter|chapters|episode|episodes|viewer|volumes)(?:[-_/]|$)/i.test(new URL(url).pathname)||
+    const comic=snapshot.local||snapshot.comic===true||!!snapshot.catalog||/\/(chapter|chapters|episode|episodes|viewer|volumes)(?:[-_/]|$)/i.test(new URL(url).pathname)||
       imported.filter(i=>i.type==="image"&&!i.secondary&&Number(i.height)>460).length>=5||
       imported.filter(i=>i.type==="image"&&i.layout&&!i.secondary).length>=4;
     const artHint=base(snapshot.catalog?.language)||artworkHint(url);
@@ -162,13 +166,15 @@
         items.push({type:"image",src:"",originalURL:it.localImage,localImage:it.localImage,hint:artHint,alt:it.alt||"",width:0,height:0,regions:[],ocr:"pending"});
         continue;
       }
-      if(!/^https:\/\//i.test(it.src||"")){if(!warnings.includes("Some embedded images could not be imported."))warnings.push("Some embedded images could not be imported.");continue;}
-      items.push({type:"image",src:media(it.src,url),originalURL:it.src,hint:artworkHint(it.src)||artHint||base(it.artLang),siteHint:base(it.lang)||hint,ref:it.ref,layout:it.layout,alt:it.alt||"",width:Number(it.width)||0,height:Number(it.height)||0,regions:[],ocr:"pending"});
+      const src=web||/^https:\/\//i.test(it.src||"")?media(it.src,url):"";
+      if(!src){if(!warnings.includes("Some embedded images could not be imported."))warnings.push("Some embedded images could not be imported.");continue;}
+      items.push({type:"image",src,originalURL:it.src,hint:artworkHint(it.src)||artHint||base(it.artLang),siteHint:base(it.lang)||hint,ref:it.ref,layout:it.layout,alt:it.alt||"",width:Number(it.width)||0,height:Number(it.height)||0,regions:[],ocr:"pending"});
     }
     if(!items.length)throw Error("No readable text or images appeared on this page.");
     const languages=Object.keys(counts).sort((a,b)=>counts[b]-counts[a]);
     const lang=languages[0]||base(options.artLanguage)||hint||"und";
-    return {url,title,lang,recognition:recognitionVersion,layoutVersion:snapshot.layoutVersion||0,comic,story,catalog:snapshot.catalog||null,local:!!snapshot.local,languages:languages.length?languages:lang==="und"?[]:[lang],artLanguages:[],items,warnings,next:/^https:\/\//i.test(snapshot.next||"")?snapshot.next:"",id:hash(url+JSON.stringify(raw)+JSON.stringify([options.scope,options.artLanguage,options.ocrDetail])),hint};
+    const next=web?FerryWeb.address(snapshot.next):/^https:\/\//i.test(snapshot.next||"")?snapshot.next:"";
+    return {url,title,lang,recognition:recognitionVersion,layoutVersion:snapshot.layoutVersion||0,comic,story,catalog:snapshot.catalog||null,local:!!snapshot.local,languages:languages.length?languages:lang==="und"?[]:[lang],artLanguages:[],items,warnings,next,id:hash(url+JSON.stringify(raw)+JSON.stringify([options.scope,options.artLanguage,options.ocrDetail])),hint};
   }
   let parked=null,parkTimer;
   async function analyze(snapshot,progress,active,device,options={},hooks={}){
@@ -198,6 +204,7 @@
       const promise=(async()=>{
         const retained=hooks.localBlob?.(p);if(retained)return retained;
         if(p.localImage){const b=await FerryImports.blob(p.localImage);if(!b)throw Error("Image unavailable.");return b;}
+        if(typeof FerryWeb!=="undefined"&&FerryWeb.web)return FerryWeb.imageBlob(p.src,abort.signal);
         const response=await fetch(p.src,{signal:abort.signal});if(!response.ok)throw Error("Image unavailable.");return response.blob();})();
       promise.catch(()=>{});fetches.set(i,promise);
     }

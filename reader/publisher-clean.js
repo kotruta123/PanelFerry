@@ -19,7 +19,19 @@
   const overlayPosition=style=>style.position==="fixed"||style.position==="sticky"||
     style.position==="absolute"&&Number(style.zIndex)>=10;
   const guardHosts=/(?:^|\.)(?:adnxs\.com|adsco\.re|adsterra\.com|ad-maven\.com|clickadu\.com|doubleclick\.net|exoclick\.com|exosrv\.com|googleadservices\.com|googlesyndication\.com|instacams\.com|juicyads\.com|mgid\.com|onclicka\.com|popads\.net|popcash\.net|propellerads\.com|trafficjunky\.net|trafficstars\.com)$/i;
-  let queued=false, rescan=false, work=new Set(), parents=new Set();
+  let queued=false, rescan=false, work=new Set(), parents=new Set(), hidden=0;
+  const observedRoots=new WeakSet();
+  const parentOf=node=>node?.parentElement||node?.getRootNode?.()?.host||null;
+  const insidePatch=el=>{
+    for(let node=el;node?.nodeType===1;node=parentOf(node)){
+      if(node.hasAttribute("data-panel-ferry-overlay"))return true;
+    }
+    return false;
+  };
+  function remove(el){
+    if(!el.isConnected)return;
+    el.remove();hidden++;
+  }
   function isAdURL(value,frame){
     try{
       const u=new URL(value,document.baseURI);
@@ -27,33 +39,44 @@
     }catch{return false;}
   }
   function overlay(el) {
-    for (let p=el,i=0;p&&p!==document.body&&i<6;p=p.parentElement,i++) {
+    for (let p=el,i=0;p&&p!==document.body&&i<8;p=parentOf(p),i++) {
       const style=getComputedStyle(p);
       if (overlayPosition(style)) {
-        if (!p.matches(reader)&&!p.querySelector(reader)&&p.querySelectorAll("img").length<=4&&p.querySelectorAll("p").length<9)return p;
+        const content=p.shadowRoot||p;
+        if (!p.matches(reader)&&!p.querySelector(reader)&&!content.querySelector(reader)&&
+            content.querySelectorAll("img").length<=4&&content.querySelectorAll("p").length<9)return p;
         return null;
       }
     }
     return null;
   }
   function inspect(el) {
-    if (!el?.isConnected||el===document.body||el===document.documentElement||el.matches(reader)||el.closest("[data-panel-ferry-overlay]")) return;
-    if (el.matches(adSlots)&&!el.querySelector(reader)) { el.remove(); return; }
+    if (!el?.isConnected||el===document.body||el===document.documentElement||el.matches(reader)||insidePatch(el)) return;
+    if (el.matches(adSlots)&&!el.querySelector(reader)&&!el.shadowRoot?.querySelector(reader)) { remove(el); return; }
     const link=el.getAttribute("src")||el.getAttribute("href")||el.getAttribute("data-src");
     if (link&&isAdURL(link,el.tagName==="IFRAME")) {
-      (overlay(el)||el).remove(); return;
+      remove(overlay(el)||el); return;
     }
     const label=el.getAttribute("aria-label")||el.getAttribute("title")||"";
     const copy=el.textContent||"";
     if (adText.test(label)||copy.length<=800&&adKeywords.test(copy)) {
       const box=overlay(el);
-      if (box&&(adText.test(label)||adText.test(copy)||adText.test(el.innerText||"")))box.remove();
+      if (box&&(adText.test(label)||adText.test(copy)||adText.test(el.innerText||"")))remove(box);
     }
   }
-  function clean(root) {
+  function clean(root,depth=0) {
     if (root.nodeType===1&&(root.matches(adSlots)||root.matches(candidates)))inspect(root);
     if (!root.isConnected&&root!==document)return;
     for (const el of root.querySelectorAll(adSlots+","+candidates))inspect(el);
+    if(depth>=8)return;
+    const tree=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT);
+    let checked=0;
+    for(let node=root;node&&checked<65000;node=tree.nextNode(),checked++){
+      const shadow=node.shadowRoot;
+      if(!shadow||observedRoots.has(shadow)||insidePatch(node))continue;
+      observe(shadow);
+      clean(shadow,depth+1);
+    }
   }
   function scan() {
     queued=false;
@@ -61,34 +84,38 @@
     work=new Set();parents=new Set();rescan=false;
     if(full){clean(document);return;}
     for (const el of changed)inspect(el);
-    for (const root of items)if(!items.has(root.parentElement))clean(root);
+    for (const root of items)if(!items.has(parentOf(root)))clean(root);
+  }
+  const observer=new MutationObserver(events=>{
+    for (const event of events) {
+      const target=event.type==="characterData"?event.target.parentElement:event.target;
+      if(insidePatch(target))continue;
+      if(event.type==="attributes"){
+        if(target.matches(adSlots+","+candidates))parents.add(target);
+      }else{
+        if(target?.nodeType===1&&(event.type==="characterData"||event.addedNodes.length))parents.add(target);
+        for(const node of event.addedNodes)if(node.nodeType===1&&!node.matches("[data-panel-ferry-overlay]"))work.add(node);
+      }
+      if(work.size+parents.size>=320){rescan=true;break;}
+    }
+    if((rescan||work.size||parents.size)&&!queued){queued=true;setTimeout(scan,120);}
+  });
+  function observe(root){
+    observedRoots.add(root);
+    observer.observe(root,{childList:true,subtree:true,characterData:true,attributes:true,
+      attributeFilter:["class","style","href","src","title","aria-label","data-ad-slot","data-ad-unit","data-ad-zone","data-ad-placement"]});
   }
   function start() {
     if(!document.documentElement)return;
+    observe(document.documentElement);
     clean(document);
     document.addEventListener("click",event=>{
       if(!event.isTrusted)return;
       const a=event.target.closest?.("a[target='_blank']");
       if(a?.origin===location.origin)a.target="_self";
     },true);
-    const observer=new MutationObserver(events=>{
-      for (const event of events) {
-        const target=event.type==="characterData"?event.target.parentElement:event.target;
-        if(target?.closest?.("[data-panel-ferry-overlay]"))continue;
-        if(event.type==="attributes"){
-          if(target.matches(adSlots+","+candidates))parents.add(target);
-        }else{
-          if(target?.nodeType===1&&(event.type==="characterData"||event.addedNodes.length))parents.add(target);
-          for(const node of event.addedNodes)if(node.nodeType===1&&!node.matches("[data-panel-ferry-overlay]"))work.add(node);
-        }
-        if(work.size+parents.size>=320){rescan=true;break;}
-      }
-      if((rescan||work.size||parents.size)&&!queued){queued=true;setTimeout(scan,120);}
-    });
-    observer.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,
-      attributeFilter:["class","style","href","src","title","aria-label","data-ad-slot","data-ad-unit","data-ad-zone","data-ad-placement"]});
   }
-  window.__panelFerryClean={clean:()=>clean(document)};
+  window.__panelFerryClean={clean:()=>clean(document),get hidden(){return hidden;}};
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start,{once:true});
   else start();
 })();

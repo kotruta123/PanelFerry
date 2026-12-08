@@ -3,7 +3,10 @@
   const ios=window.webkit?.messageHandlers?.panel,pending=new Map(),unavailable=new Map(),readyPairs=new Set();
   let serial=0,worker=null,workerTask=null,idle;const id=()=>String(++serial);
   window.panelDeviceReply=r=>{const p=pending.get(r.id);if(p){clearInterval(p.timer);pending.delete(r.id);p.resolve(r);}};
+  const browser=typeof FerryWeb!=="undefined"&&FerryWeb.web?FerryWeb:null;
   function call(kind,payload) {
+    if(browser&&kind==="catalog")return browser.catalog(payload);
+    if(browser&&kind==="account"&&typeof FerryWebAccount!=="undefined")return FerryWebAccount.handle(payload);
     const key=id(),wait=kind==="catalog"?35000:kind==="account"?38000:kind==="ocr"?150000:kind==="compact"?210000:kind==="vision"?30000:kind==="cloud"?120000:ios?180000:20000;
     return new Promise(resolve=>{
       let left=wait,at=Date.now();
@@ -18,7 +21,8 @@
   }
   function open(url,token,blockAds=true){
     if(ios){ios.postMessage({kind:"open",url,token,blockAds});return true;}
-    if(window.PanelHost){PanelHost.open(url,token,blockAds);return true;}return false;
+    if(window.PanelHost){PanelHost.open(url,token,blockAds);return true;}
+    return browser?.open(url,token,blockAds)||false;
   }
   function stopWorker(){clearTimeout(idle);worker?.terminate();worker=null;}
   function cancel(){if(workerTask){const task=workerTask;workerTask=null;stopWorker();task.reject(Error("Paused."));}}
@@ -50,6 +54,7 @@
   const compactLanguages=new Set(("af ar be bg bn ca cs cy da de el en eo es et fa fi fr ga gl gu "+
     "he hi hr ht hu id is it ja ka kn ko lt lv mk mr ms mt nl no pl pt ro ru sk sl sq sv sw ta te th tl tr uk ur vi zh").split(" "));
   const deeplWait=new Map();
+  let contextAIWait=0;
   function smoothDialogue(value,target){
     if(target!=="en")return value;
     return value.replace(/^(Do|Does|Did) not (I|you|he|she|we|they) (.+\?)$/iu,(_,verb,pronoun,rest)=>
@@ -78,11 +83,11 @@
     const foreign=(value.match(/\p{Script=Hangul}/gu)||[]).length;
     return targetLetters>foreign&&foreign<original;
   }
-  function* cloudBatches(jobs){
+  function* cloudBatches(jobs,ai){
     let batch=[],characters=0;
     for(const job of jobs){
-      const size=Array.from(job.text).length;
-      if(batch.length&&(batch.length===12||characters+size>6000)){
+      const size=ai?job.text.length:Array.from(job.text).length;
+      if(batch.length&&(batch.length===(ai?8:12)||characters+size>(ai?1900:6000))){
         yield batch;batch=[];characters=0;
       }
       batch.push(job);characters+=size;
@@ -90,8 +95,10 @@
     if(batch.length)yield batch;
   }
   async function translate(page,to,override,progress,confirm,active,options={}){
-    const quality=options.quality==="quick"?"quick":"best",cloud=options.engine==="cloud",fallbackOnly=options.engine==="portable";
-    const shared=cloud&&options.relay===true;
+    const quality=options.quality==="quick"?"quick":"best",deepL=options.engine==="cloud",fallbackOnly=options.engine==="portable";
+    const ai=(options.engine==="ai"||options.engine==="device"&&options.contextAI===true)&&
+      typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
+    const cloud=deepL||ai,shared=deepL&&options.relay===true;
     const compact=typeof window.PanelHost?.compact==="function"&&!fallbackOnly;
     const check=()=>{if(!active())throw Error("Paused.");};
     const doc=JSON.parse(JSON.stringify(page));doc.target=to;doc.originalOnly=false;
@@ -122,14 +129,15 @@
         e.from="";
       }
       const start=Math.floor(i/8)*8;
-      const context=cloud?[...ordered.slice(Math.max(0,start-2),start+10).filter(r=>r.from===e.from&&r.lettering===e.lettering).map(r=>r.rec.text),
-        ...(options.neighbors||[]).filter(r=>r.lang===e.from&&r.lettering===e.lettering).map(r=>r.text)].join("\n").slice(0,3500):"";
-      const group=JSON.stringify([e.from,context]);
+      const context=cloud?[...(options.neighbors||[]).filter(r=>r.lang===e.from&&r.lettering===e.lettering).map(r=>r.text),
+        ...ordered.slice(Math.max(0,start-2),start+10).filter(r=>r.from===e.from&&r.lettering===e.lettering).map(r=>r.rec.text)]
+        .join("\n").slice(0,ai?1600:3500):"";
+      const group=JSON.stringify([e.from,context,e.lettering]);
       if(!groups.has(group))groups.set(group,[]);
       const refs=e.parts.map(text=>{
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
-        const key=cloud?JSON.stringify(["pf29","cloud",dialogue,e.from,to,context,text]):localKey;
+        const key=cloud?JSON.stringify(["pf29",ai?"context-ai-v1":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,dialogue};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
       });links.push([e.rec,refs]);
@@ -158,18 +166,22 @@
       const {from,context}=group[0],pairId=from+":"+to;
       let reason="";
       try{
-        if(cloud&&Date.now()>=(deeplWait.get(shared)||0)){
-          for(const batch of cloudBatches(pendingJobs())){
+        const providerName=ai?"Context AI":shared?"DeepL · shared":"DeepL · contextual";
+        if(cloud&&Date.now()>=(ai?contextAIWait:deeplWait.get(shared)||0)){
+          for(const batch of cloudBatches(pendingJobs(),ai)){
             check();
             const request={from,to,context,texts:batch.map(j=>j.text)};
-            const r=shared?await FerryRelay.translate(request):await call("cloud",{op:"translate",...request});check();
+            const r=ai?await FerryCloudAI.translate({...request,dialogue:batch[0].dialogue}):
+              shared?await FerryRelay.translate(request):await call("cloud",{op:"translate",...request});check();
             if(r.error||r.timeout||!valid(r.texts,batch.length)){
-              reason=r.error||(r.timeout?"DeepL did not respond.":"DeepL returned an incomplete batch.");
-              if(r.timeout||r.connected===false||r.status===0||[401,403,429,456].includes(r.status)||r.status>=500)
-                deeplWait.set(shared,Date.now()+60000);
+              reason=r.error||(r.timeout?providerName+" did not respond.":providerName+" returned an incomplete batch.");
+              if(r.timeout||r.connected===false||r.status===0||[401,403,429,456].includes(r.status)||r.status>=500){
+                const until=Date.now()+(r.status===429&&ai?5*60000:60000);
+                if(ai)contextAIWait=until;else deeplWait.set(shared,until);
+              }
               break;
             }
-            await accept(batch,r.texts,shared?"DeepL · shared":"DeepL · contextual","key");
+            await accept(batch,r.texts,providerName,"key");
           }
         }
         if(cloud&&pendingJobs().length){
@@ -244,8 +256,8 @@
     doc.engine=engines.size?[...engines].join(" · "):all.some(r=>r.translationIssue)?"Original where translation is unavailable":"Page is already in "+(FerryTargets[to]?.name||to);
     return doc;
   }
-  function preload(url,token,blockAds=true){if(ios){ios.postMessage({kind:"preload",url,token,blockAds});return true;}if(window.PanelHost?.preload){PanelHost.preload(url,token,blockAds);return true;}return false;}
-  function stopPreload(token){if(ios)ios.postMessage({kind:"stopPreload",token});else window.PanelHost?.stopPreload?.(token);}
+  function preload(url,token,blockAds=true){if(ios){ios.postMessage({kind:"preload",url,token,blockAds});return true;}if(window.PanelHost?.preload){PanelHost.preload(url,token,blockAds);return true;}return browser?.preload(url,token,blockAds)||false;}
+  function stopPreload(token){if(ios)ios.postMessage({kind:"stopPreload",token});else if(window.PanelHost?.stopPreload)PanelHost.stopPreload(token);else browser?.stopPreload(token);}
   window.FerryDevice={preload,stopPreload,apple:!!ios,
     get nativeOCR(){return typeof window.PanelHost?.vision==="function";},
     get identify(){return !!ios||typeof window.PanelHost?.identify==="function";},

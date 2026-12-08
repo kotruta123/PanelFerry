@@ -18,6 +18,12 @@ If you choose DeepL for a chapter or enable it by default, the app sends text, n
 
 If the publisher enables shared DeepL, the app sends the same text and a Firebase ID token to the publisher’s relay. The relay validates the token, records character counts and forwards the text to DeepL. Its quota records contain a Firebase user ID, the usage date and character totals.
 
+## Optional Context AI and web imports
+
+If you enable Context AI, Panel Ferry sends recognized text, nearby lines and language choices to Cloudflare Workers AI. The relay checks your Firebase sign-in and keeps daily quota counts keyed by a hash of your account ID. Chapter images, publisher URLs and personal account details are outside the model request.
+
+The web reader uses IndexedDB for accounts, offline artwork and local reading data. It caches app files in your browser for offline launch. If an enabled publisher import service is used, it receives the public publisher URL and requests that content. Account sync uses the same project and access controls as the mobile app.
+
 ## Device controls
 
 Use **Shelf → Remove** to remove a chapter. **Settings → Clear translation & OCR cache** clears reusable recognition and translation results. Use the Offline translation packs section for model storage. Use app storage controls to clear other local reading data. Sign out before transferring a device. The app uses no advertising or in-app billing.

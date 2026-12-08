@@ -1,0 +1,42 @@
+name: Deploy Panel Ferry Web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "reader/**"
+      - "web/**"
+      - "tools/build_pages.mjs"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: panel-ferry-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/configure-pages@v5
+      - run: node tools/build_pages.mjs
+        env:
+          PANELFERRY_IMPORT_ORIGIN: ${{ vars.PANELFERRY_IMPORT_ORIGIN }}
+          PANELFERRY_AI_ORIGIN: ${{ vars.PANELFERRY_AI_ORIGIN }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: outputs/pages
+      - uses: actions/deploy-pages@v4
+        id: deploy

@@ -14,6 +14,17 @@ public final class Bridge {
     @JavascriptInterface public void stopPreload(final String id){
         activity.runOnUiThread(new Runnable(){public void run(){if(activity.background&&id.equals(activity.token))activity.closePublisher();}});
     }
+    @JavascriptInterface public void immersive(final String raw) {
+        if (raw.length() > 256) return;
+        activity.runOnUiThread(() -> {
+            try {
+                final JSONObject request = new JSONObject(raw);
+                final String id = request.getString("id");
+                activity.setReaderImmersive(request.getBoolean("enabled"));
+                activity.emit("panelDeviceReply", ReaderActivity.message("id", id));
+            } catch (JSONException ignored) {}
+        });
+    }
     @JavascriptInterface public void layout(final String raw) {
         if (raw.length() > 171000) return;
         activity.runOnUiThread(() -> {

@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.net.Uri;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.*;
 import android.widget.*;
 import java.io.*;
@@ -22,6 +23,7 @@ public final class ReaderActivity extends Activity {
     String browserAgent;
     final Handler handler = new Handler();
     FrameLayout root;
+    private boolean readerImmersive;
     LinearLayout browserPane;
     WebView reader, browser;
     String capture, layoutScript, publisherCleaner, token, initialURL;
@@ -64,8 +66,15 @@ public final class ReaderActivity extends Activity {
         root.setBackgroundColor(0xfff7f5ed);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
-                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                if (readerImmersive) {
+                    android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                    if (cutout == null) view.setPadding(0, 0, 0, 0);
+                    else view.setPadding(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
+                        cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
+                } else {
+                    view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                }
                 return insets;
             }
         });
@@ -94,6 +103,26 @@ public final class ReaderActivity extends Activity {
         }
         catch (IOException | JSONException e) { throw new IllegalStateException(e); }
         reader.loadUrl("https://" + HOST + "/index.html");
+    }
+    void setReaderImmersive(boolean enabled) {
+        if (readerImmersive == enabled) return;
+        readerImmersive = enabled;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars != null) {
+                if (enabled) {
+                    bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    bars.hide(WindowInsets.Type.systemBars());
+                } else bars.show(WindowInsets.Type.systemBars());
+            }
+        } else {
+            final int normal = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            final int hidden = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+            getWindow().getDecorView().setSystemUiVisibility(enabled ? hidden : normal);
+        }
+        root.requestApplyInsets();
     }
     WebView makeBrowser() {
         WebView w = new WebView(this);
@@ -283,6 +312,7 @@ public final class ReaderActivity extends Activity {
         }
     }
     @Override public void onBackPressed() {
+        if (website.leaveFullscreen()) return;
         if (website.returnToReader()) return;
         if (browser != null && !background) { finishCapture(message("cancelled", true)); return; }
         reader.evaluateJavascript("window.ferryBack && window.ferryBack()", new ValueCallback<String>() {
