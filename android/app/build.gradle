@@ -1,0 +1,40 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'studio.panelferry.reader'
+    compileSdk 36
+    buildToolsVersion "36.0.0"
+    defaultConfig {
+        applicationId 'studio.panelferry.reader'
+        minSdk 28
+        targetSdk 36
+        versionCode 12
+        versionName '2.8.1'
+        def installerAbi = providers.gradleProperty("panelFerryInstallerAbi").orNull
+        if (installerAbi) ndk { abiFilters installerAbi }
+    }
+    def uploadPath = System.getenv('PANELFERRY_KEYSTORE')
+    if (uploadPath) {
+        signingConfigs {
+            upload {
+                storeFile file(uploadPath)
+                storePassword System.getenv('PANELFERRY_STORE_PASSWORD')
+                keyAlias 'panelferry'
+                keyPassword System.getenv('PANELFERRY_STORE_PASSWORD')
+                storeType 'PKCS12'
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.upload
+    }
+    sourceSets.main.assets.srcDirs = ['../../reader']
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies {
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+    implementation 'com.google.mlkit:text-recognition-japanese:16.0.1'
+    implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
+    implementation 'com.google.mlkit:text-recognition-devanagari:16.0.1'
+    implementation 'com.google.mlkit:language-id:17.0.6'
+    implementation 'com.google.mlkit:translate:17.0.3'
+}
