@@ -1,9 +1,29 @@
 /* One OCR lane and one translation lane. Each finished section is published and saved independently. */
 const FerryFlow=(()=>{
+  function preserveCorrections(regions,previous){
+    const edits=previous.filter(r=>r.edited&&Array.isArray(r.box));
+    if(!edits.length)return regions;
+    const updated=[...regions];
+    for(const edit of edits){
+      const area=edit.box[2]*edit.box[3];
+      const matches=updated.map((region,index)=>{
+        if(!Array.isArray(region.box))return {index,overlap:0};
+        const other=region.box[2]*region.box[3];
+        return {index,overlap:FerryDialogue.coverage(edit.box,region.box)*Math.min(area,other)/Math.max(area,other)};
+      });
+      const match=matches.find(row=>row.overlap>=.75);
+      if(match&&!updated[match.index].edited)updated[match.index]={...updated[match.index],
+        text:edit.text,lang:edit.lang,translated:edit.translated,edited:true,manual:edit.manual,translationIssue:""};
+      else if(edit.manual&&matches.every(row=>row.overlap<.15)&&
+        !updated.some(region=>Array.isArray(region.box)&&FerryDialogue.coverage(edit.box,region.box)>=.15))updated.push(edit);
+    }
+    return updated;
+  }
   async function create(snapshot,scanOptions,events,saved,initialBlobs={}){
     const doc=FerryLanguage.describe(snapshot,scanOptions),token=saved?.token||("chapter-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9));
     if(saved&&saved.recognition!==doc.recognition)saved={...saved,titleDone:false,translatedTitle:"",engines:[]};
     const keys=doc.items.map((_,i)=>token+"/"+i),dirty=new Map(),engines=new Set(saved?.engines||[]),images=new Map();
+    const retryEdits=new Map();
     let target=saved?.target||"",options=saved?.options||{},override=saved?.override||"",priority=saved?.priority??0;
     let running=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",complete=false,bytes=0;
     let firstArtwork=false;
@@ -16,6 +36,7 @@ const FerryFlow=(()=>{
       doc.engine=(saved.engines||[]).join(" · ");doc.target=target;doc.sourceOverride=override;
       firstArtwork=doc.items.some(item=>item.type==="image"&&item.outputTarget===target&&item.regions?.length);
       for(const it of doc.items)if(it.type==="image"&&it.ocr==="ready")for(const r of it.regions){if(r.lang&&r.lang!=="und"&&!doc.languages.includes(r.lang))doc.languages.push(r.lang);}
+      doc.items.forEach((it,i)=>{if(it.ocr==="pending")rememberCorrections(i);});
     }
     const state=i=>{
       const it=doc.items[i];
@@ -47,7 +68,15 @@ const FerryFlow=(()=>{
     async function recognize(stamp){
       if(recognizing||!valid(stamp))return;recognizing=true;
       try{await FerryLanguage.analyze(snapshot,()=>{},()=>valid(stamp),FerryDevice,scanOptions,{page:doc,priority:()=>priority,
-        onCancel:cb=>scanCancel=cb,localBlob:it=>initialBlobs[it.src],blob:saveBlob,ready:i=>{if(valid(stamp)){changed(i);pump(stamp);}}});
+        onCancel:cb=>scanCancel=cb,localBlob:it=>initialBlobs[it.src],blob:saveBlob,ready:i=>{
+          if(!valid(stamp))return;
+          const it=doc.items[i],previous=retryEdits.get(i);
+          if(previous&&it.ocr==="ready"){
+            retryEdits.delete(i);
+            if(it.digest&&it.digest===previous.digest)it.regions=preserveCorrections(it.regions,previous.regions);
+          }
+          changed(i);pump(stamp);
+        }});
       }catch(e){if(valid(stamp)){error=e.message;events.status?.();}}
       finally{if(pass===stamp){recognizing=false;scanCancel=null;events.status?.();pump(stamp);}}
     }
@@ -70,7 +99,10 @@ const FerryFlow=(()=>{
           }
           const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
           const first=selected.length?Math.min(...selected):0,last=selected.length?Math.max(...selected):0;
-          const neighbors=[...doc.items.slice(Math.max(0,first-2),first),...doc.items.slice(last+1,last+3)].flatMap(it=>it.type==="text"?[it]:it.regions||[]).map(r=>({lang:r.lang,text:r.text}));
+          const neighbors=[...doc.items.slice(Math.max(0,first-2),first),...doc.items.slice(last+1,last+3)].flatMap(it=>{
+            const lettering=it.type==="image";
+            return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete).map(r=>({lang:r.lang,text:r.text,lettering}));
+          });
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{if(valid(stamp))events.phase?.(p,d,t);},events.packs,()=>valid(stamp),{...options,neighbors});
           if(!valid(stamp))return;
           if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}
@@ -104,12 +136,24 @@ const FerryFlow=(()=>{
       if(target&&(to!==target||source!==override||JSON.stringify(settings)!==JSON.stringify(options))){pause();for(const [i,it] of doc.items.entries()){delete it.outputTarget;delete it.translated;delete it.translationIssue;for(const r of it.regions||[]){delete r.translated;delete r.edited;delete r.translationIssue;}saveItem(i);}titleDone=false;firstArtwork=false;engines.clear();doc.translatedTitle="";}
       target=to;doc.target=to;doc.sourceOverride=source;options=settings;override=source;complete=false;start();
     }
-    function retry(i){if(!doc.items[i]||doc.items[i].type!=="image")return;doc.items[i].ocr="pending";delete doc.items[i].outputTarget;priority=i;complete=false;changed(i);start();}
+    function rememberCorrections(i){
+      const it=doc.items[i];
+      if(it.digest&&it.regions?.some(r=>r.edited)&&!retryEdits.has(i))retryEdits.set(i,{digest:it.digest,regions:it.regions});
+    }
+    function resetPanel(i){
+      const it=doc.items[i];
+      rememberCorrections(i);
+      it.ocr="pending";delete it.outputTarget;changed(i);
+    }
+    function retry(i){
+      if(doc.items[i]?.type!=="image")return;
+      pause();resetPanel(i);priority=i;complete=false;start();
+    }
     function retryRemaining(){
       if(disposed)return;
       pause();
       for(const [i,it] of doc.items.entries()){
-        if(it.ocr==="failed"||it.ocrReview){it.ocr="pending";delete it.outputTarget;changed(i);}
+        if(it.ocr==="failed"||it.ocrReview)resetPanel(i);
         else if(it.translationIssue){delete it.outputTarget;changed(i);}
       }
       complete=false;start();
@@ -118,5 +162,5 @@ const FerryFlow=(()=>{
     return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,start,pause,retry,retryRemaining,advance,flush,saveItem,getBlob:i=>images.get(i),
       dispose(){pause();disposed=true;images.clear();}, async forget(){await flush();await FerryData.write("session",[...keys,token+"/position"].map(k=>[k,null]));}};
   }
-  return {create};
+  return {create,preserveCorrections};
 })();

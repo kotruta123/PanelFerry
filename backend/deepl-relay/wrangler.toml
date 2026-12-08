@@ -5,6 +5,7 @@ workers_dev = true
 
 [vars]
 FIREBASE_PROJECT = "panel-ferry"
+DEEPL_HOST = "auto"
 TOTAL_CHARACTERS = "900000"
 DAILY_CHARACTERS = "6000"
 

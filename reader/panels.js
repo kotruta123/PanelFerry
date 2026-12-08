@@ -21,7 +21,7 @@ const FerryPanels = (() => {
     const paperCount = (l, t, r, b) => paper[b * stride + r] - paper[b * stride + l]
       - paper[t * stride + r] + paper[t * stride + l];
     const glyphs = [], queue = new Int32Array(width * height);
-    const tallest = Math.min(115, width * .15, height * .39);
+    const tallest = Math.min(115, width * (short ? .23 : .15), height * (short ? .52 : .39));
     const smallest = Math.max(5, Math.floor(width * .006));
     for (let i = 0; i < dark.length; i++) {
       if (!dark[i]) continue;
@@ -64,7 +64,7 @@ const FerryPanels = (() => {
     for (const row of rows) {
       let next;
       for (const g of row.letters.sort((a, b) => a.l - b.l)) {
-        if (next && g.l - next.r > Math.max(7, row.unit * 1.28)) { add(next); next = null; }
+        if (next && g.l - next.r > Math.max(7, row.unit * (short ? 1.55 : 1.28))) { add(next); next = null; }
         if (!next) next = {...g, letters:1, unit:row.unit};
         else {
           next.r = Math.max(next.r, g.r);
@@ -78,6 +78,17 @@ const FerryPanels = (() => {
     function add(line) {
       if (line.letters >= (short?2:3) && line.r - line.l >= Math.max(18, line.unit * (short?1.15:1.65))) lines.push(line);
     }
+    if (short) {
+      // Hangul syllables and trailing punctuation may occupy different component rows.
+      // Include them in the crop when their ink lies beside a lettering baseline.
+      for (const line of lines) {
+        for (const g of glyphs) {
+          if (g.h >= line.unit * .72 || g.t < line.t || g.b > line.b) continue;
+          if (g.r < line.l || g.l > line.r + line.unit * 1.5) continue;
+          line.r = Math.max(line.r, g.r);
+        }
+      }
+    }
     const groups = [];
     for (const line of lines.sort((a, b) => a.t - b.t || a.l - b.l)) {
       const match = groups.find(g => {
@@ -87,25 +98,26 @@ const FerryPanels = (() => {
           overlap >= Math.min(line.r - line.l, g.r - g.l) * .48 &&
           Math.max(g.unit, line.unit) / Math.min(g.unit, line.unit) <= 2;
       });
-      if (!match) groups.push({...line, rows:1});
+      if (!match) groups.push({...line, lines:[line]});
       else {
         match.l = Math.min(match.l, line.l);
         match.r = Math.max(match.r, line.r);
         match.b = Math.max(match.b, line.b);
         match.letters += line.letters;
-        match.rows++;
+        match.lines.push(line);
       }
     }
     const outside = groups.filter(a => !groups.some(b => a !== b && b.letters > a.letters &&
       a.l >= b.l-2 && a.r <= b.r+2 && a.t >= b.t-2 && a.b <= b.b+b.unit*.2));
     return outside
-      .filter(g => g.letters >= (short?2:4) && (g.rows > 1 || g.r - g.l >= g.unit * (short?1.3:2.4)))
+      .filter(g => g.letters >= (short?2:4) && (g.lines.length > 1 || g.r - g.l >= g.unit * (short?1.3:2.4)))
       .sort((a,b) => b.letters - a.letters).slice(0,14)
       .sort((a,b) => a.t-b.t || a.l-b.l).map(g => {
         const pad = Math.max(5, Math.round(g.unit * .24));
         const l = Math.max(0, g.l-pad), t = Math.max(0, g.t-pad);
         const r = Math.min(width, g.r+pad), b = Math.min(height, g.b+pad);
-        return {rect:[l,t,r-l,b-t],rows:g.rows,letters:g.letters,inverted};
+        const lines=g.lines.map(({l,t,r,b})=>[l,t,r-l,b-t]);
+        return {rect:[l,t,r-l,b-t],rows:lines.length,lines,letters:g.letters,inverted};
       });
   }
 
@@ -149,5 +161,24 @@ const FerryPanels = (() => {
     return {box:[x+limit(l-sx,0,cw),y+limit(t-sy,0,ch),x+limit(r-sx,0,cw),y+limit(b-sy,0,ch)],group,region};
   }
 
-  return {spots,sheet,locate};
+  // Compare each visible baseline to the OCR bounds. A contained fragment is
+  // evidence for the baseline, but it cannot account for the complete line.
+  function missingLines(lines, readings) {
+    return lines.filter(([x,y,w,h])=>{
+      const intervals=[];
+      for(const [a,b,c,d] of readings){
+        const vertical=Math.min(y+h,b+d)-Math.max(y,b);
+        const l=Math.max(x,a),r=Math.min(x+w,a+c);
+        if(vertical>=h*.55&&r>l)intervals.push([l,r]);
+      }
+      let covered=0,end=x;
+      for(const [l,r] of intervals.sort((a,b)=>a[0]-b[0])){
+        covered+=Math.max(0,r-Math.max(end,l));
+        end=Math.max(end,r);
+      }
+      return covered<w*.72;
+    });
+  }
+
+  return {spots,sheet,locate,missingLines};
 })();

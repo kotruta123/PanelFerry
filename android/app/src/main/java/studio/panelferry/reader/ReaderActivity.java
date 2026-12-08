@@ -283,7 +283,7 @@ public final class ReaderActivity extends Activity {
         }
     }
     @Override public void onBackPressed() {
-        if (website.close(null)) return;
+        if (website.returnToReader()) return;
         if (browser != null && !background) { finishCapture(message("cancelled", true)); return; }
         reader.evaluateJavascript("window.ferryBack && window.ferryBack()", new ValueCallback<String>() {
             public void onReceiveValue(String v) { if (!"true".equals(v)) finish(); }

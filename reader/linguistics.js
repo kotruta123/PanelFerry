@@ -1,6 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
+  const recognitionVersion=30;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -31,12 +32,28 @@
     const good=korean.filter(row=>{
       const count=scriptCount(row.text,hangul);
       return row.lang==="ko"&&usefulHangul(row,false)&&
-        (count>=4&&row.confidence>=.66||count>=2&&koreanEnding.test(row.text)&&row.confidence>=.78);
+        (count>=4&&row.confidence>=.66||count>=2&&koreanEnding.test(row.text)&&row.confidence>=.78)&&
+        !primary.some(prior=>prior.lang==="ko"&&!prior.incomplete&&FerryDialogue.coverage(prior.box,row.box)>.6&&
+          (row.incomplete||(prior.ink?.length||1)>(row.ink?.length||1)));
     });
     const count=good.reduce((n,r)=>n+scriptCount(r.text,hangul),0);
     if(!good.length||count<5&&good.length===1&&good[0].confidence<.90)return primary;
     const retained=primary.filter(p=>!good.some(r=>FerryDialogue.coverage(p.box,r.box)>.26));
     return [...retained,...good].sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
+  }
+  function checkLineCoverage(regions,spots=[],uncertain=[]){
+    const boxes=regions.flatMap(r=>r.ink);
+    for(const region of regions){
+      delete region.incomplete;
+      const connected=spots.filter(lines=>lines.some(line=>region.ink.some(box=>FerryDialogue.coverage(line,box)>.55)));
+      if(connected.some(lines=>FerryPanels.missingLines(lines,region.ink).length)||
+          uncertain.some(line=>region.ink.some(box=>FerryDialogue.coverage(line,box)>.55)&&
+            FerryPanels.missingLines([line],region.ink).length)){
+        region.incomplete=true;
+      }
+    }
+    return FerryPanels.missingLines(uncertain,boxes).length>0||regions.some(r=>r.incomplete)||
+      spots.some(lines=>lines.length>1&&FerryPanels.missingLines(lines,boxes).length>0);
   }
   function detect(text, hint) {
     const t=String(text || ""), h=base(hint);
@@ -151,7 +168,7 @@
     if(!items.length)throw Error("No readable text or images appeared on this page.");
     const languages=Object.keys(counts).sort((a,b)=>counts[b]-counts[a]);
     const lang=languages[0]||base(options.artLanguage)||hint||"und";
-    return {url,title,lang,recognition:29,layoutVersion:snapshot.layoutVersion||0,comic,story,catalog:snapshot.catalog||null,local:!!snapshot.local,languages:languages.length?languages:lang==="und"?[]:[lang],artLanguages:[],items,warnings,next:/^https:\/\//i.test(snapshot.next||"")?snapshot.next:"",id:hash(url+JSON.stringify(raw)+JSON.stringify([options.scope,options.artLanguage,options.ocrDetail])),hint};
+    return {url,title,lang,recognition:recognitionVersion,layoutVersion:snapshot.layoutVersion||0,comic,story,catalog:snapshot.catalog||null,local:!!snapshot.local,languages:languages.length?languages:lang==="und"?[]:[lang],artLanguages:[],items,warnings,next:/^https:\/\//i.test(snapshot.next||"")?snapshot.next:"",id:hash(url+JSON.stringify(raw)+JSON.stringify([options.scope,options.artLanguage,options.ocrDetail])),hint};
   }
   let parked=null,parkTimer;
   async function analyze(snapshot,progress,active,device,options={},hooks={}){
@@ -160,7 +177,7 @@
     const alternative=page.comic||page.items.filter(it=>it.type==="image").length===1;
     const possibleRaw=/\braw\b|원본|원어/u.test(page.title.toLowerCase()+" "+new URL(page.url).pathname.toLowerCase());
     let missed=0;
-    const reliable=r=>r.text?.trim()&&r.confidence>=.68&&((r.text.match(/[\p{L}\p{N}]/gu)||[]).length>=4||(/[\u3040-\u30ff\uac00-\ud7af\u3400-\u9fff]/u.test(r.text)&&r.text.trim().length>=2));
+    const reliable=r=>!r.incomplete&&r.text?.trim()&&r.confidence>=.68&&((r.text.match(/[\p{L}\p{N}]/gu)||[]).length>=4||(/[\u3040-\u30ff\uac00-\ud7af\u3400-\u9fff]/u.test(r.text)&&r.text.trim().length>=2));
     const add=(c,n)=>{if(c&&c!=="und")counts[c]=(counts[c]||0)+n;};
     const note=s=>{if(!page.warnings.includes(s))page.warnings.push(s);};
     const indices=[];let panels=0;
@@ -234,7 +251,7 @@
     async function recognize(img,language,vertical=false,detailed=false,portable=false){
       const width=img.naturalWidth,height=img.naturalHeight;
       const wanted=detailed?1170:840,scale=Math.min(detailed?1.85:1.55,(detailed?1580:1500)/width,Math.max(1,wanted/width));
-      const out=[],unread=[],maxHeight=Math.max(160,Math.floor(1510/scale)),overlap=Math.min(118,Math.floor(maxHeight*.16));
+      const out=[],unread=[],evidence=[],maxHeight=Math.max(160,Math.floor(1510/scale)),overlap=Math.min(118,Math.floor(maxHeight*.16));
       let lastTile=-1,nativeError=portable,usedNative=false;
       const script=["ja","ko","zh","hi"].includes(language)?language:"latin";
       for(let y=0;y<height;y+=maxHeight-overlap){
@@ -249,6 +266,12 @@
         if(script==="ko"&&!vertical)prospects.push(...FerryPanels.spots(pixels,W,H,true,true));
         const flat=script==="ko"&&H<W*.58&&[W+1,2*W-2,(H-2)*W+1,(H-1)*W-2].every(i=>
           Math.min(pixels[i*4],pixels[i*4+1],pixels[i*4+2])>=232);
+        const normalized=([a,b,w,hh])=>[a/W,(y+b*h/H)/height,w/W,hh*h/H/height];
+        for(const spot of prospects){
+          // A partial tile at the panel edge may have a better reading in its overlap.
+          if(spot.rect[1]<=2&&y>0||spot.rect[1]+spot.rect[3]>=H-2&&y+h<height)continue;
+          evidence.push(spot.lines.map(normalized));
+        }
         const packed=prospects.length&&!flat?FerryPanels.sheet(pixels,W,H,prospects,true):null;
         const ws=packed?.mapping?packed:null;
         await new Promise(resolve=>setTimeout(resolve,0));
@@ -264,12 +287,17 @@
             };
             raws=found.lines.map(row=>({...row,spot:associate(row)}));incoming="native";usedNative=true;
             if(ws){
-              const strength=(text,conf)=>conf*Math.max(1,scriptCount(text,script==="ko"?hangul:/\p{L}/u));
-              const scores=new Map();
-              for(const row of raws)if(row.spot>=0&&row.confidence>=.56){
-                scores.set(row.spot,(scores.get(row.spot)||0)+strength(row.text,row.confidence));
-              }
-              if(prospects.some((p,i)=>(scores.get(i)||0)<p.letters*(script==="ko"?.22:.41))){
+              const letters=script==="ko"?hangul:/\p{L}/u;
+              const strength=row=>(row.confidence||0)*scriptCount(row.text,letters);
+              const inPixels=([x,y,w,h])=>[x*W,y*H,w*W,h*H];
+              const coverage=(spot,rows,box)=>FerryPanels.missingLines(spot.lines,
+                rows.filter(row=>row.confidence>=.48&&letters.test(row.text)).map(box)).length;
+              const bySpot=prospects.map((_,i)=>raws.filter(row=>row.spot===i));
+              const native=prospects.map((spot,i)=>({
+                missing:coverage(spot,bySpot[i],row=>inPixels(row.box)),
+                score:bySpot[i].reduce((n,row)=>n+strength(row),0)
+              }));
+              if(prospects.some((p,i)=>native[i].missing||native[i].score<p.letters*(script==="ko"?.22:.41))){
                 const c=renderSheet(ws);
                 const extra=await device.call("vision",{script,image:dataURL(c)});check();c.width=c.height=1;
                 if(Array.isArray(extra.lines)&&extra.lines.length){
@@ -278,14 +306,20 @@
                     const [x,y,w,h]=row.box||[],shape=FerryPanels.locate([x*ws.width,y*ws.height,(x+w)*ws.width,(y+h)*ws.height],ws.mapping);
                     if(shape?.group===undefined)continue;
                     const n=grouped.get(shape.group)||[];
-                    n.push({...row,sheet:true});grouped.set(shape.group,n);
+                    const [a,b,r,d]=shape.box;
+                    n.push({...row,sheet:true,sourceBox:[a,b,r-a,d-b]});grouped.set(shape.group,n);
                   }
                   for(const [spot,rows] of grouped){
-                    const score=rows.reduce((n,row)=>n+strength(row.text,row.confidence),0);
-                    // A recrop can improve a missed balloon without deleting a good reading elsewhere.
-                    if(score>=Math.max(1.1,(scores.get(spot)||0)*1.12)){
+                    const missing=coverage(prospects[spot],rows,row=>row.sourceBox);
+                    const score=rows.reduce((n,row)=>n+strength(row),0);
+                    const before=native[spot];
+                    if(missing===0&&before.missing>0||missing===before.missing&&score>=Math.max(1.1,before.score*1.12)){
                       raws=raws.filter(row=>row.spot!==spot);
                       raws.push(...rows);
+                    }else if(before.missing){
+                      // Independent readings can recover separate baselines from the same balloon.
+                      raws.push(...rows.filter(row=>strength(row)>=.85&&bySpot[spot].every(existing=>
+                        FerryDialogue.coverage(row.sourceBox,inPixels(existing.box))<.52)));
                     }
                   }
                   mapping=ws.mapping;
@@ -299,15 +333,40 @@
           if(!raster){canvas.width=canvas.height=1;if(y+h>=height)break;continue;}
           const candidate=await workerFor(language,vertical,detailed);check();mapping=ws?.mapping||null;
           await candidate.setParameters({tessedit_pageseg_mode:vertical?"5":ws||flat?"6":"11",preserve_interword_spaces:"0"});
-          const r=await timed(candidate.recognize(raster.bytes,{}, {text:true,blocks:true}),90000,"Image recognition timed out.");check();
           const bounds=r=>[r.bbox.x0,r.bbox.y0,r.bbox.x1,r.bbox.y1];
-          let group=0;
-          for(const b of r.data.blocks||[])for(const p of b.paragraphs||[]){
-            for(const line of p.lines?.length?p.lines:[p]){
-              if(line.text&&line.bbox)raws.push({text:line.text,box:bounds(line),confidence:line.confidence/100,group,
-                words:line.words?.filter(w=>w.text&&w.bbox).map(w=>({text:w.text,box:bounds(w),confidence:w.confidence/100}))});
+          function readLines(result){
+            const rows=[];let group=0;
+            for(const b of result?.data?.blocks||[])for(const p of b.paragraphs||[]){
+              for(const line of p.lines?.length?p.lines:[p]){
+                if(line.text&&line.bbox)rows.push({text:line.text,box:bounds(line),confidence:line.confidence/100,group,
+                  words:line.words?.filter(w=>w.text&&w.bbox).map(w=>({text:w.text,box:bounds(w),confidence:w.confidence/100}))});
+              }
+              group++;
             }
-            group++;
+            return rows;
+          }
+          const r=await timed(candidate.recognize(raster.bytes,{}, {text:true,blocks:true}),90000,"Image recognition timed out.");check();
+          raws=readLines(r);
+          if(mapping&&script==="ko"){
+            const retries=[];
+            for(const [i,spot] of prospects.entries()){
+              const recognized=raws.filter(row=>row.confidence>=.46&&hangul.test(row.text))
+                .map(row=>FerryPanels.locate(row.box,mapping)).filter(shape=>shape?.group===i)
+                .map(({box:[x,y,r,b]})=>[x,y,r-x,b-y]);
+              const missing=FerryPanels.missingLines(spot.lines,recognized);
+              if(missing.length<spot.lines.length)for(const line of missing)retries.push({line,inverted:spot.inverted,i});
+            }
+            for(const {line:[x,y,w,h],inverted,i} of retries.slice(0,4)){
+              const pad=Math.min(16,Math.max(5,Math.round(h*.22)));
+              const left=Math.max(0,x-pad),top=Math.max(0,y-pad);
+              const rect=[left,top,Math.min(W,x+w+pad)-left,Math.min(H,y+h+pad)-top];
+              const cut=FerryPanels.sheet(pixels,W,H,[{rect,inverted}],true);
+              if(!cut.mapping)continue;
+              const retry=await timed(candidate.recognize(cut.bytes,{tessedit_pageseg_mode:"7"},{text:true,blocks:true}),
+                12000,"Speech line recognition timed out.").catch(()=>null);check();
+              raws.push(...readLines(retry).filter(row=>row.confidence>=.42&&hangul.test(row.text))
+                .map(row=>({...row,cropMapping:cut.mapping,spot:i})));
+            }
           }
           incoming="wasm";
         }
@@ -317,7 +376,10 @@
           const fromSheet=incoming==="wasm"?!!mapping:!!raw.sheet;
           function locate(bounds){
             const [l,t,r,b]=bounds;
-            if(fromSheet&&incoming==="wasm")return FerryPanels.locate(bounds,mapping);
+            if(fromSheet&&incoming==="wasm"){
+              const mapped=FerryPanels.locate(bounds,raw.cropMapping||mapping);
+              return mapped&&raw.cropMapping?{...mapped,group:raw.spot}:mapped;
+            }
             if(incoming==="wasm")return {box:[l,raster.sourceY(t),r,raster.sourceY(b)]};
             const w=fromSheet?ws.width:W,h=fromSheet?ws.height:H;
             return FerryPanels.locate([l*w,t*h,(l+r)*w,(t+b)*h],fromSheet?mapping:null);
@@ -360,7 +422,7 @@
         }
         for(const row of decoded){
           const {localBox:[a,b,c,d],uncertain,inverted,...result}=row;
-          result.box=[a/W,(y+b*h/H)/height,(c-a)/W,(d-b)*h/H/height];
+          result.box=normalized([a,b,c-a,d-b]);
           if(uncertain){
             // A repeated printed line can fill a failed reading only when the visible glyphs match.
             const match=decoded.find(x=>!x.uncertain&&x.group===row.group&&x.confidence>=.86&&
@@ -375,11 +437,15 @@
       const publicComic=page.comic&&!page.local;
       const shortBanner=publicComic&&height<width&&FerryDialogue.promotion(out.map(r=>r.text).join(" "));
       const trimTop=publicComic?promotionEdge(img,promotionHeader(out,width,height)):0;
-      let regions=shortBanner?[]:FerryDialogue.finish(out.filter(r=>r.box[1]>=trimTop),width,height,detect,language,forced);
+      const readings=shortBanner?[]:out.filter(r=>r.box[1]>=trimTop);
+      let regions=FerryDialogue.finish(readings,width,height,detect,language,forced);
       regions.promotion=shortBanner;
       regions.promotionTop=trimTop;
       regions.usedNative=usedNative;
-      regions.unread=shortBanner?[]:unread.filter(b=>b[1]>=trimTop&&!regions.some(r=>r.ink.some(ink=>FerryDialogue.coverage(b,ink)>.75)));
+      regions.evidence=shortBanner?[]:evidence.filter(lines=>lines.every(line=>line[1]>=trimTop));
+      regions.uncertain=shortBanner?[]:unread.filter(b=>b[1]>=trimTop);
+      regions.readings=readings;
+      regions.review=checkLineCoverage(regions,regions.evidence,regions.uncertain);
       if(!forced&&regions.length&&device.identify&&script==="latin"){
         const latin=regions.filter(r=>/^[\p{Script=Latin}\p{N}\P{L}]+$/u.test(r.text));
         if(latin.length){
@@ -397,7 +463,8 @@
 
     try{
       while(pending.size){
-        check();const i=pick(),p=page.items[i],raw=p.originalURL;pending.delete(i);done++;
+        check();const i=pick(),original=page.items[i],p={...original},raw=p.originalURL;pending.delete(i);done++;
+        let retainedBlob;
         progress("Recognizing panels",done-1,panels);hooks.start?.(i);
         const inferred=page.artLanguages.find(c=>panelVotes[c]>=2&&artCounts[c]>=12)||
           (artCounts.ko>=34&&panelVotes.ko===1?"ko":"");
@@ -406,7 +473,7 @@
         // Later panels can switch languages after a cover or a translated introduction.
         const samplePanel=done<=3||done%4===0||possibleRaw;
         const probe=!forced&&alternative&&!["ko","ja","zh","hi"].includes(known||"")&&samplePanel;
-        const cacheKey=JSON.stringify(["ocr29",detailed,raw,forced||"",l,probe,device.apple?"vision":device.nativeOCR?"mlkit":"tesseract"]);
+        const cacheKey=JSON.stringify([recognitionVersion,detailed,raw,forced||"",l,probe,device.apple?"vision":device.nativeOCR?"mlkit":"tesseract"]);
         try{
           fetchPanel(i);const bytes=fetches.get(i);fetches.delete(i);
           if(fetches.size<1)fetchPanel(pick());
@@ -435,7 +502,7 @@
                 try{
                   const korean=await recognize(await bitmap(src),"ko");
                   p.regions=l==="ko"&&korean.length?korean:mergeScripts(p.regions,korean);
-                  if(l==="ko"||korean.length)p.ocrReview=!!korean.unread?.length;
+                  if(l==="ko"||korean.length)p.ocrReview=checkLineCoverage(p.regions,korean.evidence,korean.uncertain);
                 }catch(e){check();}finally{URL.revokeObjectURL(src);}
               }
             }
@@ -452,34 +519,43 @@
                   p.promotion=!!p.regions.promotion;
                   p.promotionTop=p.regions.promotionTop||0;
                   if(!p.promotion&&!p.regions.length&&l==="ja")p.regions=await recognize(img,"ja",true,detailed);
-                  let unread=p.regions.unread||[];
-                  if(!p.promotion&&l==="ko"&&p.regions.usedNative&&(unread.length||!p.regions.some(r=>r.lang==="ko")&&
+                  let evidence=p.regions.evidence||[],uncertain=p.regions.uncertain||[];
+                  if(!p.promotion&&l==="ko"&&p.regions.usedNative&&(p.regions.review||!p.regions.some(r=>r.lang==="ko")&&
                     (samplePanel||p.regions.length||p.height>p.width*1.2))){
                     probes++;
                     const retry=await recognize(img,"ko",false,false,true).catch(()=>[]);
-                    p.regions=mergeScripts(p.regions,retry);
-                    unread=[...unread,...(retry.unread||[])];
+                    if(retry.readings?.length){
+                      p.regions=FerryDialogue.finish([...p.regions.readings,...retry.readings],p.width,p.height,detect,l,forced);
+                    }
+                    evidence.push(...(retry.evidence||[]));uncertain.push(...(retry.uncertain||[]));
                   }else if(!p.promotion&&(probe||alternative&&!forced&&!p.regions.length)&&p.height>=100&&(device.nativeOCR||samplePanel)&&
                     (done<=3||done%4===0||!p.regions.some(r=>r.lang==="es"&&r.confidence>=.83&&r.text.split(/\s+/u).length>=4))){
                     probes++;
                     const candidate=await recognize(img,"ko",false,false).catch(()=>[]);
                     check();p.regions=mergeScripts(p.regions,candidate);
-                    if(candidate.some(r=>r.lang==="ko"))unread=[...unread,...(candidate.unread||[])];
+                    if(candidate.some(r=>r.lang==="ko")){
+                      evidence.push(...(candidate.evidence||[]));uncertain.push(...(candidate.uncertain||[]));
+                    }
                     if(!p.regions.length&&probes<=2&&device.nativeOCR&&p.height<p.width*1.8){
                       const candidate=await recognize(img,"ja",false,false).catch(()=>[]);
                       p.regions=candidate.filter(row=>row.lang==="ja"&&row.confidence>=.72&&/[\u3040-\u30ff]/u.test(row.text));
                     }
                   }
-                  p.ocrReview=unread.some(b=>!p.regions.some(r=>r.ink.some(ink=>FerryDialogue.coverage(b,ink)>.75)));
+                  p.ocrReview=checkLineCoverage(p.regions,evidence,uncertain);
                 }
                 cacheable=!failedCodes.size&&!failedDetail.size;
               }finally{URL.revokeObjectURL(src);}
-            }hooks.blob?.(i,blob);
+            }retainedBlob=blob;
           }
-          check();if(forced)for(const r of p.regions)r.lang=forced;
+          if(p.regions.readings)p.regions=p.regions.slice();
+          check();if(forced)p.regions=p.regions.map(r=>({...r,lang:forced}));
           if(cacheable&&digest&&digest!==old?.digest)await FerryData.write("recognition",[[cacheKey,{digest,panel:{width:p.width,height:p.height,regions:p.regions,ocrReview:!!p.ocrReview,promotion:!!p.promotion,promotionTop:p.promotionTop||0}}]]);
-          check();p.digest=digest;p.ocr="ready";vote(p.regions);languages();
-        }catch(e){check();p.ocr="failed";missed++;}
+          check();
+          const {width,height,regions,ocrReview,promotion,promotionTop}=p;
+          Object.assign(original,{width,height,regions,ocrReview,promotion,promotionTop,digest,ocr:"ready"});
+          if(retainedBlob)hooks.blob?.(i,retainedBlob);
+          vote(regions);languages();
+        }catch(e){check();original.ocr="failed";missed++;}
         hooks.ready?.(i);progress("Recognizing panels",done,panels);
       }
     }finally{
@@ -491,5 +567,5 @@
     check();if(missed)note(missed+" "+(missed===1?"image could":"images could")+" not be recognized. You can retry individual panels.");
     languages();return page;
   }
-  window.FerryLanguage={describe,analyze,detect,base,media,mergeScripts};
+  window.FerryLanguage={describe,analyze,detect,base,media,mergeScripts,recognitionVersion};
 })();

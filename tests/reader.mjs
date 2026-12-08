@@ -14,7 +14,7 @@ let cloudRequests=[];env.PanelHost={
 };
 context=vm.createContext(env);
 for(const f of ["model-data.js","device.js","lettering.js","dialogue.js"])vm.runInContext(fs.readFileSync(new URL(f,root),"utf8"),context);
-const run=(page,engine="device",to="ru",quality="best")=>env.FerryDevice.translate(page,to,"",()=>{},()=>true,()=>true,{engine,quality});
+const run=(page,engine="device",to="ru",quality="best",neighbors)=>env.FerryDevice.translate(page,to,"",()=>{},()=>true,()=>true,{engine,quality,neighbors});
 const page={lang:"ko",title:"제목",items:Array.from({length:30},(_,i)=>({type:"text",lang:"ko",text:"대화 "+i}))};
 const a=await run(page);assert.equal(a.items[13].translated,"Переведённый диалог 13");assert.equal(count.native,2);
 await run({...page,url:"https://different.example/chapter"});assert.equal(count.native,2);
@@ -51,7 +51,14 @@ assert.deepEqual([...recovered.items[1].regions.map(r=>r.translated)],["Я по�
 assert.ok(recovered.engine.includes("On-device translation"));
 assert.equal(requests.length,2);
 await run(mixed,"cloud","ru");
-assert.equal(requests.length,3,"The device fallback does not overwrite DeepL’s translation memory");
+assert.equal(requests.length,2,"DeepL cooldown reuses device translation memory");
+env.FerryDevice.resetDeepL();
+env.PanelHost.cloud=raw=>{
+  const r=JSON.parse(raw);
+  env.panelDeviceReply({id:r.id,texts:r.texts.map(()=>"Диалог из DeepL")});
+};
+const resumed=await run(mixed,"cloud","ru");
+assert.equal(resumed.items[1].regions[0].translated,"Диалог из DeepL","Device fallback does not overwrite DeepL’s translation memory");
 console.log("An unsupported passage and a DeepL quota error leave both short Korean bubbles translatable.");
 
 const line="넣었다, 뺐다",native=env.PanelHost.compact;
@@ -68,6 +75,47 @@ assert.deepEqual(excerpts,[line+".","하지 않는 거야?"]);
 assert.equal(repeated.items[0].regions[0].translated,"I put it in, I took it out. I put it in, I took it out.");
 assert.equal(repeated.items[0].regions[1].translated,"Don’t you do it?");
 env.PanelHost.compact=native;
+
+const whole="스, 슬아... 왔어...?";
+const bubblePage={lang:"ko",title:"웹사이트 제목",items:[{type:"text",lang:"ko",text:"사이트 소개"},{type:"image",regions:[
+  {text:whole,lang:"ko",sourceLines:["스, 슬아...","왔어...?"]},
+  {text:"이건 일부만",lang:"ko",incomplete:true},
+  {text:[line,line].join(" "),lang:"ko",sourceLines:[line,line]},
+]}]};
+let dialogueRequest,localRequest;
+env.PanelHost.cloud=raw=>{
+  const r=JSON.parse(raw);
+  if(r.texts.some(s=>s.includes("슬아")))dialogueRequest=r;
+  env.panelDeviceReply({id:r.id,texts:r.texts.map(s=>s.includes("슬아")?"Sweets, sad ... I came ... ?":"I put it in, I took it out.")});
+};
+env.PanelHost.compact=raw=>{
+  localRequest=JSON.parse(raw);
+  env.panelDeviceReply({id:localRequest.id,texts:["S-Seul-a… you're here…?"]});
+};
+const reviewed=await run(bubblePage,"cloud","en","best",[
+  {lang:"ko",text:"앞 장면",lettering:true},{lang:"ko",text:"다른 제목",lettering:false},
+]);
+assert.deepEqual(dialogueRequest.texts,["스, 슬아… 왔어…?",line+"."]);
+assert.deepEqual(localRequest.texts,["스, 슬아… 왔어…?"]);
+assert.ok(dialogueRequest.context.includes("앞 장면"));
+assert.ok(dialogueRequest.context.includes([line,line].join(" ")));
+assert.doesNotMatch(dialogueRequest.context,/제목|소개|일부만/u);
+assert.equal(reviewed.items[1].regions[0].translated,"S-Seul-a… you're here…?");
+assert.equal(reviewed.items[1].regions[1].translated,"이건 일부만");
+assert.ok(reviewed.items[1].regions[1].translationIssue);
+assert.equal(reviewed.items[1].regions[2].translated,"I put it in, I took it out. I put it in, I took it out.");
+
+const bounded=[];
+env.PanelHost.cloud=raw=>{
+  const r=JSON.parse(raw);bounded.push(r.texts);
+  env.panelDeviceReply({id:r.id,texts:r.texts.map(()=>"Valid output")});
+};
+const longPage={lang:"es",items:Array.from({length:8},(_,i)=>({type:"text",lang:"es",text:i+"É".repeat(620)+". "+i+"À".repeat(620)+"."}))};
+const longOutput=await run(longPage,"cloud","en");
+assert.ok(longOutput.items.every(r=>!r.translationIssue));
+assert.ok(bounded.length>1);
+assert.ok(bounded.every(values=>values.length<=12&&values.reduce((n,s)=>n+Array.from(s).length,0)<=6000));
+console.log("Complete Korean questions, repeated dialogue, artwork-specific context, incomplete OCR and relay batch limits passed with mocked providers.");
 
 const f=vm.runInContext("FerryLettering",context),W=60,H=24;
 const pixels=new Uint8ClampedArray(W*H*4).fill(255);

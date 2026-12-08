@@ -53,8 +53,12 @@
       if (t === "IMG") {
         flush();
         if (node.naturalWidth && node.naturalHeight && Math.min(node.naturalWidth, node.naturalHeight) <= 2 && !node.dataset.src)return;
-        let set = (node.dataset.srcset || node.srcset || "").split(",").pop().trim().split(/\s+/)[0];
-        const values = [node.dataset.original, node.dataset.src, node.dataset.lazySrc, node.dataset.url, set, node.currentSrc, node.getAttribute("src")];
+        const set = (node.dataset.srcset || node.srcset || "").split(",").pop().trim().split(/\s+/)[0];
+        const deferred = [node.dataset.original, node.dataset.src, node.dataset.lazySrc, node.dataset.url];
+        const loaded = node.complete && node.naturalWidth > 2 && node.naturalHeight > 2;
+        const responsive = node.srcset || node.parentElement?.tagName === "PICTURE";
+        const current = loaded && (responsive || !deferred.some(Boolean)) ? node.currentSrc : "";
+        const values = [current, ...deferred, set, node.currentSrc, node.getAttribute("src")];
         let src = "";
         for (const v of values) {
           if (v && (src = http(document.baseURI, v)))break;

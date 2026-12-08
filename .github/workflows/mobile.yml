@@ -12,6 +12,9 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: node tests/translation.mjs && node tests/reader.mjs && node tests/progressive.mjs && node tests/sync.mjs && node tests/import.mjs && node tests/lettering.mjs && node tests/hangul.mjs
+      - run: CHROME_PATH="$(command -v google-chrome)" node tests/website-layout.mjs
+      - run: npm ci && npm test
+        working-directory: backend/deepl-relay
       - uses: android-actions/setup-android@v3
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - run: chmod +x android/gradlew && cd android && ./gradlew :app:assembleDebug :app:bundleRelease

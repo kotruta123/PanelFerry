@@ -55,14 +55,39 @@
     return value.replace(/^(Do|Does|Did) not (I|you|he|she|we|they) (.+\?)$/iu,(_,verb,pronoun,rest)=>
       verb[0].toUpperCase()+verb.slice(1).toLowerCase()+"n’t "+(pronoun.toLowerCase()==="i"?"I":pronoun.toLowerCase())+" "+rest);
   }
+  const finalQuestion=/[?？][!?！？\s"'’”»」』】）)]*$/u;
+  function droppedKoreanStutter(source,value){
+    const original=/^([가-힣])\s*,\s*([가-힣]{1,4})[아야](?=…|\.{2,}|[!?？！])/u.exec(source);
+    if(!original)return false;
+    const syllable=char=>Math.floor((char.charCodeAt(0)-0xac00)/28);
+    if(syllable(original[1])!==syllable(original[2][0]))return false;
+    const rendered=/^[\s"'“‘«]*([\p{L}]{1,2})\s*[-–—,]\s*([\p{L}]{2,})/u.exec(value);
+    return !rendered||!rendered[2].toLowerCase().startsWith(rendered[1].toLowerCase());
+  }
   function usable(value,job,target){
-    if(typeof value!=="string"||!value.trim())return false;
-    if(job.from!=="ko"||(target!=="en"&&target!=="ru"))return true;
+    if(typeof value!=="string"||!value.trim()||value.length>9000||!/\p{L}/u.test(value))return false;
+    if(target!=="en"&&target!=="ru")return true;
+    if(job.dialogue&&finalQuestion.test(job.text)&&!finalQuestion.test(value))return false;
+    const expected=target==="ru"?/\p{Script=Cyrillic}/gu:/\p{Script=Latin}/gu;
+    const targetLetters=(value.match(expected)||[]).length;
+    if(targetLetters*2<value.match(/\p{L}/gu).length)return false;
+    if(job.from!=="ko")return true;
+    if(job.dialogue&&droppedKoreanStutter(job.text,value))return false;
     const original=(job.text.match(/\p{Script=Hangul}/gu)||[]).length;
     if(!original)return true;
     const foreign=(value.match(/\p{Script=Hangul}/gu)||[]).length;
-    const expected=target==="ru"?/\p{Script=Cyrillic}/gu:/\p{Script=Latin}/gu;
-    return (value.match(expected)||[]).length>foreign&&foreign<original;
+    return targetLetters>foreign&&foreign<original;
+  }
+  function* cloudBatches(jobs){
+    let batch=[],characters=0;
+    for(const job of jobs){
+      const size=Array.from(job.text).length;
+      if(batch.length&&(batch.length===12||characters+size>6000)){
+        yield batch;batch=[];characters=0;
+      }
+      batch.push(job);characters+=size;
+    }
+    if(batch.length)yield batch;
   }
   async function translate(page,to,override,progress,confirm,active,options={}){
     const quality=options.quality==="quick"?"quick":"best",cloud=options.engine==="cloud",fallbackOnly=options.engine==="portable";
@@ -73,12 +98,20 @@
     const title={text:doc.title||"",lang:FerryLanguage.detect(doc.title,doc.lang)};
     const speech=new Set(doc.items.flatMap(item=>item.type==="image"?item.regions||[]:[]));
     const all=[title,...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
-    const ordered=all.map(rec=>{
+    const ordered=all.filter(rec=>{
+      if(!speech.has(rec)||!rec.incomplete)return true;
+      rec.translated=rec.text;rec.translationIssue="Some lettering needs a clearer scan.";
+      return false;
+    }).map(rec=>{
       const lettering=speech.has(rec);
-      const detected=lettering&&/\p{Script=Hangul}/u.test(rec.text)?"ko":rec.lang&&rec.lang!=="und"?rec.lang:doc.lang;
+      const detected=lettering&&/\p{Script=Hangul}/u.test(rec.text)?"ko":rec.lang&&rec.lang!=="und"?rec.lang:
+        lettering?FerryLanguage.detect(rec.text,"und"):doc.lang;
       const from=lettering?detected:override||detected;
-      const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",cloud,rec.sourceLines):[rec.text];
-      return {rec,from,parts:units.flatMap(split)};
+      const lines=rec.sourceLines;
+      const repetition=lettering&&from==="ko"&&lines?.length>1&&FerryDialogue.equivalent(rec.text,lines.join(" "))&&
+        lines.every(line=>FerryDialogue.clean(line,from)===lines[0]);
+      const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",cloud&&!repetition,lines):[rec.text];
+      return {rec,from,lettering,parts:units.flatMap(split)};
     });
     const groups=new Map(),engines=new Set(),approved=new Set(),jobs=new Map(),links=[];
     for(const [i,e] of ordered.entries()){
@@ -89,12 +122,15 @@
         e.from="";
       }
       const start=Math.floor(i/8)*8;
-      const context=cloud?[...ordered.slice(Math.max(0,start-2),start+10).filter(r=>r.from===e.from).map(r=>r.rec.text),...(options.neighbors||[]).filter(r=>r.lang===e.from).map(r=>r.text)].join("\n").slice(0,3500):"";
+      const context=cloud?[...ordered.slice(Math.max(0,start-2),start+10).filter(r=>r.from===e.from&&r.lettering===e.lettering).map(r=>r.rec.text),
+        ...(options.neighbors||[]).filter(r=>r.lang===e.from&&r.lettering===e.lettering).map(r=>r.text)].join("\n").slice(0,3500):"";
       const group=JSON.stringify([e.from,context]);
       if(!groups.has(group))groups.set(group,[]);
       const refs=e.parts.map(text=>{
-        const key=JSON.stringify(["pf28",cloud?"cloud":compact?"compact":fallbackOnly?"portable":"local",cloud?"context":quality,e.from,to,context,text]);
-        if(!jobs.has(key)){const j={key,text,from:e.from,context};jobs.set(key,j);groups.get(group).push(j);}
+        const dialogue=e.lettering;
+        const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
+        const key=cloud?JSON.stringify(["pf29","cloud",dialogue,e.from,to,context,text]):localKey;
+        if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,dialogue};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
       });links.push([e.rec,refs]);
     }
@@ -103,14 +139,14 @@
     hits.forEach((value,i)=>{if(usable(value,entries[i],to)){entries[i].value=value;done++;}});
     if(done)engines.add("Translation memory");
     const update=()=>progress("Translating text and dialogue",done,entries.length);
-    async function accept(batch,values,engine,cacheResult=true){
+    async function accept(batch,values,engine,cacheKey){
       if(!valid(values,batch.length))return 0;
       const writes=[];
       batch.forEach((job,i)=>{
-        if(usable(values[i],job,to)){job.value=values[i];writes.push([job.key,job.value]);}
+        if(usable(values[i],job,to)){job.value=values[i];writes.push([job[cacheKey],job.value]);}
       });
       if(writes.length){
-        if(cacheResult)await FerryData.write("phrases",writes);
+        if(cacheKey)await FerryData.write("phrases",writes);
         done+=writes.length;engines.add(engine);update();
       }
       return writes.length;
@@ -122,20 +158,23 @@
       const {from,context}=group[0],pairId=from+":"+to;
       let reason="";
       try{
-        const cached=!(cloud);
         if(cloud&&Date.now()>=(deeplWait.get(shared)||0)){
-          const missing=pendingJobs();
-          for(let i=0;i<missing.length;i+=12){
-            check();const batch=missing.slice(i,i+12);
+          for(const batch of cloudBatches(pendingJobs())){
+            check();
             const request={from,to,context,texts:batch.map(j=>j.text)};
             const r=shared?await FerryRelay.translate(request):await call("cloud",{op:"translate",...request});check();
-            if(r.error||r.timeout){
-              reason=r.error||"DeepL did not respond.";
-              if(r.timeout||[401,403,429,456].includes(r.status)||r.connected===false)deeplWait.set(shared,Date.now()+60000);
+            if(r.error||r.timeout||!valid(r.texts,batch.length)){
+              reason=r.error||(r.timeout?"DeepL did not respond.":"DeepL returned an incomplete batch.");
+              if(r.timeout||r.connected===false||r.status===0||[401,403,429,456].includes(r.status)||r.status>=500)
+                deeplWait.set(shared,Date.now()+60000);
               break;
             }
-            await accept(batch,r.texts,shared?"DeepL · shared":"DeepL · contextual");
+            await accept(batch,r.texts,shared?"DeepL · shared":"DeepL · contextual","key");
           }
+        }
+        if(cloud&&pendingJobs().length){
+          const missing=pendingJobs(),values=await FerryData.read("phrases",missing.map(job=>job.localKey));check();
+          await accept(missing,values,"Translation memory");
         }
         if(!pendingJobs().length)continue;
         const route=from?packRoute(from,to):null;
@@ -150,7 +189,7 @@
             const r=await call("compact",{from,to,texts:batch.map(j=>j.text)});check();
             if(valid(r.texts,batch.length)){
               readyPairs.add(pairId);
-              await accept(batch,r.texts,"On-device translation",cached);
+              await accept(batch,r.texts,"On-device translation","localKey");
             }else{compactProblem=!r.unsupported;break;}
           }
         }
@@ -160,7 +199,7 @@
             check();const batch=missing.slice(n,n+24),r=await call("translate",{from,to,texts:batch.map(j=>j.text)});check();
             if(r.cancelled){reason="The language model download was paused.";break;}
             if(!valid(r.texts,batch.length)){unavailable.set(pairId,Date.now()+5*60000);break;}
-            await accept(batch,r.texts,ios?"Apple Translation":"Android translation",cached);
+            await accept(batch,r.texts,ios?"Apple Translation":"Android translation","localKey");
           }
         }
         const rest=pendingJobs();
@@ -187,7 +226,7 @@
           }result=saved;
         }
         check();
-        await accept(rest,result,route.length===1?"OPUS-MT":"OPUS-MT via English",cached);
+        await accept(rest,result,route.length===1?"OPUS-MT":"OPUS-MT via English","localKey");
         if(pendingJobs().length)throw Error("Some lettering needs a clearer source or another translation engine.");
       }catch(error){
         check();

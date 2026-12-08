@@ -20,6 +20,7 @@ const env=vm.createContext({Date,Map,Set,Math,setTimeout,clearTimeout,
   FerryDevice:{cancel(){cleaned=true;},translate:async d=>({engine:"test engine",translatedTitle:"Title",
     items:d.items.map(i=>i.type==="text"?{...i,translated:"T "+i.text}:{...i,regions:i.regions.map(r=>({...r,translated:"T "+r.text}))})})},
   FerryData:{read:async(_,keys)=>keys.map(k=>rows.get(k)),write:async(_,vals)=>vals.forEach(([k,v])=>v===null?rows.delete(k):rows.set(k,v))}});
+vm.runInContext(fs.readFileSync(new URL("../reader/dialogue.js",import.meta.url),"utf8"),env);
 const FerryFlow=vm.runInContext(source+"\nFerryFlow",env);
 let chapter=await FerryFlow.create({}, {}, {item(i){ready.push(i);if(i===1&&chapter.state(i)==="ready")showFirst();}});
 chapter.select("ru","",{});
@@ -31,3 +32,15 @@ chapter=await FerryFlow.create({}, {}, {finished:finish},chapter.header());
 assert.equal(chapter.state(1),"ready");showLast();chapter.start();
 await final;assert.equal(chapter.state(2),"ready");assert.equal(chapter.status().complete,true);
 console.log("The first panel was translated while the second was held. Resume reused the first panel’s cached translation.");
+
+const edited={box:[.1,.25,.2,.1],text:"Corrected dialogue",translated:"A saved edit",edited:true};
+const previous={box:[.71,.66,.19,.12],text:"Missed caption",translated:"Another edit",edited:true,manual:true};
+const added={box:[.4,.1,.18,.1],text:"New OCR line"};
+const corrected=FerryFlow.preserveCorrections([added,{box:[.102,.251,.199,.098],text:"Old reading"}],[edited,previous]);
+assert.equal(corrected[0].text,added.text);
+assert.equal(corrected[1].translated,"A saved edit");
+assert.equal(corrected[2].text,"Missed caption");
+const joined={box:[.099,.25,.203,.22],text:"A newly recognized second line"};
+assert.equal(FerryFlow.preserveCorrections([joined],[{...edited,manual:true}]).length,1);
+assert.equal(FerryFlow.preserveCorrections([joined],[edited])[0].text,joined.text);
+console.log("Rescanning preserves edits at matching positions and keeps newly discovered dialogue.");

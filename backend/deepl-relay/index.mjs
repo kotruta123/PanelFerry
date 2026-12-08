@@ -2,6 +2,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 
 const signingKeys=createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const targetCodes=new Set("EN-US RU RO ES FR DE IT PT-PT UK PL TR AR JA KO ZH-HANS ZH-HANT VI TH ID HI".split(" "));
+const freeHost="https://api-free.deepl.com",standardHost="https://api.deepl.com";
 const cors={"access-control-allow-origin":"*","access-control-allow-methods":"POST, OPTIONS",
   "access-control-allow-headers":"authorization, content-type","cache-control":"no-store"};
 const json=(status,value)=>Response.json(value,{status,headers:cors});
@@ -12,8 +13,8 @@ async function user(request,project){
   try{
     const {payload}=await jwtVerify(token.slice(7),signingKeys,{algorithms:["RS256"],issuer:"https://securetoken.google.com/"+project,
       audience:project,maxTokenAge:"1h",requiredClaims:["exp","iat","sub","auth_time"]});
-    if(payload.email_verified===true&&typeof payload.sub==="string"&&payload.sub.length<=128&&
-        Number.isFinite(payload.auth_time)&&payload.auth_time<=Date.now()/1000)return payload.sub;
+    if(payload.email_verified===true&&typeof payload.sub==="string"&&payload.sub.length>0&&payload.sub.length<=128&&
+        Number.isSafeInteger(payload.auth_time)&&payload.auth_time>0&&payload.auth_time<=Date.now()/1000)return payload.sub;
   }catch{}
   return null;
 }
@@ -39,14 +40,25 @@ export function batch(value){
   const {from="",to="",texts,context=""}=value||{};
   if(typeof from!=="string"||typeof to!=="string"||typeof context!=="string"||context.length>3500||!Array.isArray(texts)||
     !texts.length||texts.length>12||texts.some(s=>typeof s!=="string"||!s.trim()||s.length>700))return null;
-  const target=to==="en"?"EN-US":to==="pt"?"PT-PT":to.toUpperCase(),source=from.toUpperCase();
+  const target=to==="en"?"EN-US":to==="pt"?"PT-PT":to.toUpperCase();
+  const source=from.toUpperCase().replace(/^ZH-(HANS|HANT)$/,"ZH");
   if(!targetCodes.has(target)||source&&!/^[A-Z]{2,3}$/.test(source))return null;
   const count=texts.reduce((n,s)=>n+Array.from(s).length,0);
   if(count>6000)return null;
-  const payload={text:texts,target_lang:target,model_type:"prefer_quality_optimized"};
+  const payload={text:texts,target_lang:target};
   if(source)payload.source_lang=source;
   if(context)payload.context=context;
   return {count,payload};
+}
+
+function translationHost(env){
+  if(!env.DEEPL_KEY)return "";
+  switch(env.DEEPL_HOST||"auto"){
+    case "auto":return env.DEEPL_KEY.endsWith(":fx")?freeHost:standardHost;
+    case "free":return freeHost;
+    case "standard":return standardHost;
+    default:return "";
+  }
 }
 
 export function withinQuota(total,today,count,allLimit,dayLimit){
@@ -78,7 +90,8 @@ export default { async fetch(request,env){
   if(new URL(request.url).pathname!=="/translate")return json(404,{error:"Unknown endpoint."});
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
   if(request.method!=="POST")return json(405,{error:"Use POST."});
-  if(!env.DEEPL_KEY)return json(503,{error:"Shared DeepL is unavailable."});
+  const server=translationHost(env);
+  if(!server)return json(503,{error:"Shared DeepL is unavailable."});
   const uid=await user(request,env.FIREBASE_PROJECT);
   if(!uid)return json(401,{error:"Sign in to a verified Panel Ferry account."});
   const entry=await load(request);
@@ -88,17 +101,18 @@ export default { async fetch(request,env){
     const reserved=await quota.fetch("https://quota.internal/reserve",{method:"POST",body:JSON.stringify({uid,count:entry.count})});
     if(reserved.status===429)return json(429,{error:"Shared DeepL quota reached. Use Automatic or connect a personal key."});
     if(reserved.status!==204)return json(503,{error:"Shared DeepL is unavailable."});
-    const server=env.DEEPL_KEY.endsWith(":fx")?"https://api-free.deepl.com":"https://api.deepl.com";
+    if(server===standardHost)entry.payload.model_type="prefer_quality_optimized";
     const submit=()=>fetch(server+"/v2/translate",{method:"POST",redirect:"error",signal:AbortSignal.timeout(18000),
       headers:{"content-type":"application/json",authorization:"DeepL-Auth-Key "+env.DEEPL_KEY},
       body:JSON.stringify(entry.payload)});
     let result=await submit();
-    if(result.status===400){
-      await result.body?.cancel();delete entry.payload.source_lang;delete entry.payload.model_type;
+    if(result.status===400&&entry.payload.model_type){
+      await result.body?.cancel();delete entry.payload.model_type;
       result=await submit();
     }
     if(!result.ok){
       await result.body?.cancel();
+      if(result.status===400)return json(422,{error:"Shared DeepL could not translate this language or passage."});
       return json(result.status===456||result.status===429?429:502,{error:"Shared DeepL is temporarily unavailable."});
     }
     const response=(await result.json()).translations;

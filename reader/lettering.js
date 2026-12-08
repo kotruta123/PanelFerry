@@ -1,8 +1,9 @@
 /* Draw a transparent repair layer over lettering pixels. The original image is always beneath it. */
 const FerryLettering=(()=>{
-  const cache=new WeakMap();
+  const cache=new WeakMap(),painted=new WeakMap();
   function candidate(region,others,width,height,scale=1){
-    if(!region||region.confidence<(region.cropped?.56:.73)||!region.text?.trim()||!(width>0&&height>0))return null;
+    if(!region||region.incomplete||!Number.isFinite(region.confidence)||
+      region.confidence<(region.cropped?.56:.73)||!region.text?.trim()||!(width>0&&height>0))return null;
     const b=region.box;if(!Array.isArray(b)||b.length!==4||!b.every(Number.isFinite))return null;
     const [x,y,w,h]=b;if(w<=0||h<=0)return null;
     const glyph=region.ink?.length?Math.min(85,Math.max(5,h*height/region.ink.length)):h*height;
@@ -113,18 +114,7 @@ const FerryLettering=(()=>{
     }
     const color=foreground.length?Array.from({length:3},(_,i)=>median(foreground.map(c=>c[i]))):null;
     const foregroundColor=color&&Math.abs(luminance(color)-bg.mean)>112?"rgb("+color.join(",")+")":bg.mean>150?"#201819":"#fffaf0";
-    return {rgba,foreground:foregroundColor,background:bg.central,estimated};
-  }
-
-  function paintedPaper(layer,w,h) {
-    const rgba=layer.rgba.slice();
-    // The interior is planar and the glyph mask was verified. A solid interior avoids halos when scaled.
-    for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
-      const p=y*w+x,i=p*4,j=p*3;
-      rgba[i]=layer.estimated[j];rgba[i+1]=layer.estimated[j+1];rgba[i+2]=layer.estimated[j+2];
-      rgba[i+3]=255;
-    }
-    return rgba;
+    return {rgba,foreground:foregroundColor,background:bg.central};
   }
   function sampleRepair(img,region,box){
     const W=img.naturalWidth,H=img.naturalHeight;
@@ -135,16 +125,16 @@ const FerryLettering=(()=>{
     const lines=(region.ink?.length?region.ink:[region.box]).map(([l,t,a,b])=>[l*W-x,t*H-y,a*W,b*H]);
     const layer=repair(ctx.getImageData(0,0,w,h).data,w,h,lines);canvas.width=canvas.height=1;
     if(!layer)return null;
-    return {box:[x/W,y/H,w/W,h/H],w,h,rgba:paintedPaper(layer,w,h),
+    return {box:[x/W,y/H,w/W,h/H],w,h,rgba:layer.rgba,
       foreground:layer.foreground,background:layer.background};
   }
   function balloonSpace(img,layer,region,others){
     const W=img.naturalWidth,H=img.naturalHeight;
     const left=Math.round(layer.box[0]*W),top=Math.round(layer.box[1]*H),right=left+layer.w,bottom=top+layer.h;
-    const xPad=Math.min(64,Math.floor(layer.w*.28)),yPad=Math.min(90,Math.floor(layer.h*.95));
+    const xPad=Math.min(110,Math.floor(layer.w*.45)),yPad=Math.min(145,Math.floor(layer.h*1.45));
     const x=Math.max(0,left-xPad),y=Math.max(0,top-yPad);
     const w=Math.min(W,right+xPad)-x,h=Math.min(H,bottom+yPad)-y;
-    if(w*h>900000)return layer.box;
+    if(w*h>900000)return null;
     const c=document.createElement("canvas");c.width=w;c.height=h;
     const ctx=c.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,x,y,w,h,0,0,w,h);
     const color=layer.background,data=ctx.getImageData(0,0,w,h).data;
@@ -159,23 +149,29 @@ const FerryLettering=(()=>{
       }
       return true;
     }
-    // A missed line on the same paper must never be painted through or under the translation.
     if(typeof FerryPanels!=="undefined"){
-      const spots=FerryPanels.spots(data,w,h,luminance(color)<120);
+      const ink=region.ink?.length?region.ink:[region.box];
+      const lines=ink.map(([a,b,ww,hh])=>[a*W-x,b*H-y,ww*W,hh*H]);
+      const lineHeight=Math.max(...lines.map(line=>line[3]));
+      const spots=FerryPanels.spots(data,w,h,luminance(color)<120,true);
       for(const spot of spots){
-        const [a,b,ww,hh]=spot.rect;
-        const l=x+a,t=y+b,r=l+ww,d=t+hh;
-        const horizontal=Math.min(r,right)-Math.max(l,left);
-        if(horizontal<Math.min(ww,layer.w)*.25||d<top-yPad*.8||t>bottom+yPad*.8)continue;
-        if(nearby.some(([nl,nt,nr,nb])=>Math.min(r,nr)-Math.max(l,nl)>ww*.65&&
-            Math.min(d,nb)-Math.max(t,nt)>hh*.62))continue;
-        let protruding=0;
-        for(let yy=t;yy<d;yy++)for(let xx=l;xx<r;xx++){
-          if(xx>=left&&xx<right&&yy>=top&&yy<bottom)continue;
-          const i=((yy-y)*w+xx-x)*4;
-          if(Math.max(Math.abs(data[i]-color[0]),Math.abs(data[i+1]-color[1]),Math.abs(data[i+2]-color[2]))>85)protruding++;
+        for(const [a,b,ww,hh] of FerryPanels.missingLines(spot.lines,lines)){
+          const l=x+a,t=y+b,r=l+ww,d=t+hh;
+          const overlapLeft=Math.max(l,left),overlapRight=Math.min(r,right);
+          if(overlapRight-overlapLeft<Math.min(ww,layer.w)*.34||hh<lineHeight*.35)continue;
+          const gap=Math.max(top-d,t-bottom);
+          if(gap>Math.min(96,Math.max(lineHeight,hh)))continue;
+          // A dark separator across the shared columns identifies a different balloon.
+          const gapTop=d<=top?d:bottom,gapBottom=d<=top?top:t;
+          let separated=0;
+          for(let xx=overlapLeft;xx<overlapRight;xx++){
+            for(let yy=gapTop;yy<gapBottom;yy++){
+              const i=((yy-y)*w+xx-x)*4;
+              if(Math.abs(luminance(sample(data,i))-luminance(color))>80){separated++;break;}
+            }
+          }
+          if(separated<(overlapRight-overlapLeft)*.65)return null;
         }
-        if(protruding>=Math.max(15,ww*hh*.028))return null;
       }
     }
     let l=left,r=right,t=top,b=bottom;
@@ -188,7 +184,9 @@ const FerryLettering=(()=>{
   function inspect(img,region,others){
     if(!img?.complete||!img.naturalWidth)return null;
     if(!cache.has(img))cache.set(img,new WeakMap());const values=cache.get(img);
-    if(values.has(region))return values.get(region);
+    const src=img.currentSrc||img.src;
+    const saved=values.get(region);
+    if(saved&&saved.src===src&&saved.others===others)return saved.result;
     let result=null;
     for(const scale of [1,.66,.46]){
       const box=candidate(region,others,img.naturalWidth,img.naturalHeight,scale);
@@ -202,7 +200,7 @@ const FerryLettering=(()=>{
         if(!result.frame)result=null;
       }catch{result=null;}
     }
-    values.set(region,result);return result;
+    values.set(region,{src,others,result});return result;
   }
 
   function wrap(ctx,text,width){
@@ -269,13 +267,15 @@ const FerryLettering=(()=>{
     if(W>=24&&H>=13)for(let px=Math.min(32,Math.floor(H/1.18));px>=10;px--){
       el.style.fontSize=px+"px";if(el.scrollHeight<=H+1&&el.scrollWidth<=W+1){fits=true;break;}
     }
+    if(fits&&painted.get(mask)!==layer){
+      try{
+        mask.width=layer.w;mask.height=layer.h;
+        const ctx=mask.getContext("2d"),image=ctx.createImageData(layer.w,layer.h);
+        image.data.set(layer.rgba);ctx.putImageData(image,0,0);painted.set(mask,layer);
+      }catch{fits=false;}
+    }
     el.style.visibility="";
     if(!fits){showAnchor(el,region);return;}
-    if(mask.width!==layer.w||mask.height!==layer.h||!mask.dataset.drawn){
-      mask.width=layer.w;mask.height=layer.h;
-      const ctx=mask.getContext("2d"),image=ctx.createImageData(layer.w,layer.h);
-      image.data.set(layer.rgba);ctx.putImageData(image,0,0);mask.dataset.drawn="true";
-    }
     Object.assign(mask.style,position(layer.box));mask.hidden=false;
   }
   return {candidate,flatColor:fillColor,repair,inspect,fit,patch};

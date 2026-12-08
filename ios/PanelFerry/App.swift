@@ -233,9 +233,15 @@ private enum PageOCR {
             for obs in req.results ?? []{
                 guard let candidate=obs.topCandidates(1).first,candidate.confidence>0.24 else{continue}
                 let box=obs.boundingBox,top=(Double(y)+(1-box.maxY)*Double(th))/Double(h)
-                if items.contains(where:{ old in guard let bb=old["box"] as? [Double] else{return false};return (old["text"] as? String)==candidate.string && abs(bb[1]-top)*Double(h)<100 && abs(bb[0]-box.minX)*Double(w)<32}){continue}
+                let height=box.height*Double(th)/Double(h)
+                if items.contains(where:{ old in
+                    guard let bb=old["box"] as? [Double],(old["text"] as? String)==candidate.string else{return false}
+                    let overlapX=max(0,min(bb[0]+bb[2],box.maxX)-max(bb[0],box.minX))
+                    let overlapY=max(0,min(bb[1]+bb[3],top+height)-max(bb[1],top))
+                    return overlapX*overlapY>min(bb[2]*bb[3],box.width*height)*0.6
+                }){continue}
                 let n=NLLanguageRecognizer();n.processString(candidate.string)
-                items.append(["text":candidate.string,"lang":n.dominantLanguage?.rawValue ?? hint,"confidence":Double(candidate.confidence),"box":[box.minX,top,box.width,box.height*Double(th)/Double(h)]])
+                items.append(["text":candidate.string,"lang":n.dominantLanguage?.rawValue ?? hint,"confidence":Double(candidate.confidence),"box":[box.minX,top,box.width,height]])
             }
             if y+th>=h{break}
         }
@@ -261,11 +267,16 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     private var sourceAds=true, layoutAds=true, retainedAds=true
     private var layoutToken=""
     private var layoutProgress=""
-    private var layoutPatches=[[String:Any]]()
     private var layoutReady=false
     private var layoutTranslated=true
     private var layoutNear = -1
     private var layoutFirst = -1
+    private var layoutOffset = -1.0
+    private var layoutFirstOffset = 0.0
+    private var layoutReview = false
+    private var layoutPlacing = false
+    private var layoutReturning = false
+    private var layoutPositionPass = 0
     private let images=Images()
     private var local:LocalContent!
     private var capture="",token=""
@@ -471,7 +482,7 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     }
     private func deepLRequest(_ route:String,_ credential:DeepLCredential,_ payload:[String:Any]?=nil) async throws->[String:Any] {
         let server=credential.free ? "https://api-free.deepl.com/v2/" : "https://api.deepl.com/v2/"
-        var req=URLRequest(url:URL(string:server+route)!,timeoutInterval:payload==nil ? 22 : 60)
+        var req=URLRequest(url:URL(string:server+route)!,timeoutInterval:22)
         req.setValue("DeepL-Auth-Key "+credential.key,forHTTPHeaderField:"Authorization")
         if let payload {
             let bytes=try JSONSerialization.data(withJSONObject:payload)
@@ -537,23 +548,35 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
             guard let credential=deepLCredential() else{reply(["error":"Connect a DeepL API key in Settings."]);return}
             Task {do{reply(usage(try await deepLRequest("usage",credential)))}catch{failed(error)}}
         case "translate":
-            guard let credential=deepLCredential(),let lines=e["texts"] as? [String],(1...32).contains(lines.count),let to=e["to"] as? String else{
+            guard let credential=deepLCredential() else{
                 reply(["error":"Connect a DeepL API key in Settings."]);return
             }
-            let from=(e["from"] as? String ?? "").uppercased()
+            let context=e["context"] as? String ?? ""
+            guard let lines=e["texts"] as? [String],(1...12).contains(lines.count),let to=e["to"] as? String,
+                  lines.allSatisfy({ !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && $0.utf16.count<=700 }),
+                  lines.reduce(0,{$0+$1.unicodeScalars.count})<=6000,context.utf16.count<=3500 else{
+                reply(["status":422,"error":"The translation batch is invalid."]);return
+            }
+            let source=(e["from"] as? String ?? "").uppercased()
+            let from=["ZH-HANS","ZH-HANT"].contains(source) ? "ZH" : source
             let target=to=="en" ? "EN-US" : to=="pt" ? "PT-PT" : to.uppercased()
             Task {
                 do {
-                    var payload:[String:Any]=["text":lines,"target_lang":target,"model_type":"prefer_quality_optimized","context":e["context"] as? String ?? ""]
+                    var payload:[String:Any]=["text":lines,"target_lang":target]
+                    if !context.isEmpty {payload["context"]=context}
                     if from.range(of:"^[A-Z]{2,3}$",options:.regularExpression) != nil {payload["source_lang"]=from}
+                    if !credential.free {payload["model_type"]="prefer_quality_optimized"}
                     let result:[String:Any]
                     do {result=try await deepLRequest("translate",credential,payload)}
-                    catch let failure as DeepLFailure where failure.status==400 {
-                        payload.removeValue(forKey:"source_lang");payload.removeValue(forKey:"model_type")
+                    catch let failure as DeepLFailure where failure.status==400 && payload["model_type"] != nil {
+                        payload.removeValue(forKey:"model_type")
                         result=try await deepLRequest("translate",credential,payload)
                     }
                     let texts=(result["translations"] as? [[String:Any]] ?? []).compactMap{$0["text"] as? String}
-                    guard texts.count==lines.count else{throw DeepLFailure(status:0,message:"DeepL returned an incomplete batch.")}
+                    guard texts.count==lines.count,
+                          texts.allSatisfy({ !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && $0.utf16.count<=9000 }) else{
+                        throw DeepLFailure(status:502,message:"DeepL returned an incomplete batch.")
+                    }
                     reply(["texts":texts])
                 }catch{failed(error)}
             }
@@ -577,7 +600,8 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         switch input["op"] as? String {
         case "open":
             if let raw=input["url"] as? String,let url=publicURL(raw),!token.isEmpty,token.count<=80,!layoutScript.isEmpty {
-                openLayout(url,token,input["ref"] as? Int ?? -1,blockAds:input["blockAds"] as? Bool ?? true);reply["opened"]=true
+                openLayout(url,token,input["ref"] as? Int ?? -1,offset:input["offset"] as? Double ?? 0,
+                           blockAds:input["blockAds"] as? Bool ?? true);reply["opened"]=true
             }
         case "close":
             if token==layoutToken {closeLayout()}
@@ -586,19 +610,25 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
                 layoutProgress=message;updateLayoutStatus()
             }
         case "patch":
-            if layout != nil,token==layoutToken,let p=input["patch"] as? [String:Any],
+            if layoutReady,let w=layout,token==layoutToken,let p=input["patch"] as? [String:Any],
                let url=p["page"] as? String,samePage(URL(string:url),layoutURL),
-               let size=(try? JSONSerialization.data(withJSONObject:p))?.count,size<170000 {
-                if layoutReady {sendPatch(p)}
-                else if layoutPatches.count<420 {layoutPatches.append(p)}
+               samePage(w.url,layoutURL),let size=(try? JSONSerialization.data(withJSONObject:p))?.count,size<170000 {
+                w.callAsyncJavaScript("return window.__panelFerryLayout?.receive(patch) ?? false",arguments:["patch":p],in:nil,in:.defaultClient){[weak self,weak w] result in
+                    guard let self else{return}
+                    if case .success(let value)=result {reply["applied"] = w === layout && (value as? Bool == true)}
+                    emit("panelDeviceReply",reply)
+                }
+                return
             }
         default:break
         }
         emit("panelDeviceReply",reply)
     }
-    private func openLayout(_ url:URL,_ id:String,_ first:Int,blockAds:Bool) {
+    private func openLayout(_ url:URL,_ id:String,_ first:Int,offset:Double,blockAds:Bool) {
         closeLayout()
         layoutToken=id;layoutURL=url;layoutTranslated=true;layoutNear = -1;layoutFirst=first
+        layoutOffset = -1;layoutFirstOffset=offset.isFinite ? max(0,min(1,offset)) : 0
+        layoutReview=false;layoutPlacing=false;layoutReturning=false
         layoutProgress="";layoutAds=blockAds
         let w:WKWebView
         let reuse:Bool
@@ -619,7 +649,20 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         layoutPane=pane;shell.accessibilityElementsHidden=true;pin(pane)
         if reuse {didPrepareLayout(w)} else {w.load(URLRequest(url:url))}
     }
-    @objc private func returnToReader(){closeLayout()}
+    @objc private func returnToReader(){
+        guard !layoutReturning,let w=layout else{return}
+        guard layoutReady else{closeLayout();return}
+        layoutReturning=true
+        w.evaluateJavaScript("window.__panelFerryLayout?.near()",in:nil,in:.defaultClient){[weak self,weak w] result in
+            guard let self,let w,w === layout else{return}
+            if case .success(let value)=result {receiveLayoutPosition(value)}
+            closeLayout()
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.22){[weak self,weak w] in
+            guard let self,let w,w === layout else{return}
+            closeLayout()
+        }
+    }
     @objc private func toggleLayout(_ button:UIButton){
         layoutTranslated.toggle();button.setTitle(layoutTranslated ? "Show original" : "Show translation",for:.normal)
         applyLayoutMode()
@@ -635,14 +678,16 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         layoutStatus?.text=layoutAds ? status+"\nAd blocker on" : status
     }
     private func didPrepareLayout(_ w:WKWebView) {
+        guard !layoutReady else{return}
         layoutReady=true;applyLayoutMode()
         if layoutFirst>=0 {
-            w.callAsyncJavaScript("window.__panelFerryLayout?.scrollToRef(ref)",arguments:["ref":layoutFirst],in:nil,in:.defaultClient,completionHandler:nil)
+            w.callAsyncJavaScript("window.__panelFerryLayout?.scrollToRef(ref,offset)",arguments:["ref":layoutFirst,"offset":layoutFirstOffset],
+                                  in:nil,in:.defaultClient,completionHandler:nil)
             layoutFirst = -1
         }
-        let pending=layoutPatches;layoutPatches.removeAll()
-        for patch in pending {sendPatch(patch)}
-        checkLayoutPosition(w)
+        emit("panelLayoutEvent",["ready":true,"token":layoutToken])
+        layoutPositionPass+=1
+        checkLayoutPosition(w,layoutPositionPass)
     }
     private func startLayout(_ w:WKWebView){
         guard w === layout,samePage(w.url,layoutURL),!layoutReady else{return}
@@ -665,25 +710,27 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
             }
         }
     }
-    private func sendPatch(_ patch:[String:Any]){
-        guard let w=layout,samePage(w.url,layoutURL) else{return}
-        w.callAsyncJavaScript("window.__panelFerryLayout?.receive(patch)",arguments:["patch":patch],in:nil,in:.defaultClient,completionHandler:nil)
-    }
-    private func checkLayoutPosition(_ w:WKWebView){
-        guard w === layout,layoutReady else{return}
+    private func checkLayoutPosition(_ w:WKWebView,_ pass:Int){
+        guard w === layout,layoutReady,pass==layoutPositionPass else{return}
         w.evaluateJavaScript("window.__panelFerryLayout?.near()",in:nil,in:.defaultClient){[weak self,weak w] result in
-            guard let self,let w,w === layout else{return}
-            if case .success(let value)=result,let n=value as? Int,n>=0,n != layoutNear {
-                layoutNear=n;emit("panelLayoutEvent",["ref":n,"token":layoutToken])
-            }
+            guard let self,let w,w === layout,layoutReady,pass==layoutPositionPass else{return}
+            if case .success(let value)=result {receiveLayoutPosition(value)}
             DispatchQueue.main.asyncAfter(deadline:.now()+1.6){[weak self,weak w] in
-                if let w {self?.checkLayoutPosition(w)}
+                if let w {self?.checkLayoutPosition(w,pass)}
             }
         }
     }
+    private func receiveLayoutPosition(_ value:Any?){
+        guard let status=value as? [String:Any],let ref=status["ref"] as? Int,(-1...4000).contains(ref),
+              let offset=status["offset"] as? Double,(0...1).contains(offset),
+              let review=status["review"] as? Bool,let placing=status["placing"] as? Bool,
+              ref != layoutNear || abs(offset-layoutOffset)>=0.01 || review != layoutReview || placing != layoutPlacing else{return}
+        layoutNear=ref;layoutOffset=offset;layoutReview=review;layoutPlacing=placing
+        emit("panelLayoutEvent",["ref":ref,"offset":offset,"review":review,"placing":placing,"token":layoutToken])
+    }
     private func closeLayout(_ error:String?=nil){
         guard let previous=layout else{return}
-        layout=nil;layoutReady=false;layoutURL=nil;layoutPatches.removeAll()
+        layout=nil;layoutReady=false;layoutURL=nil
         previous.navigationDelegate=nil;previous.stopLoading();layoutPane?.removeFromSuperview()
         layoutPane=nil;layoutStatus=nil;shell.accessibilityElementsHidden=false
         var event:[String:Any]=["token":layoutToken,"closed":true]
@@ -737,7 +784,10 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     }
     func webView(_ webView:WKWebView,didStartProvisionalNavigation navigation:WKNavigation!) {
         if webView === source {generation+=1}
-        if webView === layout {layoutReady=false}
+        if webView === layout,layoutReady {
+            layoutReady=false;layoutFirst=layoutNear;layoutFirstOffset=max(0,layoutOffset)
+            emit("panelLayoutEvent",["preparing":true,"token":layoutToken])
+        }
     }
     func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) {
         if webView === shell {return}

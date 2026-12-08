@@ -48,4 +48,120 @@ assert.deepEqual([...dialog.translationUnits("ME… ME VUELVO LOCA… MI… MI C
   ["Me… me vuelvo loca…","Mi… mi cuerpo… ¡no me obedece…!"]);
 assert.equal(dialog.promotion("Read Comic 18+ Online For Free"),true);
 assert.equal(dialog.promotion("He reads a comic every night"),false);
-console.log("Bubble grouping, fragment rejection, red lettering repair and outline preservation passed.");
+
+// Draw the layout of the reported balloon using generated glyph blocks.
+const width=930,height=600;
+const artwork=new Uint8ClampedArray(width*height*4).fill(255);
+function mark(left,top,w,h){
+  for(let y=top;y<top+h;y++)for(let x=left;x<left+w;x++){
+    artwork.fill(20,(y*width+x)*4,(y*width+x)*4+3);
+  }
+}
+for(const [x,y,w,h] of [[86,61,19,23],[125,62,20,24],[150,61,19,25],[174,79,5,5],[183,79,5,5],[192,79,5,5],
+  [98,97,19,24],[123,97,18,25],[164,98,9,17],[165,117,5,5],[144,116,4,4],[151,116,4,4],[158,116,4,4]]){
+  mark(x,y,w,h);
+}
+const spot=panels.spots(artwork,width,height,false,true).find(s=>s.rows===2);
+assert.ok(spot,"Light speech bubbles keep both printed lines in the same crop.");
+assert.equal(spot.lines.length,2);
+assert.equal(panels.missingLines(spot.lines,[spot.lines[0]]).length,1);
+assert.equal(panels.missingLines(spot.lines,spot.lines).length,0);
+const horizontalFragment=[...spot.lines[0]];
+horizontalFragment[0]+=50;horizontalFragment[2]-=50;
+assert.equal(panels.missingLines(spot.lines,[horizontalFragment,spot.lines[1]]).length,1);
+
+const boxes=spot.lines.map(([x,y,w,h])=>[x/width,y/height,w/width,h/height]);
+const korean=dialog.finish([
+  {text:"스 , 슬 아 .…",box:boxes[0],confidence:.91,cropped:true,group:"crop0:2"},
+  {text:"왔 어 .…?",box:boxes[1],confidence:.88,cropped:true,group:"crop0:2"},
+  {text:"슬아...",box:[boxes[0][0]+.04,boxes[0][1],boxes[0][2]-.04,boxes[0][3]],confidence:.98,cropped:true,group:"crop1:0"}
+],width,height,()=>"ko");
+assert.equal(korean.length,1);
+assert.equal(korean[0].text,"스, 슬아… 왔어…?");
+assert.deepEqual([...dialog.translationUnits(korean[0].text,"ko")],["스, 슬아… 왔어…?"]);
+const repeated=dialog.finish(boxes.map(box=>({text:"넣었다, 뺐다",box,confidence:.95,cropped:true,group:"crop0:2"})),width,height,()=>"ko");
+assert.equal(repeated.length,1);
+assert.deepEqual([...repeated[0].sourceLines],["넣었다, 뺐다","넣었다, 뺐다"]);
+assert.deepEqual([...dialog.translationUnits(repeated[0].text,"ko",false,repeated[0].sourceLines)],["넣었다, 뺐다.","넣었다, 뺐다."]);
+assert.deepEqual([...dialog.translationUnits(repeated[0].text,"ko",true,repeated[0].sourceLines)],["넣었다, 뺐다 넣었다, 뺐다"]);
+assert.deepEqual([...dialog.translationUnits("왔어? 왔어!", "ko",false,["왔어?","왔어!"])],["왔어? 왔어!"]);
+
+env.document={createElement(){return {getContext(){return {
+  drawImage(_,x,y,w,h){this.area=[x,y,w,h];},
+  getImageData(){
+    const [x,y,w,h]=this.area,data=new Uint8ClampedArray(w*h*4);
+    for(let row=0;row<h;row++){
+      const start=((y+row)*width+x)*4;
+      data.set(artwork.subarray(start,start+w*4),row*w*4);
+    }
+    return {data};
+  }
+};}};}};
+const img={complete:true,naturalWidth:width,naturalHeight:height,src:"comic.png"};
+const missed={text:"왔어…?",box:boxes[1],ink:[boxes[1]],confidence:.92,cropped:true};
+const detectedFirst={text:"스, 슬아…",box:boxes[0],ink:[boxes[0]],confidence:.94,cropped:true};
+assert.equal(art.inspect(img,missed,[missed]),null,"An omitted line beside the repair area prevents painting.");
+assert.equal(art.inspect(img,missed,[detectedFirst,missed]),null,"A separately detected adjacent line cannot bypass the safety check.");
+assert.ok(art.inspect(img,korean[0],korean),"A complete reread can safely replace both lines.");
+const incomplete={...korean[0],incomplete:true};
+assert.equal(art.inspect(img,incomplete,[incomplete]),null);
+const updated=artwork.slice();artwork.fill(255);img.src="replacement.png";
+assert.equal(art.inspect(img,korean[0],korean),null,"Changing the decoded image invalidates the old repair.");
+artwork.set(updated);
+
+const sourceBlob=new Blob([artwork]);
+const sheet=panels.sheet(artwork,width,height,[spot],true);
+const first=spot.lines[0],offset=sheet.mapping[0];
+const x0=offset.sx+first[0]-offset.x,y0=offset.sy+first[1]-offset.y;
+const recognition={data:{blocks:[{paragraphs:[{lines:[{text:"스, 슬아…",confidence:95,bbox:{
+  x0,y0,x1:x0+first[2],y1:y0+first[3]
+}}]}]}]}};
+const settings={artLanguage:"ko"};
+const page={local:true,url:"https://fixture.invalid/chapter/7",lang:"en",items:[{type:"image",localImage:"balloon"}]};
+let tookPortable=0,nativeCalls=0;
+const fullCanvas=()=>({getContext:()=>({
+  drawImage(){},fillRect(){},getImageData:()=>({data:artwork}),
+  createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}
+}),toDataURL:()=>"data:image/jpeg;base64,eA=="});
+const scanEnv=vm.createContext({TextEncoder,URL,AbortController,crypto:globalThis.crypto||{},
+  document:{baseURI:page.url,createElement:fullCanvas},
+  setTimeout:(fn,ms)=>ms===45000?setTimeout(fn,ms).unref():setTimeout(fn,ms),clearTimeout,
+  Image:class{complete=true;naturalWidth=width;naturalHeight=height;},
+  indexedDB:{open:()=>({})},FerryImports:{validKey:()=>true},FerryData:{read:async()=>[],write:async()=>{}},
+  fetch:async()=>({ok:true,arrayBuffer:async()=>new ArrayBuffer(120000)}),
+  Tesseract:{createWorker:async()=>({
+    setParameters:async()=>{},recognize:async(_,options)=>{
+      tookPortable++;
+      return options.tessedit_pageseg_mode==="7"?{data:{blocks:[]}}:recognition;
+    },terminate(){}
+  })}
+});
+scanEnv.window=scanEnv;
+for(const name of ["raster","panels","dialogue","hangul","linguistics"]){
+  vm.runInContext(fs.readFileSync(new URL(name+".js",reader),"utf8"),scanEnv);
+}
+const device={nativeOCR:true,call:async()=>{
+  nativeCalls++;
+  return {lines:nativeCalls===1?[{text:"왔어…?",confidence:.92,lang:"ko",box:boxes[1]}]:[]};
+}};
+const scanned=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,device,settings,{localBlob:()=>sourceBlob});
+assert.equal(nativeCalls,2,"A confident second line still triggers a targeted native recrop.");
+assert.ok(tookPortable>0);
+assert.equal(scanned.items[0].regions.length,1);
+assert.equal(scanned.items[0].regions[0].text,"스, 슬아… 왔어…?");
+assert.ok(!scanned.items[0].ocrReview);
+
+const missedBoth=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{nativeOCR:true,call:async()=>({lines:[]})},
+  settings,{localBlob:()=>sourceBlob});
+assert.ok(missedBoth.items[0].ocrReview,"An empty native result cannot certify a panel with unrecognized multiline lettering.");
+assert.equal(missedBoth.items[0].regions[0].text,"스, 슬아…");
+
+let current=true;
+const cancelled=scanEnv.FerryLanguage.describe(page,settings);
+await assert.rejects(scanEnv.FerryLanguage.analyze(page,()=>{},()=>current,
+  {nativeOCR:true,call:async()=>{current=false;return {lines:[]};}},settings,
+  {page:cancelled,localBlob:()=>sourceBlob}),/Paused/);
+assert.equal(cancelled.items[0].width,0);
+assert.equal(cancelled.items[0].height,0);
+assert.equal(cancelled.items[0].ocr,"pending","A cancelled recognition run cannot publish stale state.");
+console.log("Bubble grouping, fragment rejection, lettering repair, outline preservation, and atomic replacement passed.");

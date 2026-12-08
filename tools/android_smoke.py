@@ -11,7 +11,7 @@ WINDOW = "/data/local/tmp/panelferry-smoke.xml"
 
 def adb(*args, timeout=35):
     return subprocess.check_output(
-        ["adb", *args], text=True, stderr=subprocess.STDOUT, timeout=timeout
+        ["adb", *args], encoding="utf-8", errors="replace", stderr=subprocess.STDOUT, timeout=timeout
     )
 
 
@@ -31,12 +31,23 @@ def bounds(node):
     return None
 
 
-def matches(node, label):
-    return label in (node.get("text"), node.get("content-desc"))
+def matches(node, label, prefix=False):
+    values = (node.get("text", ""), node.get("content-desc", ""))
+    return any(value.startswith(label) if prefix else value == label for value in values)
 
 
-def find(root, label):
-    boxes = (bounds(node) for node in root.iter("node") if matches(node, label))
+def find(root, label, *, button=False, prefix=False):
+    nav = next((bounds(node) for node in root.iter("node") if matches(node, "Mobile navigation")), None)
+    nav_labels = {"Reader", "Library", "Shelf", "Settings"}
+    def visible_box(node):
+        box = bounds(node)
+        if box and nav and label not in nav_labels:
+            box = (*box[:3], min(box[3], nav[1]))
+            if box[3] - box[1] < 12:
+                return None
+        return box
+    boxes = (visible_box(node) for node in root.iter("node") if matches(node, label, prefix)
+             and (not button or node.get("class") == "android.widget.Button"))
     return next((box for box in boxes if box), None)
 
 
@@ -47,13 +58,13 @@ def swipe(up=True):
     adb("shell", "input", "swipe", str(width // 2), str(start), str(width // 2), str(end), "360")
 
 
-def locate(label, *, scroll=False, timeout=90):
+def locate(label, *, scroll=False, timeout=90, button=False, prefix=False):
     deadline = time.monotonic() + timeout
     steps = 0
     while time.monotonic() < deadline:
         try:
             root = hierarchy()
-            box = find(root, label)
+            box = find(root, label, button=button, prefix=prefix)
             if box:
                 return box
             if scroll and steps < 10:
@@ -89,12 +100,12 @@ def smoke():
     locate("Translate a page")
     locate("New original chapters", scroll=True)
     tap("Try the sample chapter", scroll=True)
-    tap("Русский", scroll=True)
-    locate("Последний паром")
+    tap("Русский", scroll=True, button=True)
+    locate("Последний паром", prefix=True)
     tap("Bookmark")
     tap("Shelf")
     tap("Bookmarks")
-    locate("Последний паром")
+    locate("Последний паром", prefix=True)
     check_account()
     print("Android launch, release section, Russian sample, bookmark and single-account screen passed.")
 

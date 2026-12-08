@@ -1,10 +1,10 @@
 # Store submission
 
-Panel Ferry 2.8.1 is a free testing build. It validates public addresses for native image downloads and checks redirects before fetching media. The supplied APK is debug-signed for local evaluation, and the source tree has not been signed with the existing release identity. Build and verify a release package with the original signing key before installing over an existing release or uploading to Google Play. The bundle has not been reviewed by either store.
+Panel Ferry 2.9.0 (build 13) is a free testing build. The APK is debug-signed and the Android App Bundle is unsigned. Build and verify a release package with the original Android signing identity before installing over an existing release or uploading to Google Play. Keep a copy of the old installation on your device while testing on an emulator or a separate phone.
 
 ## Google Play
 
-1. Create an app record using studio.panelferry.reader. Use the supplied signed AAB for internal testing and configure Play App Signing. Keep your private PKCS12 upload key for later versions.
+1. Open the existing app record for `studio.panelferry.reader`, or create one if the app has never been enrolled. Configure Play App Signing and upload an AAB signed with the authorized upload key to the internal testing track. Keep the private PKCS12 upload key for later releases.
 2. Verify an APK update over 2.4, a Play test install from the AAB, an English webpage translated to Russian, actual Korean and Japanese illustrated chapters, and interrupted translation. Check storage and battery behavior on a lower-end phone. Verify a live Firebase account, sync on a second phone, and in-app account removal.
 3. Provide a public privacy notice and a webpage where readers can request cloud account deletion. Enter the deletion URL and your Data safety answers in Play Console. Supply a support address, content rating and permitted screenshots captured on the target devices. Review publisher catalog terms and content access before commercial distribution.
 4. Increment the version code for future releases. Keep the app signing and upload identities recorded separately once Play App Signing is active.
@@ -12,6 +12,8 @@ Panel Ferry 2.8.1 is a free testing build. It validates public addresses for nat
 [Google Play User Data policy](https://support.google.com/googleplay/android-developer/answer/10144311)  
 [App Bundle testing](https://developer.android.com/guide/app-bundle/test)  
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
+[Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
+[Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
 
 ## App Store
 
@@ -22,6 +24,15 @@ Panel Ferry 2.8.1 is a free testing build. It validates public addresses for nat
 
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
+[Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.9.0 release notes
+
+- Retry missing text lines in Korean speech bubbles and keep the original lettering visible when a complete repair is unavailable.
+- Preserve repeated Korean dialogue and reject English or Russian translations that lose an explicit final question.
+- Attach translations to their loaded publisher images and preserve position within a panel when switching readers.
+- Improve filtering for delayed ad cards and add a separate setting for promotional artwork in the comic reader.
+- Continue on-device after DeepL quota or response failures. Reprocessing uses the current recognizer and retains matching dialogue corrections.
 
 ## Draft store listing
 

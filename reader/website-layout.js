@@ -1,4 +1,4 @@
-/* Translated text and small transparent lettering patches are sent to the matching publisher page. */
+/* Publisher layout work starts only after native has registered the publisher DOM. */
 const FerryLayout=(()=>{
   let session=null;
   const supported=()=>FerryDevice.apple||typeof window.PanelHost?.layout==="function";
@@ -8,97 +8,122 @@ const FerryLayout=(()=>{
     const token=session.token;session=null;
     send("close",{token});
   }
-  function status(doc,state) {
-    const view=session;
-    if(!view||view.doc!==doc)return;
-    view.state=state;showStatus(view);
+  function status(doc,state){
+    if(session?.doc!==doc)return;
+    session.state=state;showStatus(session);
   }
-  function showStatus(view) {
+  function showStatus(view){
     const state=view.state;
     if(!state)return;
-    const message=state.complete?(state.failed||state.partial||view.review.size?"Some text to review":
-      view.running||view.images.size?"Placing lettering…":"Translated"):
+    const message=state.complete?(!view.ready||view.active||view.queue.size||view.placing?"Placing lettering…":
+      state.failed||state.partial||view.review.size||view.placementReview?"Some text to review":"Translated"):
       state.error?"Translation needs attention":!state.running?"Paused":
       state.target?state.ready+" / "+state.total+" ready":"Recognizing text";
     if(view.status!==message){view.status=message;send("status",{token:view.token,message});}
   }
-  function update(i){
-    const view=session;if(!view)return;
+  function queue(view,i){
     const item=view.doc.items[i];
-    if(!Number.isInteger(item?.ref)||item.ref<0)return;
-    const token=view.token,page=view.doc.url;
-    if((item.promotion||item.promotionTop)&&!view.sentPromotions.has(i)){
-      view.sentPromotions.add(i);
-      send("patch",{token,patch:{page,type:"promotion",ref:item.ref,source:item.originalURL,
-        top:item.promotion?0:item.promotionTop,width:item.width,height:item.height}});
-    }
-    if(item.promotion)return;
-    if(item.type==="text"&&item.translated&&item.translated!==item.text){
-      if(view.sentText.get(i)===item.translated)return;
-      view.sentText.set(i,item.translated);
-      send("patch",{token,patch:{page,type:"text",ref:item.ref,source:item.text,text:item.translated}});
-    }
-    if(item.type==="image"&&(view.sentImages.has(i)||item.regions?.some(r=>r.translated&&r.translated!==r.text))){
-      if(view.sentImages.get(i)===item.regions)return;
-      view.images.add(i);
-      pump(view);
-    }
+    if(!Number.isInteger(item?.ref)||item.ref<0||item.type==="image"&&!item.originalURL)return;
+    const source=item.type==="text"?item.text:item.originalURL;
+    const key=item.ref+":"+item.type+":"+source;
+    const result=item.type==="text"?item.translated||source:"";
+    const regions=item.regions||[];
+    const rows=item.promotion?[]:regions.flatMap((r,line)=>
+      FerryDialogue.visible(r)&&r.translated?.trim()&&!FerryDialogue.equivalent(r.translated,r.text)?[{line,region:r}]:[]);
+    const fingerprint=JSON.stringify([key,result,rows.map(({line,region:r})=>
+      [line,r.box,r.ink,r.confidence,r.text,r.translated,r.ocrReview,r.edited])]);
+    const previous=view.planned.get(i);
+    if(previous?.fingerprint===fingerprint||!previous&&!rows.length&&(!result||result===source))return;
+    const job={item,source,result,regions,rows,fingerprint};
+    view.planned.set(i,job);view.queue.set(i,job);
   }
-  async function image(src){
-    const img=new Image();
-    await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=src;});
-    return img;
+  function update(i){
+    const view=session;
+    if(!view?.ready)return;
+    queue(view,i);pump(view);
+  }
+  function image(src){
+    return new Promise(resolve=>{
+      if(!src?.startsWith("media?url=")){resolve(null);return;}
+      const img=new Image(),timer=setTimeout(()=>done(null),12000);
+      function done(result){
+        clearTimeout(timer);img.onload=img.onerror=null;
+        if(!result)img.removeAttribute("src");
+        resolve(result);
+      }
+      img.onload=()=>done(img);img.onerror=()=>done(null);img.src=src;
+    });
+  }
+  async function apply(view,job,current){
+    const {item,source,result,regions,rows}=job;
+    const push=async patch=>(await send("patch",{token:view.token,patch:{...patch,page:view.doc.url,ref:item.ref,source}})).applied===true;
+    if(item.type==="text")return push({type:"text",text:result});
+    if(!rows.length)return push({type:"clearArt"});
+    if(rows.length>120||rows.some(row=>row.line>=120))return false;
+    const img=await image(item.src);
+    if(!current())return false;
+    const revision=++view.revision;
+    if(!await push({type:"beginArt",revision,count:rows.length}))return false;
+    let safe=true;
+    for(const {line,region} of rows){
+      if(!current())return false;
+      const patch=img?FerryLettering.patch(img,region,regions):null;
+      safe&&=!!patch;
+      if(!await push({type:"image",revision,line,box:region.box,width:item.width,height:item.height,...patch,text:region.translated}))return false;
+    }
+    return current()&&await push({type:"commitArt",revision})&&safe;
   }
   async function pump(view){
-    if(view.running)return;view.running=true;
+    if(view.active||!view.queue.size)return;
+    view.active=true;showStatus(view);
     try{
-      while(session===view&&view.images.size){
+      while(session===view&&view.ready&&view.queue.size){
         const start=view.near;
-        const n=[...view.images].sort((a,b)=>Math.abs(a-start)-Math.abs(b-start)||a-b)[0];
-        view.images.delete(n);
-        const item=view.doc.items[n],regions=item.regions;
-        if(!item.src?.startsWith("media?url="))continue;
-        const img=await image(item.src).catch(()=>null);
-        if(session!==view)continue;
-        if(view.sentImages.has(n))await send("patch",{token:view.token,patch:{page,type:"clearArt",ref:item.ref,source:item.originalURL}});
-        if(!img||session!==view){view.review.add(n);continue;}
-        const missing=[];
-        const push=(line,overlay,text)=>send("patch",{token:view.token,patch:{...overlay,text,page:view.doc.url,
-          type:"image",ref:item.ref,source:item.originalURL,line}});
-        for(const [line,region] of regions.entries()){
-          if(session!==view)break;
-          if(!FerryDialogue.visible(region)||!region.translated?.trim()||FerryDialogue.equivalent(region.translated,region.text))continue;
-          const patch=FerryLettering.patch(img,region,regions);
-          if(patch)await push(line,patch,region.translated);
-          else missing.push({line,box:region.box,text:region.translated});
+        const n=[...view.queue.keys()].sort((a,b)=>Math.abs(a-start)-Math.abs(b-start)||a-b)[0];
+        const job=view.queue.get(n);view.queue.delete(n);
+        const current=()=>session===view&&view.planned.get(n)===job;
+        const applied=await apply(view,job,current).catch(()=>false);
+        if(current()){
+          if(applied)view.review.delete(n);else view.review.add(n);
         }
-        if(session!==view)continue;
-        if(missing.length)view.review.add(n);else view.review.delete(n);
-        for(const row of missing)await push(row.line,{box:row.box},row.text);
-        view.sentImages.set(n,regions);
         await new Promise(ok=>setTimeout(ok,0));
       }
-    }finally{view.running=false;if(session===view)showStatus(view);}
+    }finally{view.active=false;if(session===view)showStatus(view);}
   }
-  async function open(doc,priority,notice,navigate,ref,blockAds=true){
+  async function open(doc,priority,notice,navigate,ref,blockAds=true,offset=0){
     if(!supported()||doc.local||!doc.layoutVersion)return false;
-    close();const token="layout-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
-    const view={token,doc,priority,notice,navigate,near:0,running:false,images:new Set(),review:new Set(),sentImages:new Map(),sentText:new Map(),sentPromotions:new Set()};
+    close();
+    const token="layout-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
+    offset=Number.isFinite(offset)?Math.min(1,Math.max(0,offset)):0;
+    const view={token,doc,priority,notice,navigate,near:Math.max(0,doc.items.findIndex(it=>it.ref===ref)),offset,
+      ready:false,active:false,revision:0,queue:new Map(),review:new Set(),planned:new Map()};
     session=view;
-    const reply=await send("open",{token,url:doc.url,ref,blockAds});
+    const reply=await send("open",{token,url:doc.url,ref,offset,blockAds});
     if(!reply.opened||session!==view){if(session===view)session=null;return false;}
-    doc.items.forEach((_,i)=>update(i));
     return true;
   }
   window.panelLayoutEvent=r=>{
-    if(!session||r?.token!==session.token)return;
-    if(r.url){const navigate=session.navigate;close();navigate(r.url);return;}
-    if(r.closed){const notice=session.notice;session=null;if(r.error)notice(r.error);return;}
+    const view=session;
+    if(!view||r?.token!==view.token)return;
+    if(r.url){close();view.navigate(r.url);return;}
+    if(r.closed){session=null;if(r.error)view.notice(r.error);return;}
+    if(r.preparing){
+      view.ready=false;view.queue.clear();view.planned.clear();view.review.clear();
+      view.placementReview=false;view.placing=false;showStatus(view);
+    }
     if(Number.isInteger(r.ref)&&r.ref>=0){
-      const index=session.doc.items.findIndex(it=>it.ref===r.ref);
-      if(index>=0&&session.near!==index){session.near=index;session.priority(index);}
+      const index=view.doc.items.findIndex(it=>it.ref===r.ref);
+      const offset=Number.isFinite(r.offset)?Math.min(1,Math.max(0,r.offset)):0;
+      if(index>=0&&(view.near!==index||Math.abs(view.offset-offset)>=.01)){
+        view.near=index;view.offset=offset;view.priority(index,offset);
+      }
+    }
+    if(typeof r.review==="boolean"){view.placementReview=r.review;view.placing=!!r.placing;showStatus(view);}
+    if(r.ready&&!view.ready){
+      view.ready=true;
+      view.doc.items.forEach((_,i)=>queue(view,i));
+      pump(view);showStatus(view);
     }
   };
   return {get available(){return supported();},open,update,status,close};
 })();
-

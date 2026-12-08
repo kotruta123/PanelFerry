@@ -14,8 +14,12 @@
   const candidates="iframe,aside,[role=dialog],[aria-modal=true],[style],[id*='popup' i],[class*='popup' i]," +
     "[id*='toast' i],[class*='toast' i],[class*='push' i],[class*='notif' i],a";
   const adText=/\b(?:join\s+instacams|cam\s+to\s+cam\s+now|create\s+your\s+ai\s+girl|your\s+ai\s+slut\s+is\s+waiting|fit\s+hotties\s+gets\s+crazy)\b/i;
+  const adKeywords=/instacams|cam\s*to\s*cam|create\s*your|ai\s*slut|hotties/i;
+  const reader="article,main,.reading-content,#chapter-images,#comic_view_area,.chapter-content,.reader-area,.comic-reader";
+  const overlayPosition=style=>style.position==="fixed"||style.position==="sticky"||
+    style.position==="absolute"&&Number(style.zIndex)>=10;
   const guardHosts=/(?:^|\.)(?:adnxs\.com|adsco\.re|adsterra\.com|ad-maven\.com|clickadu\.com|doubleclick\.net|exoclick\.com|exosrv\.com|googleadservices\.com|googlesyndication\.com|instacams\.com|juicyads\.com|mgid\.com|onclicka\.com|popads\.net|popcash\.net|propellerads\.com|trafficjunky\.net|trafficstars\.com)$/i;
-  let queued=false, work=new Set(), parents=new Set();
+  let queued=false, rescan=false, work=new Set(), parents=new Set();
   function isAdURL(value,frame){
     try{
       const u=new URL(value,document.baseURI);
@@ -25,26 +29,25 @@
   function overlay(el) {
     for (let p=el,i=0;p&&p!==document.body&&i<6;p=p.parentElement,i++) {
       const style=getComputedStyle(p);
-      if (style.position==="fixed"||style.position==="sticky"||
-          style.position==="absolute"&&Number(style.zIndex)>=10) {
-        // The whole comic reader or page must never be mistaken for an ad container.
-        if (p.querySelectorAll("img").length<=4&&p.querySelectorAll("p").length<9)return p;
+      if (overlayPosition(style)) {
+        if (!p.matches(reader)&&!p.querySelector(reader)&&p.querySelectorAll("img").length<=4&&p.querySelectorAll("p").length<9)return p;
         return null;
       }
     }
     return null;
   }
   function inspect(el) {
-    if (!el.isConnected||el===document.body||el===document.documentElement||el.matches("article,main")||el.closest("[data-panel-ferry-overlay]")) return;
-    if (el.matches(adSlots)) { el.remove(); return; }
+    if (!el?.isConnected||el===document.body||el===document.documentElement||el.matches(reader)||el.closest("[data-panel-ferry-overlay]")) return;
+    if (el.matches(adSlots)&&!el.querySelector(reader)) { el.remove(); return; }
     const link=el.getAttribute("src")||el.getAttribute("href")||el.getAttribute("data-src");
     if (link&&isAdURL(link,el.tagName==="IFRAME")) {
       (overlay(el)||el).remove(); return;
     }
     const label=el.getAttribute("aria-label")||el.getAttribute("title")||"";
-    if ((el.textContent.length<=800&&adText.test(el.textContent))||adText.test(label)) {
+    const copy=el.textContent||"";
+    if (adText.test(label)||copy.length<=800&&adKeywords.test(copy)) {
       const box=overlay(el);
-      if (box) box.remove();
+      if (box&&(adText.test(label)||adText.test(copy)||adText.test(el.innerText||"")))box.remove();
     }
   }
   function clean(root) {
@@ -54,8 +57,9 @@
   }
   function scan() {
     queued=false;
-    const items=work, changed=parents;
-    work=new Set();parents=new Set();
+    const items=work, changed=parents, full=rescan;
+    work=new Set();parents=new Set();rescan=false;
+    if(full){clean(document);return;}
     for (const el of changed)inspect(el);
     for (const root of items)if(!items.has(root.parentElement))clean(root);
   }
@@ -69,17 +73,19 @@
     },true);
     const observer=new MutationObserver(events=>{
       for (const event of events) {
+        const target=event.type==="characterData"?event.target.parentElement:event.target;
+        if(target?.closest?.("[data-panel-ferry-overlay]"))continue;
         if(event.type==="attributes"){
-          if(parents.size<160&&event.target.matches(adSlots+","+candidates)&&!event.target.closest("[data-panel-ferry-overlay]"))
-            parents.add(event.target);
-          continue;
+          if(target.matches(adSlots+","+candidates))parents.add(target);
+        }else{
+          if(target?.nodeType===1&&(event.type==="characterData"||event.addedNodes.length))parents.add(target);
+          for(const node of event.addedNodes)if(node.nodeType===1&&!node.matches("[data-panel-ferry-overlay]"))work.add(node);
         }
-        if (event.target.nodeType===1&&parents.size<160&&event.addedNodes.length)parents.add(event.target);
-        for (const node of event.addedNodes)if(node.nodeType===1&&work.size<160)work.add(node);
+        if(work.size+parents.size>=320){rescan=true;break;}
       }
-      if((work.size||parents.size)&&!queued){queued=true;setTimeout(scan,120);}
+      if((rescan||work.size||parents.size)&&!queued){queued=true;setTimeout(scan,120);}
     });
-    observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,
+    observer.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,
       attributeFilter:["class","style","href","src","title","aria-label","data-ad-slot","data-ad-unit","data-ad-zone","data-ad-placement"]});
   }
   window.__panelFerryClean={clean:()=>clean(document)};

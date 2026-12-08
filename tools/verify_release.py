@@ -1,6 +1,7 @@
 """Verify the signed Android installer and standard App Bundle with official tools."""
 from pathlib import Path
 import argparse
+import os
 import re
 import subprocess
 import zipfile
@@ -17,13 +18,17 @@ def main():
     cli.add_argument("bundle",type=Path)
     cli.add_argument("--build-tools",type=Path,required=True)
     cli.add_argument("--bundletool",type=Path,required=True)
+    cli.add_argument("--version",default="2.9.0")
+    cli.add_argument("--build",type=int,default=13)
+    cli.add_argument("--signer",default=SIGNER,help="Expected SHA-256 of the authorized APK signing certificate")
     args=cli.parse_args()
-    version=command(args.build_tools/"aapt","dump","badging",args.apk)
-    assert re.search(r"package: name='studio\.panelferry\.reader' versionCode='12' versionName='2\.8\.1'",version)
+    windows=os.name=="nt"
+    version=command(args.build_tools/("aapt.exe" if windows else "aapt"),"dump","badging",args.apk)
+    assert re.search(rf"package: name='studio\.panelferry\.reader' versionCode='{args.build}' versionName='{re.escape(args.version)}'",version)
     assert "sdkVersion:'28'" in version and "targetSdkVersion:'36'" in version
-    signature=command(args.build_tools/"apksigner","verify","--verbose","--print-certs",args.apk)
-    assert SIGNER in signature and "v2 scheme (APK Signature Scheme v2): true" in signature
-    command(args.build_tools/"zipalign","-c","-P","16","-v","4",args.apk)
+    signature=command(args.build_tools/("apksigner.bat" if windows else "apksigner"),"verify","--verbose","--print-certs",args.apk)
+    assert args.signer.lower() in signature.lower() and "v2 scheme (APK Signature Scheme v2): true" in signature
+    command(args.build_tools/("zipalign.exe" if windows else "zipalign"),"-c","-P","16","-v","4",args.apk)
     command("java","-jar",args.bundletool,"validate",f"--bundle={args.bundle}")
     verification=command("jarsigner","-verify",args.bundle)
     assert "jar verified" in verification.lower()

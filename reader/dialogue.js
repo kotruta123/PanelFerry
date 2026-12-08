@@ -6,7 +6,8 @@ const FerryDialogue=(()=>{
   const normalize=s=>String(s||"").normalize("NFC").replace(/[\p{Cc}]/gu," ").replace(/\s+/gu," ").trim();
   const key=s=>normalize(s).toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
   function clean(s,lang){
-    let result=normalize(s).replace(/\. ?\. ?\. ?\.*|…+/gu,"…").replace(/\s*([,.!?:;…])/gu,"$1").replace(/…(?=[\p{L}¡¿])/gu,"… ");
+    let result=normalize(s).replace(/(?:\.(?: *\.)* *)?…+(?: *\.)*|\.(?: *\.){2,}/gu,"…")
+      .replace(/\s*([,.!?:;…])/gu,"$1").replace(/…(?=[\p{L}¡¿])/gu,"… ");
     if(lang==="es"){
       result=result.replace(/(^|[ …])i(?=[A-ZÑÁÉÍÓÚÜ]{2,}\b)/gu,"$1¡");
       result=result.replace(/\b([A-ZÑ]{2,3})…\s*([A-ZÑ]{2,3})(?=\s+\p{L})/gu,(all,a,b)=>{
@@ -17,6 +18,12 @@ const FerryDialogue=(()=>{
     if(lang==="ko"){
       // OCR may insert spaces into the common Korean past-tense ending.
       result=result.replace(/(\p{Script=Hangul})\s+(았|었|였)\s*(어(?:요)?|다|지|죠|습니다|나요)(?=$|[^\p{Script=Hangul}])/gu,"$1$2$3");
+      result=result.replace(/([가-힣])\s+(어(?:요)?|다|지|죠|습니다|나요)(?=$|[^\p{Script=Hangul}])/gu,
+        (all,stem,suffix)=>(stem.charCodeAt(0)-0xac00)%28===20?stem+suffix:all);
+      // A one-syllable stutter can precede a name and its attached vocative suffix.
+      result=result.replace(/^([가-힣]),\s+([가-힣]{1,3})\s+([아야])(?=…|[!?]|$)/u,
+        (all,start,name,suffix)=>Math.floor((start.charCodeAt(0)-0xac00)/588)===
+          Math.floor((name.charCodeAt(0)-0xac00)/588)?start+", "+name+suffix:all);
     }
     return result;
   }
@@ -54,20 +61,22 @@ const FerryDialogue=(()=>{
   function similarity(a,b){
     a=key(a);b=key(b);
     if(a===b)return true;
-    if(a.length<8||b.length<8)return false;
+    const minimum=east.test(a)&&east.test(b)?2:8;
+    if(a.length<minimum||b.length<minimum)return false;
     return a.includes(b)||b.includes(a);
   }
-  function compatible(a,b,width,height){
+  function affinity(a,b,height){
     const A=a.box,B=b.box;
     const dx=Math.min(A[0]+A[2],B[0]+B[2])-Math.max(A[0],B[0]);
     const gap=(B[1]-A[1]-A[3])*height;
     const letterHeight=Math.max(A[3],B[3])*height;
     const sameLanguage=a.lang===b.lang||a.lang==="und"||b.lang==="und";
-    const opposite=/\p{Script=Hangul}/u.test(a.text)!==/\p{Script=Hangul}/u.test(b.text);
-    if(a.group!==undefined&&a.group===b.group&&a.cropped&&b.cropped&&!opposite)return true;
-    if(!sameLanguage||gap<-.29*letterHeight||gap>Math.min(48,letterHeight*.69))return false;
-    const overlap=dx*width/Math.min(A[2]*width,B[2]*width);
-    return overlap>.58&&Math.min(A[3],B[3])>Math.max(A[3],B[3])*.45;
+    const sameCrop=typeof a.group==="string"&&a.group.startsWith("crop")&&a.group===b.group;
+    if(!sameLanguage||gap<-.34*letterHeight||gap>Math.min(64,letterHeight*(sameCrop?.98:.72)))return -1;
+    const overlap=dx/Math.min(A[2],B[2]);
+    if(overlap<(sameCrop?.28:.58)||Math.min(A[3],B[3])<Math.max(A[3],B[3])*.45)return -1;
+    const center=Math.abs(A[0]+A[2]/2-B[0]-B[2]/2)/Math.max(A[2],B[2]);
+    return Number(sameCrop)*2+overlap-center-Math.abs(gap)/letterHeight;
   }
 
   function promotion(value){
@@ -86,15 +95,24 @@ const FerryDialogue=(()=>{
       const prior=dedup.find(x=>coverage(x.box,row.box)>.62&&
         (similarity(x.text,text)||x.lang===lang&&coverage(x.box,row.box)>.84));
       if(!prior) dedup.push({...row,text,lang});
-      else if(prior.confidence<row.confidence)Object.assign(prior,row,{text,lang});
+      else{
+        const before=key(prior.text),after=key(text);
+        const expands=after.length>before.length&&after.includes(before)&&similarity(text,prior.text);
+        const shrinks=after.length<before.length&&before.includes(after)&&similarity(text,prior.text);
+        if(expands&&row.confidence>=prior.confidence-.17||row.confidence>prior.confidence+(shrinks?.17:0)){
+          Object.assign(prior,row,{text,lang});
+        }
+      }
     }
 
     const bubbles=[];
     for(const row of dedup.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0])){
-      const cluster=bubbles.find(c=>{
-        const prev=c.lines.at(-1);
-        return c.lines.length<14&&compatible(prev,row,width,height);
-      });
+      let cluster,score=-1;
+      for(const bubble of bubbles){
+        if(bubble.lines.length>=14)continue;
+        const match=affinity(bubble.lines.at(-1),row,height);
+        if(match>score){cluster=bubble;score=match;}
+      }
       if(!cluster){
         bubbles.push({box:row.box,lines:[row]});
       }else{
@@ -120,8 +138,8 @@ const FerryDialogue=(()=>{
 
   function translationUnits(raw,lang,contextual=false,lines){
     let text=clean(raw,lang);
-    if(lang==="ko"&&lines?.length>1&&equivalent(raw,lines.join(" "))&&
-      lines.every(line=>equivalent(line,lines[0]))){
+    if(!contextual&&lang==="ko"&&lines?.length>1&&text===clean(lines.join(" "),lang)&&
+      lines.every(line=>clean(line,lang)===clean(lines[0],lang))){
       const clause=clean(lines[0],lang).replace(/[~～〜:]+$/u,".").replace(/([가-힣])$/u,"$1.");
       return lines.map(()=>clause);
     }

@@ -105,26 +105,42 @@ final class ContextTranslation {
 
     private static JSONArray translate(Credential credential, JSONObject input) throws Exception {
         JSONArray texts = input.getJSONArray("texts");
-        if (texts.length()==0 || texts.length()>32) throw new ServiceError(0,"The translation batch is too large.");
-        String from = input.optString("from").toUpperCase(Locale.ROOT);
+        int characters = 0;
+        if (texts.length() == 0 || texts.length() > 12) throw new ServiceError(422,"The translation batch is invalid.");
+        for (int i = 0; i < texts.length(); i++) {
+            Object entry = texts.opt(i);
+            if (!(entry instanceof String) || ((String) entry).trim().isEmpty() || ((String) entry).length() > 700)
+                throw new ServiceError(422,"The translation batch is invalid.");
+            String line = (String) entry;
+            characters += line.codePointCount(0, line.length());
+        }
+        String context = input.optString("context");
+        if (characters > 6000 || context.length() > 3500) throw new ServiceError(422,"The translation batch is too large.");
+        String from = input.optString("from").toUpperCase(Locale.ROOT).replaceFirst("^ZH-(HANS|HANT)$", "ZH");
         String to = input.getString("to").toUpperCase(Locale.ROOT);
         if ("EN".equals(to)) to="EN-US";
         if ("PT".equals(to)) to="PT-PT";
-        JSONObject body = new JSONObject().put("text",texts).put("target_lang",to)
-            .put("context",input.optString("context")).put("model_type","prefer_quality_optimized");
+        JSONObject body = new JSONObject().put("text",texts).put("target_lang",to);
+        if (!context.isEmpty()) body.put("context",context);
         if (from.matches("[A-Z]{2,3}")) body.put("source_lang",from);
+        if (!credential.free) body.put("model_type","prefer_quality_optimized");
         JSONObject answer;
         try {
             answer = request(credential, "translate", body);
         } catch (ServiceError failure) {
-            if (failure.status != 400) throw failure;
+            if (failure.status != 400 || !body.has("model_type")) throw failure;
             body.remove("model_type");
-            body.remove("source_lang");
             answer = request(credential, "translate", body);
         }
-        JSONArray list = answer.getJSONArray("translations"), output = new JSONArray();
-        if (list.length()!=texts.length()) throw new ServiceError(0, "DeepL returned an incomplete batch.");
-        for (int i=0;i<list.length();i++) output.put(list.getJSONObject(i).getString("text"));
+        JSONArray list = answer.optJSONArray("translations"), output = new JSONArray();
+        if (list == null || list.length() != texts.length()) throw new ServiceError(502, "DeepL returned an incomplete batch.");
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject translation = list.optJSONObject(i);
+            Object value = translation == null ? null : translation.opt("text");
+            if (!(value instanceof String) || ((String) value).trim().isEmpty() || ((String) value).length() > 9000)
+                throw new ServiceError(502, "DeepL returned an incomplete batch.");
+            output.put(value);
+        }
         return output;
     }
 
@@ -134,7 +150,7 @@ final class ContextTranslation {
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(9500);
-            connection.setReadTimeout(body == null ? 12000 : 50000);
+            connection.setReadTimeout(body == null ? 12000 : 18000);
             connection.setRequestProperty("Authorization", "DeepL-Auth-Key " + credential.key);
             if (body != null) {
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);

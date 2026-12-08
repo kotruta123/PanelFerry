@@ -1,0 +1,16 @@
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/local.properties
+/backend/deepl-relay/.wrangler/
+/outputs/
+node_modules/
+__pycache__/
+
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+.env
+.dev.vars
