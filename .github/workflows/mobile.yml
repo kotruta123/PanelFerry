@@ -31,8 +31,7 @@ jobs:
       - run: npm ci && npm test
         working-directory: backend/cloud-ai
       - run: node --test backend/web-import/index.test.mjs
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"'
       - run: bash ./gradlew :app:assembleDebug :app:bundleRelease
         working-directory: android
       - name: Enable KVM for Android smoke tests
