@@ -11,7 +11,7 @@ const FerryWeb=(()=>{
     "[aria-label='Advertisement' i],.ad-banner,.ad-overlay,.ad-container,.sponsored-banner,.exo-native-widget,.ad-placeholder";
   const adCopy=/\b(?:join\s+instacams|cam\s+to\s+cam\s+now|create\s+your\s+ai\s+girl|your\s+ai\s+slut\s+is\s+waiting)\b/i;
   const overlays="[role=dialog],[class*='toast' i],[class*='popup' i],[class*='push-notification' i],[style*='fixed' i]";
-  const storySelector=".reading-content,#chapter-images,#comic_view_area,#toonLayer,.wt_viewer,.viewer_img,.chapter-content,.reader-area,.comic-reader";
+  const storySelector=".reading-content,.read-content,#chapter-images,#comic_view_area,#toonLayer,.wt_viewer,.viewer_img,.chapter-content,.reader-area,.comic-reader";
   const block=new Set("ADDRESS ARTICLE ASIDE BLOCKQUOTE CAPTION DD DIV DL DT FIGCAPTION FIGURE FOOTER H1 H2 H3 H4 H5 H6 HEADER LI MAIN NAV OL P PRE SECTION TABLE TD TH TR UL BR".split(" "));
   const chapterNext=/^(?:next chapter|next page|следующая глава|следующая страница|次の話|次のページ|次へ|다음 화|다음화|다음 페이지|下一話|下一话|下一章)$/iu;
 

@@ -1,6 +1,6 @@
-# Panel Ferry 2.10.0 verification
+# Panel Ferry 2.10.1 verification
 
-The 2.10.0 Android build uses version code 14. GitHub Pages deployed successfully from this release. The hosted import and contextual AI Workers are deployed at `panelferry-web-import.panelferry.workers.dev` and `panelferry-cloud-ai.panelferry.workers.dev`. Their browser preflight responses were verified from the GitHub Pages origin. The live site loaded both endpoints, and a blocked link opened the local import dialog. The live reader imported an allowlisted XKCD page and fetched a panel through the relay. The AI endpoint enforced verified-account access. An authenticated live AI translation has not yet been tested. AI translation tests use mocked model responses.
+The 2.10.1 Android build uses version code 15. The contextual AI Worker remains free and requires a verified account with opt-in. Earlier live checks confirmed AI origin and verified-account enforcement. An authenticated live AI translation has not yet been tested. AI translation tests use mocked model responses.
 
 The Android APK and AAB built successfully. The APK passed v2 signature and 16 KB alignment checks, then installed as an in-place update over 2.9.0 without clearing test reading data. A targeted emulator check confirmed that Context AI appears as configured and requires a verified account. The AAB passed bundletool validation and remains unsigned for release signing. A Chromium test confirmed that a blocked browser link offers and opens the local image/CBZ import dialog.
 

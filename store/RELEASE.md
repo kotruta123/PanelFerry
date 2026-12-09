@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.10.0 (build 14) is a free testing build. The APK is debug-signed and the Android App Bundle is unsigned. Build and verify a release package with the original Android signing identity before installing over an existing release or uploading to Google Play. Keep a copy of the old installation on your device while testing on an emulator or a separate phone.
+Panel Ferry 2.10.1 (build 15) is a free testing build. The APK is debug-signed and the Android App Bundle is unsigned. Build and verify a release package with the original Android signing identity before installing over an existing release or uploading to Google Play. Keep a copy of the old installation on your device while testing on an emulator or a separate phone.
 
 ## Google Play
 
