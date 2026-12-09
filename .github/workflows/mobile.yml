@@ -26,6 +26,7 @@ jobs:
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/website-layout.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/fullscreen.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/web-import.mjs
+      - run: CHROME_PATH="$(command -v google-chrome)" node tests/cloud-vision.mjs
       - run: node tests/web-account.mjs
       - run: npm ci && npm test
         working-directory: backend/deepl-relay

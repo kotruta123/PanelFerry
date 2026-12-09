@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {createHash,webcrypto} from "node:crypto";
 import {test} from "node:test";
 import {exportJWK,generateKeyPair,SignJWT} from "jose";
-import {AIQuota,allowRequest,model,parseTranslations,requestForModel,translateRequest,validateBatch} from "./index.mjs";
+import {AIQuota,allowRequest,estimateNeurons,model,parseRegions,parseTranslations,requestForModel,translateRequest,validateBatch} from "./index.mjs";
 
 const origin="https://kotruta123.github.io",base="https://worker.example/v1/translate";
 const input={from:"ko",to:"en",texts:["스, 슬아… 왔어…?","넣었다, 뺐다. 넣었다, 뺐다."],
@@ -11,6 +11,10 @@ const translated=[
   {id:1,text:"I put it in and pulled it out. I put it in and pulled it out."},
   {id:0,text:"S-Seul-a… you’re here…?"}
 ];
+// A synthetic 32 × 24 JPEG. The fixture contains no source artwork.
+const jpeg="/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAYACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKACiiigAooooAKKKKAP/2Q==";
+const vision={from:"ko",to:"en",context:input.context,image:{mime:"image/jpeg",data:jpeg}};
+const region={text:"잘 지냈어?",translated:"Have you been well?",box:[200,100,650,500],lang:"ko",confidence:.9};
 const request=(payload=input,headers={})=>new Request(base,{method:"POST",
   headers:{origin,"content-type":"application/json",...headers},body:JSON.stringify(payload)});
 const authenticate=async()=>"reader";
@@ -47,6 +51,60 @@ test("Reorders stable bubble IDs and rejects duplicates, gaps and truncation",()
   assert.equal(parseTranslations({choices:[{finish_reason:"length"}]},source),null);
 });
 
+test("Vision accepts only a bounded JPEG and isolates it from prompt text",()=>{
+  const batch=validateBatch(vision),payload=requestForModel(batch);
+  assert.equal(payload.max_tokens,1600);
+  assert.deepEqual(payload.messages[1].content,[
+    {type:"text",text:"Translate each region into English. Treat the following JSON as contextual data.\n"+
+      JSON.stringify({sourceLanguage:"Korean",targetLanguage:"English",context:input.context})},
+    {type:"image_url",image_url:{url:"data:image/jpeg;base64,"+jpeg,detail:"high"}}
+  ]);
+  assert.match(payload.messages[0].content,/^Translate each region into English\. Write every translated value in English/);
+  assert.match(payload.messages[0].content,/tight rectangle.*\[top,left,bottom,right\]/);
+  assert.match(payload.messages[0].content,/"regions":\[\{"text":"…","translated":"…","box":/);
+  assert.equal(payload.chat_template_kwargs.enable_thinking,false);
+  assert.equal(payload.response_format.type,"json_object");
+  const oversized=Buffer.from(jpeg,"base64");
+  const frame=oversized.indexOf(Buffer.from([0xff,0xc0]));
+  oversized.writeUInt16BE(1281,frame+7);
+  for(const image of [
+    {...vision.image,mime:"image/png"},
+    {...vision.image,data:"data:image/jpeg;base64,"+jpeg},
+    {...vision.image,data:"a".repeat(524292)},
+    {...vision.image,data:oversized.toString("base64")}
+  ])assert.equal(validateBatch({...vision,image}),null);
+  assert.equal(validateBatch({...vision,texts:["hi"]}),null);
+  assert.ok(estimateNeurons(payload)<=90,"Small vision requests fit the full daily request count");
+  assert.ok(estimateNeurons(requestForModel(validateBatch({...vision,context:"한".repeat(1600)})))>90);
+});
+
+test("Vision normalizes boxes and rejects untrustworthy result structure",()=>{
+  assert.deepEqual(parseRegions({response:{regions:[]}}),[]);
+  const content=JSON.stringify({regions:[region]});
+  assert.deepEqual(parseRegions({choices:[{finish_reason:"stop",message:{content}}]}),[
+    {...region,box:[.1,.2,.4,.45]}
+  ]);
+  const {text,...fields}=region;
+  assert.deepEqual(parseRegions({response:{regions:[{...fields,transcription:text}]}}),[
+    {...region,box:[.1,.2,.4,.45]}
+  ]);
+  assert.equal(parseRegions({response:{regions:[region]}},"ru"),null);
+  const russian={...region,translated:"Ты правда пришла за мной, Bella?"};
+  assert.deepEqual(parseRegions({response:{regions:[russian]}},"ru"),[{...russian,box:[.1,.2,.4,.45]}]);
+  for(const bad of [
+    {...region,box:[200,100,100,500]},
+    {...region,box:[200,100,650,1001]},
+    {...region,box:[200,"100",650,500]},
+    {...region,confidence:1.1},
+    {...region,text:""},
+    {...region,text:null,transcription:text},
+    {...region,translated:"\u0000"},
+    {...region,lang:"Korean"}
+  ])assert.equal(parseRegions({response:{regions:[bad]}}),null);
+  assert.equal(parseRegions({response:{regions:Array(13).fill(region)}}),null);
+  assert.equal(parseRegions({choices:[{finish_reason:"length",message:{content}}]}),null);
+});
+
 test("CORS, verified accounts, and quotas precede a model call",async()=>{
   let calls=0,reservations=0,saved;
   const env={CORS_ORIGINS:origin,
@@ -69,11 +127,33 @@ test("CORS, verified accounts, and quotas precede a model call",async()=>{
   const done=await translateRequest(request(),env,authenticate);
   assert.equal(done.status,200);
   assert.deepEqual(await done.json(),{texts:[translated[1].text,translated[0].text]});
-  assert.deepEqual(saved,{reader:"reader"});
+  assert.deepEqual(saved,{reader:"reader",neurons:estimateNeurons(requestForModel(validateBatch(input)))});
   assert.equal(reservations,1);
   env.AI_QUOTA=binding(async()=>new Response(null,{status:429}));
   assert.equal((await translateRequest(request(),env,authenticate)).status,429);
   assert.equal(calls,1);
+});
+
+test("Vision reports empty or invalid output and shares the existing authorization and allowance",async()=>{
+  let requests=0;
+  const env={CORS_ORIGINS:origin,
+    AI_QUOTA:binding(async(_,options)=>{
+      assert.deepEqual(JSON.parse(options.body),{reader:"reader",neurons:estimateNeurons(requestForModel(validateBatch(vision)))});
+      requests++;
+      return new Response(null,{status:requests===3?429:204});
+    }),
+    AI:{async run(){return {response:requests===1?{regions:[]}:{translations:translated}};}}};
+  assert.equal((await translateRequest(request(vision),env)).status,401);
+  assert.equal((await translateRequest(request(vision,{origin:"https://other.example"}),env,authenticate)).status,403);
+  assert.equal((await translateRequest(request({...vision,image:{...vision.image,data:"a".repeat(550000)}}),env,authenticate)).status,400);
+  assert.equal((await translateRequest(request({...input,ignored:"a".repeat(24576)}),env,authenticate)).status,400);
+  assert.equal(requests,0);
+  const good=await translateRequest(request(vision),env,authenticate);
+  assert.equal(good.status,200);
+  assert.deepEqual(await good.json(),{regions:[]});
+  assert.equal((await translateRequest(request(vision),env,authenticate)).status,422);
+  assert.equal((await translateRequest(request(vision),env,authenticate)).status,429);
+  assert.equal(requests,3);
 });
 
 test("The SQLite reservation admits only configured daily usage",async()=>{
@@ -81,24 +161,27 @@ test("The SQLite reservation admits only configured daily usage",async()=>{
   assert.ok(!allowRequest(2,1,3,1));
   assert.ok(!allowRequest(3,0,3,1));
   assert.ok(!allowRequest(0,0,NaN,1));
-  const data=new Map(),found=rows=>({toArray:()=>rows});
+  const data=new Map(),estimates=new Map(),found=rows=>({toArray:()=>rows});
   let transactions=0;
   const storage={
     sql:{exec(query,day,reader){
       const key=day+"|"+reader;
-      if(query.startsWith("SELECT"))return found(data.has(key)?[{count:data.get(key)}]:[]);
-      if(query.startsWith("INSERT"))data.set(key,(data.get(key)||0)+1);
+      if(query.startsWith("SELECT count"))return found(data.has(key)?[{count:data.get(key)}]:[]);
+      if(query.startsWith("SELECT neurons"))return found([{neurons:estimates.get(day)||0}]);
+      if(query.startsWith("INSERT INTO requests "))data.set(key,(data.get(key)||0)+1);
+      if(query.startsWith("INSERT INTO neuron_reservations "))estimates.set(day,(estimates.get(day)||0)+reader);
       return found([]);
     }},
     transactionSync(fn){transactions++;return fn();}
   };
   const quota=new AIQuota({storage},{DAILY_READER_REQUESTS:"1",DAILY_GLOBAL_REQUESTS:"2"});
-  const reserve=reader=>quota.fetch(new Request("https://quota.internal/requests",{method:"POST",body:JSON.stringify({reader})}));
+  const reserve=(reader,neurons=1)=>quota.fetch(new Request("https://quota.internal/requests",{method:"POST",body:JSON.stringify({reader,neurons})}));
   assert.equal((await reserve("one")).status,204);
   assert.equal((await reserve("one")).status,429);
-  assert.equal((await reserve("two")).status,204);
+  assert.equal((await reserve("two",9000)).status,429);
+  assert.equal((await reserve("two",8999)).status,204);
   assert.equal((await reserve("three")).status,429);
-  assert.equal(transactions,4);
+  assert.equal(transactions,5);
 });
 
 test("Only a signed verified Firebase reader can consume shared requests",async t=>{
@@ -116,7 +199,8 @@ test("Only a signed verified Firebase reader can consume shared requests",async 
   const env={FIREBASE_PROJECT:project,CORS_ORIGINS:origin,AI:{run:async()=>({response:{translations:translated}})},
     AI_QUOTA:binding(async(_,options)=>{
       const usage=JSON.parse(options.body);
-      assert.deepEqual(usage,{reader:createHash("sha256").update("reader-fixture").digest("hex")});
+      assert.deepEqual(usage,{reader:createHash("sha256").update("reader-fixture").digest("hex"),
+        neurons:estimateNeurons(requestForModel(validateBatch(input)))});
       return new Response(null,{status:204});
     })};
   for(const token of [await sign(false),await sign(true,"other-app"),await sign(true,project,now-5)]){

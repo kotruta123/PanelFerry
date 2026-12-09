@@ -18,7 +18,7 @@ const FerryLayout=(()=>{
     const message=state.complete?(!view.ready||view.active||view.queue.size||view.placing?"Placing lettering…":
       state.scanIssue?state.scanIssue+" Tap Reader to retry.":
       state.failed||state.partial||view.review.size||view.placementReview?"Some text to review":
-      state.aiIssue?"Translated with on-device fallback":"Translated"):
+      state.aiIssue||state.visionIssue?"Translated with fallback":"Translated"):
       state.error?"Translation needs attention":!state.running?"Paused":
       state.phase?state.phase:
       state.scanned<state.panels?state.scanned+" / "+state.panels+" panels checked":
@@ -35,7 +35,7 @@ const FerryLayout=(()=>{
     const rows=item.promotion?[]:regions.flatMap((r,line)=>
       FerryDialogue.visible(r)&&r.translated?.trim()&&!FerryDialogue.equivalent(r.translated,r.text)?[{line,region:r}]:[]);
     const fingerprint=JSON.stringify([key,result,rows.map(({line,region:r})=>
-      [line,r.box,r.ink,r.confidence,r.text,r.translated,r.ocrReview,r.edited])]);
+      [line,r.box,r.ink,r.confidence,r.text,r.translated,r.ocrReview,r.edited,r.uncertainBox])]);
     const previous=view.planned.get(i);
     if(previous?.fingerprint===fingerprint||!previous&&!rows.length&&(!result||result===source))return;
     const job={item,source,result,regions,rows,fingerprint};

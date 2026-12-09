@@ -2,7 +2,7 @@
 const FerryLettering=(()=>{
   const cache=new WeakMap(),painted=new WeakMap();
   function candidate(region,others,width,height,scale=1){
-    if(!region||region.incomplete||!Number.isFinite(region.confidence)||
+    if(!region||region.incomplete||region.uncertainBox||!Number.isFinite(region.confidence)||
       region.confidence<(region.cropped?.56:.73)||!region.text?.trim()||!(width>0&&height>0))return null;
     const b=region.box;if(!Array.isArray(b)||b.length!==4||!b.every(Number.isFinite))return null;
     const [x,y,w,h]=b;if(w<=0||h<=0)return null;

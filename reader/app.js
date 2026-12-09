@@ -171,8 +171,8 @@
     if (u.protocol!=="https:" || !u.hostname || u.username || u.password)throw Error("Use a public HTTPS website or image link.");
     return u.href;
   }
-  async function panelBlob(path) {
-    if(browser)return FerryWeb.imageBlob(path);
+  async function panelBlob(path,signal) {
+    if(browser)return FerryWeb.imageBlob(path,signal);
     if(FerryDevice.apple){
       const query=new URL(path,document.baseURI).searchParams;
       const r=await FerryDevice.call("imageData",{url:query.get("url"),page:query.get("page")});
@@ -181,7 +181,7 @@
       for(let i=0;i<text.length;i++)bytes[i]=text.charCodeAt(i);
       return new Blob([bytes],{type:r.mime||"application/octet-stream"});
     }
-    const r=await fetch(path);
+    const r=await fetch(path,{signal});
     if(!r.ok)throw Error("The publisher’s image could not be saved. Reopen the chapter online and try again.");
     return r.blob();
   }
@@ -333,6 +333,8 @@
       pref("Translation engine","Context AI leaves unavailable translations for review. Automatic can continue on the device.",engineControls())+
       pref("Context AI in Automatic",contextReady()?"Use Context AI when available, with on-device fallback. A verified account is required.":"Cloud translation is awaiting deployment.",contextReady()?
         action(prefs.contextAI?"contextOff":"contextOn",prefs.contextAI?"Turn off":"Enable for Automatic"):"")+
+      (contextReady()?pref("Cloud image recognition","Use Context AI to read and translate panel images in Automatic and Context AI.",
+        action(prefs.cloudVision?"cloudVisionOff":"cloudVisionOn",prefs.cloudVision?"Turn off":"Enable image recognition")):"")+
       (prefs.engine==="portable"?pref("Offline decoding","Choose the best available offline result or a faster response.",picker("quality",[["best","Best"],["quick","Quick"]])):"")+
       pref("Page content","Story only skips navigation and sidebars when the website identifies its story.",optionPref("scope",[["auto","Automatic"],["all","Whole page"],["story","Story only"]]))+
       (FerryDevice.apple?"":pref("Recognition detail","Detailed uses larger lettering models for the identified script. Its first scan may take longer.",picker("ocrDetail",[["standard","Standard"],["detailed","Detailed"]])))+
@@ -446,11 +448,14 @@
     const signature=JSON.stringify([options,captured.sourceRevision||""]);
     const key = target + "|" + captured.url;
     let prior = records.find(r => r.key === key);
-    if (prior && !prior.doc.aiIssue && !needsReview(prior.doc) && (captured.id===sample.id||prior.doc.recognition===captured.recognition&&prior.doc.recipe===signature) && (prior.doc.sourceOverride||"")===sourceOverride && (prior.doc.id === captured.id || prior.offline && !navigator.onLine)) {
+    if (prior && !prior.doc.aiIssue && !prior.doc.visionIssue && !needsReview(prior.doc) && (captured.id===sample.id||prior.doc.recognition===captured.recognition&&prior.doc.recipe===signature) && (prior.doc.sourceOverride||"")===sourceOverride && (prior.doc.id === captured.id || prior.offline && !navigator.onLine)) {
       if(draft?.page?.url===captured.url)await draftWrite(null);
       openRecord(prior);
       return;
     }
+    if(options.cloudVision&&current?.doc===captured&&captured.id!==sample.id&&
+        (captured.comic||captured.items.length===1)&&captured.items.some(it=>it.type==="image"&&!it.promotion))
+      return repairChapter(target,sourceOverride);
     change("loading");
     let stamp = epoch;
     job = {title : "Translating page", phase : "Preparing the " + lang(target) + " edition…", host : slimUrl(captured.url), back : "choose"};
@@ -512,7 +517,9 @@
     for(const image of images)localObserver.observe(image);
   }
   function importDialog(){
-    dialog("Import images or a comic",'<p>Choose up to 100 PNG, JPEG or WebP images, or one ZIP or CBZ archive. The originals stay on this device.</p><form id="importForm"><label class="field" for="imageFiles">Images or comic archive</label><input id="imageFiles" type="file" accept="image/png,image/jpeg,image/webp,.zip,.cbz,application/zip,application/vnd.comicbook+zip" multiple required><p class="error" id="importError" role="alert"></p><button class="btn primary" type="submit">Open for translation</button></form>');
+    dialog("Import images or a comic",'<p>Choose up to 100 PNG, JPEG or WebP images, or one ZIP or CBZ archive. '+
+      (prefs.cloudVision?"Cloud image recognition can send cropped copies to Cloudflare during translation.":"The originals stay on this device.")+
+      '</p><form id="importForm"><label class="field" for="imageFiles">Images or comic archive</label><input id="imageFiles" type="file" accept="image/png,image/jpeg,image/webp,.zip,.cbz,application/zip,application/vnd.comicbook+zip" multiple required><p class="error" id="importError" role="alert"></p><button class="btn primary" type="submit">Open for translation</button></form>');
     $("#importForm").onsubmit=async e=>{
       e.preventDefault();const input=$("#imageFiles"),button=e.target.querySelector("button"),error=$("#importError"),stamp=epoch;
       button.disabled=true;
@@ -627,7 +634,7 @@
     (d.originalOnly ? "" : mini("language", "Change translation language", "swap")) + '</div></div><div class="chapter-tools">'+action("fullscreen","Fullscreen","expand")+action("findChapter","Find in chapter")+(d.next?action("prepareNext","Prepare next","download"):"")+(d.items.some(it=>it.type==="image")?action("jumpPanels","Jump to panel"):"")+(!d.originalOnly&&d.items.some(it=>it.regions?.length)?action("toggleLettering",prefs.lettering==="captions"?"Lettering · Captions":"Lettering · In place"):"")+(d.items.some(it=>it.type==="image")&&!d.originalOnly?action("chapterDialogue","Dialogue"):"")+
       (d.layoutVersion&&FerryLayout.available&&!d.originalOnly?action("websiteLayout","Website layout","globe"):"")+
       (browser&&!d.local&&d.id!==sample.id?action("originalSite","Publisher site","globe"):"")+
-      '</div></div>'+(live?.rec&&current===live.rec?liveInfo():d.aiIssue?'<aside class="live-info"><div><strong>Context AI did not translate every passage</strong><small>'+esc(d.aiIssue)+'</small></div>'+action("language","Translation choices","swap")+'</aside>':"")+'<div id="chapterNotes">'+warnings(d)+legacyArtNote(d)+'</div>'+
+      '</div></div>'+(live?.rec&&current===live.rec?liveInfo():d.aiIssue||d.visionIssue?'<aside class="live-info"><div><strong>Context AI needs review</strong><small>'+esc(d.visionIssue||d.aiIssue)+'</small></div>'+action("language","Translation choices","swap")+'</aside>':"")+'<div id="chapterNotes">'+warnings(d)+legacyArtNote(d)+'</div>'+
       '<div class="reading-content'+(continuous?' continuous':'')+'">'+d.items.map((it,i)=>readerPiece(it,i,mode,continuous)).join("")+'</div>' +
     '<div id="nextProgress" class="next-card" hidden></div><div class="spread footline"><span class="small muted">End of this page</span>' + (d.next ? action("prepareNext","Prepare next chapter","download")+action("next", "Read next page", "arrow") : action("shelf", "Your shelf", "shelf")) +
     '</div></section>';
@@ -650,7 +657,7 @@
     if(!doc.items.some(it=>it.type==="image"&&(it.originalURL||it.localImage)))return "";
     return '<div class="pending-piece"><div><strong>Update this chapter’s lettering</strong><small>Run the new recognizer on the saved originals.</small></div>'+action("repairChapter","Reprocess chapter","scan")+'</div>';
   }
-  async function repairChapter(){
+  async function repairChapter(target,source){
     if(!current||current.inFlight)return;
     const rec=current,doc=rec.doc,opts={scope:"all",artLanguage:prefs.artLanguage,ocrDetail:prefs.ocrDetail};
     const items=doc.items.map(it=>it.type==="text"?{type:"text",lang:it.lang,level:it.level,text:it.text,ref:it.ref}:
@@ -660,8 +667,8 @@
     const stamp=change("loading");job={title:"Updating lettering",phase:"Checking the original dialogue…",host:doc.local?"Local artwork":slimUrl(doc.url)};loadingView();
     const ctx=await createLive(snapshot,opts,null,false,cached);
     if(!ctx||stamp!==epoch)return;
-    sourceOverride=doc.sourceOverride||"";
-    const use=FerryTargets[doc.target]?doc.target:prefs.target;
+    sourceOverride=source??doc.sourceOverride??"";
+    const use=target||(FerryTargets[doc.target]?doc.target:prefs.target);
     await edition(ctx,use);
   }
   function openRecord(rec) {
@@ -859,6 +866,7 @@
   function translationOptions(){
     const options={engine:translationEngine(prefs.engine),quality:prefs.quality};
     if(options.engine==="device"&&prefs.contextAI)options.contextAI=true;
+    if(options.engine!=="portable"&&prefs.cloudVision===true)options.cloudVision=true;
     return options;
   }
   let live=null,liveRequest=0,backgroundLink=null,queuedNext=null,upNext=null,libraryContext=null;
@@ -904,7 +912,7 @@
     if(viewing(ctx)){
       const el=$("#liveInfo");if(el){
         const remaining=s.failed+s.partial;
-        el.hidden=s.complete&&!remaining&&!s.aiIssue;
+        el.hidden=s.complete&&!remaining&&!s.aiIssue&&!s.visionIssue;
         const heading=s.complete&&!remaining&&s.aiIssue?"Completed with on-device fallback":FerryFlow.statusLabel(s);
         const processed=s.ready+remaining;
         const value=s.error||(heading+" · "+processed+" of "+s.total+" sections processed"+
@@ -913,8 +921,8 @@
         button.hidden=s.complete&&!remaining&&!s.aiIssue;button.textContent=s.complete?"Retry remaining":s.error?"Retry translation":s.running?"Pause":"Resume";
         const meter=el.querySelector("progress");meter.max=Math.max(1,s.total);meter.value=processed;
         const scanning=s.scanned<s.panels?s.scanned+" of "+s.panels+" panels checked":"";
-        const phase=el.querySelector("small");phase.textContent=s.complete?s.scanIssue||s.aiIssue||s.issue:
-          s.running&&!s.error?s.phase||scanning||s.scanIssue||s.aiIssue:"";
+        const phase=el.querySelector("small");phase.textContent=s.complete?s.scanIssue||s.visionIssue||s.aiIssue||s.issue:
+          s.running&&!s.error?s.phase||scanning||s.scanIssue||s.visionIssue||s.aiIssue:"";
       }
       const name=main.querySelector(".reader h1");if(name&&prefs.mode!=="original"){const title=ctx.flow.doc.translatedTitle||ctx.flow.doc.title;if(name.textContent!==title)name.textContent=title;}
       const provider=$("#translationProvider"),engine=ctx.flow.doc.engine||"";
@@ -927,6 +935,7 @@
     stopLive();const request=liveRequest,stamp=epoch;
     const ctx={rec:null,background,queuedSave:false,numbers:[],restored:null};
     const events={item:i=>{if(live===ctx)patchPiece(ctx,i);},status:()=>{if(live===ctx)liveStatus();},header:()=>remember(ctx),
+      image:(item,signal)=>item.localImage?FerryImports.blob(item.localImage):panelBlob(item.src,signal),
       packs:pairs=>live===ctx?approvePacks(pairs):Promise.resolve(false),
       finished:async()=>{
         if(live!==ctx||!ctx.rec)return;const f=ctx.flow,d=f.doc;
@@ -998,7 +1007,8 @@
     else if(live?.flow.doc===doc)FerryLayout.status(doc,live.flow.status());
     else {
       const failed=doc.items.find(it=>it.ocr==="failed");
-      FerryLayout.status(doc,{complete:true,partial:needsReview(doc),scanIssue:failed&&(failed.ocrIssue||"A panel could not be recognized."),aiIssue:doc.aiIssue});
+      FerryLayout.status(doc,{complete:true,partial:needsReview(doc),scanIssue:failed&&(failed.ocrIssue||"A panel could not be recognized."),
+        aiIssue:doc.aiIssue,visionIssue:doc.visionIssue});
     }
   }
   function showLive(ctx){
@@ -1204,7 +1214,7 @@
         if(!FerryAccount.profile())authDialog("signIn");
         return;
       }
-      dialog("Enable Context AI?",'<p>Automatic sends recognized text and nearby dialogue to Cloudflare for translation. Images stay on your device. On-device translation continues when the free quota is full.</p>'+
+      dialog("Enable Context AI?",'<p>This option sends recognized text and nearby dialogue to Cloudflare for translation. On-device translation continues when the free quota is full.</p>'+
         '<div class="actions">'+action("contextConfirm","Enable Context AI","","btn primary")+action("close","Cancel")+'</div>');
       return;
     }
@@ -1212,6 +1222,19 @@
       prefs.contextAI=a==="contextConfirm";
       if(prefs.contextAI)prefs.engine="device";
       savePrefs(false);closeModal();settings();return;
+    }
+    if(a==="cloudVisionOn"){
+      if(!FerryCloudAI.available()){
+        toast("Sign in and verify your email to use cloud image recognition.");
+        if(!FerryAccount.profile())authDialog("signIn");
+        return;
+      }
+      dialog("Enable cloud image recognition?",'<p>Panel Ferry sends JPEG crops from online or imported panels, nearby recognized dialogue, and your selected language to Cloudflare. It uses on-device recognition and your chosen text engine when image results are unavailable.</p>'+
+        '<div class="actions">'+action("cloudVisionConfirm","Enable image recognition","","btn primary")+action("close","Cancel")+'</div>');
+      return;
+    }
+    if(a==="cloudVisionOff"||a==="cloudVisionConfirm"){
+      prefs.cloudVision=a==="cloudVisionConfirm";savePrefs(false);closeModal();settings();return;
     }
     if(a==="useContextAI"){
       prefs.engine="ai";savePrefs(false);closeModal();

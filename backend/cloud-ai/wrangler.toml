@@ -6,8 +6,8 @@ workers_dev = true
 [vars]
 FIREBASE_PROJECT = "panel-ferry"
 CORS_ORIGINS = "https://kotruta123.github.io,https://appassets.androidplatform.net,null"
-DAILY_READER_REQUESTS = "10"
-DAILY_GLOBAL_REQUESTS = "15"
+DAILY_READER_REQUESTS = "32"
+DAILY_GLOBAL_REQUESTS = "100"
 
 [ai]
 binding = "AI"

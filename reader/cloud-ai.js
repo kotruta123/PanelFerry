@@ -1,4 +1,4 @@
-/* Context AI sends recognized text and its neighboring dialogue after the reader opts in. */
+/* Context AI accepts text or, with separate consent, a cropped panel image. */
 const FerryCloudAI=(()=>{
   function origin(){
     try{
@@ -8,25 +8,141 @@ const FerryCloudAI=(()=>{
   }
   const configured=()=>!!origin();
   const available=()=>configured()&&FerryAccount.profile()?.verified===true;
-  async function translate({from,to,texts,context,dialogue}){
+  let quota;
+  async function request(input,signal){
     if(!available())return {status:401,error:"Sign in to a verified account to use Context AI."};
+    if(quota?.until>Date.now())return quota.result;
+    const controller=new AbortController(),abort=()=>controller.abort();
+    signal?.addEventListener("abort",abort,{once:true});
     let timer;
     try{
       const token=await FerryAccount.relayToken();
+      if(signal?.aborted)return {status:0};
       if(!token)return {status:401,error:"Sign in again to use Context AI."};
-      const controller=new AbortController();
       timer=setTimeout(()=>controller.abort(),35000);
       const response=await fetch(origin()+"/v1/translate",{method:"POST",redirect:"error",signal:controller.signal,
         headers:{"content-type":"application/json",authorization:"Bearer "+token},
-        body:JSON.stringify({from,to,texts,context,dialogue})});
+        body:JSON.stringify(input)});
       const result=await response.json().catch(()=>null);
-      if(!response.ok)return {status:response.status,error:result?.error||"Context AI is unavailable."};
-      if(!Array.isArray(result?.texts)||result.texts.length!==texts.length||result.texts.some(value=>typeof value!=="string"))
-        return {status:422,error:"Context AI returned an incomplete translation."};
-      return {status:response.status,texts:result.texts};
+      if(response.ok)return {status:response.status,result};
+      const failure={status:response.status,error:result?.error||"Context AI is unavailable."};
+      if(failure.status===429)quota={until:Date.now()+5*60000,result:failure};
+      return failure;
     }catch{
       return {status:0,error:"Context AI could not be reached."};
-    }finally{clearTimeout(timer);}
+    }finally{clearTimeout(timer);signal?.removeEventListener("abort",abort);}
   }
-  return {configured,available,translate};
+  async function translate({from,to,texts,context,dialogue}){
+    const {result,...reply}=await request({from,to,texts,context,dialogue});
+    if(reply.error)return reply;
+    if(!Array.isArray(result?.texts)||result.texts.length!==texts.length||result.texts.some(value=>typeof value!=="string"))
+      return {status:422,error:"Context AI returned an incomplete translation."};
+    return {...reply,texts:result.texts};
+  }
+  function validBox(box){
+    return Array.isArray(box)&&box.length===4&&box.every(value=>Number.isFinite(value)&&value>=0&&value<=1)&&
+      box[2]>0&&box[3]>0&&box[0]+box[2]<=1.000001&&box[1]+box[3]<=1.000001;
+  }
+  async function vision({from,to,context,image},signal){
+    const {result,...reply}=await request({from,to,context,image},signal);
+    if(reply.error||reply.status!==200)return reply;
+    if(!Array.isArray(result?.regions)||result.regions.length>12)return {status:422,error:"Context AI returned incomplete image results."};
+    return {...reply,regions:result.regions.filter(row=>validBox(row?.box)&&
+      typeof row.text==="string"&&row.text.trim()&&row.text.length<=680&&
+      typeof row.translated==="string"&&row.translated.trim()&&row.translated.length<=2500&&
+      typeof row.lang==="string"&&/^[a-z]{2,3}(?:-[A-Za-z]{4})?$/.test(row.lang)&&
+      Number.isFinite(row.confidence)&&row.confidence>=0&&row.confidence<=1)};
+  }
+  function tiles(width,height,regions,trim){
+    const top=Math.floor(height*trim),length=height-top;
+    const size=Math.min(length,Math.floor(width*1.6));
+    const count=Math.min(3,Math.ceil(length/(size*.88)));
+    if(size===length)return [{top,height:size}];
+    const max=height-size,step=(length-size)/(count-1);
+    const starts=Array.from({length:count},(_,i)=>Math.round(top+i*step));
+    for(const row of regions.filter(row=>row.incomplete&&validBox(row.box)).slice(0,count)){
+      const center=(row.box[1]+row.box[3]/2)*height;
+      if(starts.some(start=>center>=start+size*.08&&center<=start+size*.92))continue;
+      const distance=start=>Math.abs(start+size/2-center);
+      let closest=0;
+      for(let index=1;index<starts.length;index++)if(distance(starts[index])<distance(starts[closest]))closest=index;
+      starts[closest]=Math.round(Math.max(top,Math.min(max,center-size/2)));
+    }
+    return [...new Set(starts)].sort((a,b)=>a-b).map(top=>({top,height:size}));
+  }
+  function encode(img,tile){
+    const width=img.naturalWidth,scale=Math.min(1,1280/Math.max(width,tile.height));
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.max(1,Math.round(width*scale));canvas.height=Math.max(1,Math.round(tile.height*scale));
+    try{
+      const ctx=canvas.getContext("2d",{alpha:false});
+      ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(img,0,tile.top,width,tile.height,0,0,canvas.width,canvas.height);
+      for(const quality of [.8,.62,.45]){
+        const url=canvas.toDataURL("image/jpeg",quality);
+        const prefix="data:image/jpeg;base64,";
+        if(url.startsWith(prefix)&&url.length-prefix.length<=524288)return {mime:"image/jpeg",data:url.slice(prefix.length)};
+      }
+      return null;
+    }finally{canvas.width=canvas.height=1;}
+  }
+  async function recover(blob,{from,to,context,regions,trim=0},signal,onTile){
+    if(!blob||signal.aborted)return {};
+    const src=URL.createObjectURL(blob),img=new Image();
+    let rejected;
+    try{
+      img.src=src;await img.decode();
+      const width=img.naturalWidth,height=img.naturalHeight;
+      if(width<68||height<38)return {};
+      trim=Math.max(0,Math.min(.47,trim));
+      for(const tile of tiles(width,height,regions,trim)){
+        if(signal.aborted)break;
+        const image=encode(img,tile);
+        if(!image)continue;
+        const reply=await vision({from,to,context,image},signal);
+        if(!reply.regions){
+          if(reply.status!==422)return reply;
+          rejected=reply;continue;
+        }
+        const rows=[];
+        for(const row of reply.regions){
+          const [x,y,w,h]=row.box;
+          if(tile.top>0&&tile.top>trim*height+1&&y<.015||tile.top+tile.height<height&&y+h>.985)continue;
+          rows.push({...row,box:[x,(tile.top+y*tile.height)/height,w,h*tile.height/height]});
+        }
+        if(rows.length&&!signal.aborted)onTile({regions:rows,width,height});
+      }
+    }catch{
+      return {error:"Context AI could not prepare a panel image."};
+    }finally{URL.revokeObjectURL(src);}
+    return rejected||{};
+  }
+  const imageProvider="Context AI image recognition";
+  function mergePanel(previous,found,to){
+    const regions=[...previous];
+    let added=0;
+    const area=box=>box[2]*box[3];
+    for(const row of found){
+      const text=FerryDialogue.normalize(row.text),lang=FerryLanguage.detect(text,row.lang);
+      const translated=row.translated.trim();
+      if(row.confidence<.45||!FerryDialogue.sensible(text,.95,true)||!FerryDevice.usableDialogue(translated,text,lang,to))continue;
+      if(FerryLanguage.base(lang)!==FerryLanguage.base(to)&&FerryDialogue.equivalent(text,translated))continue;
+      const matches=regions.filter(prior=>validBox(prior.box)&&FerryDialogue.coverage(prior.box,row.box)>=.65&&
+        Math.min(area(prior.box),area(row.box))/Math.max(area(prior.box),area(row.box))>=.4);
+      if(matches.some(prior=>prior.edited||prior.visionTarget===to))continue;
+      const exact=matches.filter(prior=>FerryDialogue.equivalent(prior.text,text));
+      if(matches.length>1&&exact.length!==1)continue;
+      const prior=exact[0]||matches[0];
+      const stable=prior&&!prior.incomplete&&prior.confidence>=.59&&prior.ink?.length;
+      const region={text,lang,translated,box:stable?prior.box:row.box,cropped:true,
+        confidence:stable?prior.confidence:.9,uncertainBox:!stable,visionTarget:to,translationProvider:imageProvider};
+      if(stable)region.ink=prior.ink;
+      if(prior)regions[regions.indexOf(prior)]=region;
+      else regions.push(region);
+      added++;
+    }
+    return added?{added,regions:regions.sort((a,b)=>(a.box?.[1]??1)-(b.box?.[1]??1)||(a.box?.[0]??1)-(b.box?.[0]??1))}:
+      {added,regions:previous};
+  }
+  return {configured,available,translate,recover,mergePanel};
 })();

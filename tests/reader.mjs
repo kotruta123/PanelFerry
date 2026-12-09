@@ -211,7 +211,10 @@ env.PanelHost.translate=raw=>{
   fallbackCalls.push("system");
   env.panelDeviceReply({id:JSON.parse(raw).id});
 };
-env.setTimeout=(callback,ms)=>setTimeout(callback,ms).unref();
+env.setTimeout=(callback,ms)=>{
+  const timer=setTimeout(callback,ms);
+  return ms===90000?timer.unref():timer;
+};
 env.Worker=class {
   postMessage(request){
     fallbackCalls.push(request.pair);
@@ -225,6 +228,80 @@ assert.equal(offlineEdition.items[0].translated,"Мой друг здесь.");
 assert.equal(offlineEdition.engine,"OPUS-MT");
 console.log("Android Automatic prepares a portable English-to-Russian pack when both native providers are unavailable.");
 
+signedIn=true;
+env.Date=class extends Date {static now(){return Date.now()+6*60000;}};
+env.FerryLanguage.detect=(text,hint)=>hint||"es";
+env.FerryLanguage.base=code=>code?.toLowerCase().split("-")[0]||"";
+const visionCalls=[],crops=[];
+env.Image=class {naturalWidth=720;naturalHeight=2900;async decode(){}};
+env.document.createElement=()=>({
+  width:0,height:0,
+  getContext(){return {fillRect(){},drawImage(...args){crops.push(args.slice(1));}};},
+  toDataURL(type){assert.equal(type,"image/jpeg");return "data:image/jpeg;base64,/9j/";}
+});
+const cloudText={text:"Esto es una prueba.",translated:"This is a test.",box:[.12,.2,.3,.16],lang:"es",confidence:.9};
+env.fetch=async(url,request)=>{
+  assert.match(url,/\/v1\/translate$/);
+  const body=JSON.parse(request.body);visionCalls.push(body);
+  assert.deepEqual(body,{image:{mime:"image/jpeg",data:"/9j/"},from:"",to:"en",context:"Nearby dialogue"});
+  return {ok:true,status:200,json:async()=>({regions:[cloudText,{...cloudText,box:[.99,.2,.3,.16]}]})};
+};
+const imageAI=vm.runInContext("FerryCloudAI",context);
+const imageRegions=[];
+await imageAI.recover(new Blob(["test panel"]),{
+  from:"",to:"en",context:"Nearby dialogue",regions:[]
+},new AbortController().signal,({regions})=>imageRegions.push(...regions));
+assert.equal(visionCalls.length,3,"Tall strips send at most three tiles.");
+assert.equal(imageRegions.length,3,"Out-of-bounds model boxes are discarded.");
+assert.ok(crops.every(([, , , , , ,w,h])=>w<=1280&&h<=1280));
+assert.ok(imageRegions.every((r,i,list)=>i===0||r.box[1]>list[i-1].box[1]));
+const firstBox=imageRegions[0].box,unchangedBox=imageRegions[1].box;
+const localOCR=[
+  {text:"Unrelated English OCR",lang:"en",box:firstBox,ink:[firstBox],confidence:.91},
+  {text:"Saved manual reading",translated:"Saved manual translation",box:unchangedBox,edited:true},
+];
+const merged=imageAI.mergePanel(localOCR,[...imageRegions,imageRegions[0]],"en");
+assert.equal(merged.added,2);
+assert.equal(merged.regions[0].text,"Esto es una prueba.");
+assert.equal(merged.regions[0].lang,"es");
+assert.equal(merged.regions[0].uncertainBox,false,"A matching local ink box can be reused.");
+assert.equal(merged.regions[1],localOCR[1],"A manual correction takes precedence.");
+assert.equal(merged.regions[2].uncertainBox,true,"A new model-only bubble uses a tap marker.");
+assert.equal(imageAI.mergePanel(localOCR,imageRegions,"ru").added,0,"Reject English output for Russian.");
+assert.equal(imageAI.mergePanel(localOCR,imageRegions,"ja").added,0,"Reject English output for Japanese.");
+assert.equal(imageAI.mergePanel([], [{...cloudText,text:"¿Esto es una prueba?"}],"en").added,0,"Keep questions as questions.");
+const visionPage={lang:"en",items:[{type:"image",regions:merged.regions.filter(r=>!r.edited)}]};
+const imageEdition=await env.FerryDevice.translate(visionPage,"en","",()=>{},()=>true,()=>true,{engine:"device",cloudVision:true});
+assert.equal(imageEdition.engine,"Context AI image recognition");
+assert.ok(imageEdition.items[0].regions.every(row=>row.translated==="This is a test."));
+assert.equal(visionCalls.length,3,"Image results do not go through the text endpoint again.");
+assert.deepEqual(fallbackCalls,["compact","system","en-ru"]);
+console.log("Image opt-in validates crop bounds, corrects misleading local OCR, preserves edits, and publishes model translations without another translation call.");
+
+const fixtureLine={text:"También podemos leer sin conexión.",lang:"es",box:firstBox,ink:[firstBox],confidence:.92};
+env.FerryLanguage.describe=()=>({comic:true,lang:"und",artLanguages:[],items:[1,2].map(index=>({
+  type:"image",src:"media-"+index,ocr:"ready",regions:[{...fixtureLine,text:fixtureLine.text+" "+index}]
+}))});
+let quotaRequests=0;
+env.fetch=async(_,request)=>{
+  assert.ok(JSON.parse(request.body).image,"Only the opted-in vision request reaches the cloud.");
+  quotaRequests++;
+  return {ok:false,status:429,json:async()=>({error:"Daily allowance reached."})};
+};
+env.PanelHost.compact=raw=>{
+  const {id,texts}=JSON.parse(raw);
+  env.panelDeviceReply({id,texts:texts.map(()=>"We can also read offline.")});
+};
+const liveReader=vm.runInContext(fs.readFileSync(new URL("flow.js",root),"utf8")+"\nFerryFlow",context);
+let finished;
+const ready=new Promise(resolve=>{finished=resolve;});
+const fallbackChapter=await liveReader.create({}, {}, {image:async()=>new Blob(["local image"]),finished});
+fallbackChapter.select("en","",{engine:"device",cloudVision:true});
+await ready;
+assert.equal(quotaRequests,1,"The other panels and remaining tiles proceed locally after a quota response.");
+assert.equal(fallbackChapter.status().visionIssue,"Daily allowance reached.");
+assert.ok(fallbackChapter.doc.items.every(item=>item.regions[0].translated==="We can also read offline."));
+
 const f=vm.runInContext("FerryLettering",context),W=60,H=24;
 const pixels=new Uint8ClampedArray(W*H*4).fill(255);
 function paint(x,y,v){const i=(y*W+x)*4;pixels.fill(v,i,i+3);}
@@ -236,5 +313,6 @@ const r={box:[.2,.1,.3,.15],confidence:.95,text:"Hello"};assert.ok(f.candidate(r
 assert.equal(f.candidate(r,[r,{box:[.4,.12,.2,.1]}],800,1000),null);
 assert.equal(f.candidate({...r,confidence:.45},[r],800,1000),null);
 assert.equal(f.candidate({...r,box:[0,.1,.5,.3]},[],800,1000),null);
+assert.equal(f.candidate({...r,uncertainBox:true},[],800,1000),null,"Model-only boxes cannot repaint artwork.");
 console.log("31 different inputs: two native batches on first read, zero additional calls on repeat. Translation memory separates languages, quality and cloud context.");
 console.log("Clean balloon eligibility passed for flat lettering, textured borders, overlapping regions, clipped boxes and uncertain OCR.");

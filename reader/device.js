@@ -60,7 +60,13 @@
     return value.replace(/^(Do|Does|Did) not (I|you|he|she|we|they) (.+\?)$/iu,(_,verb,pronoun,rest)=>
       verb[0].toUpperCase()+verb.slice(1).toLowerCase()+"n’t "+(pronoun.toLowerCase()==="i"?"I":pronoun.toLowerCase())+" "+rest);
   }
-  const finalQuestion=/[?？][!?！？.…\s"'’”»」』】）)\]]*$/u;
+  const finalQuestion=/[?？؟][!?！？؟.…\s"'’”»」』】）)\]]*$/u;
+  const targetScripts={
+    ar:/\p{Script=Arabic}/gu,hi:/\p{Script=Devanagari}/gu,
+    ja:/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu,ko:/\p{Script=Hangul}/gu,
+    ru:/\p{Script=Cyrillic}/gu,uk:/\p{Script=Cyrillic}/gu,th:/\p{Script=Thai}/gu,zh:/\p{Script=Han}/gu,
+  };
+  const scriptLetters=(text,target)=>(text.match(targetScripts[target.split("-")[0]]||/\p{Script=Latin}/gu)||[]).length;
   function droppedKoreanStutter(source,value){
     const original=/^([가-힣])\s*,\s*([가-힣]{1,4})[아야](?=…|\.{2,}|[!?？！])/u.exec(source);
     if(!original)return false;
@@ -74,8 +80,7 @@
     if(target!=="en"&&target!=="ru")return true;
     if(job.dialogue&&finalQuestion.test(job.text)&&!finalQuestion.test(value))return false;
     if(job.dialogue&&job.from==="ko"&&FerryDialogue.changesKoreanQuestion(job.text,value,target))return false;
-    const expected=target==="ru"?/\p{Script=Cyrillic}/gu:/\p{Script=Latin}/gu;
-    const targetLetters=(value.match(expected)||[]).length;
+    const targetLetters=scriptLetters(value,target);
     if(targetLetters*2<value.match(/\p{L}/gu).length)return false;
     if(job.from!=="ko")return true;
     if(job.dialogue&&droppedKoreanStutter(job.text,value))return false;
@@ -83,6 +88,10 @@
     if(!original)return true;
     const foreign=(value.match(/\p{Script=Hangul}/gu)||[]).length;
     return targetLetters>foreign&&foreign<original;
+  }
+  function usableDialogue(value,text,from,to){
+    return usable(value,{text,from,dialogue:true},to)&&(!finalQuestion.test(text)||finalQuestion.test(value))&&
+      scriptLetters(value,to)*2>=value.match(/\p{L}/gu).length;
   }
   function* cloudBatches(jobs,ai){
     let batch=[],characters=0;
@@ -121,8 +130,13 @@
     const doc=JSON.parse(JSON.stringify(page));doc.target=to;doc.originalOnly=false;
     const title={text:doc.title||"",lang:FerryLanguage.detect(doc.title,doc.lang)};
     const speech=new Set(doc.items.flatMap(item=>item.type==="image"?item.regions||[]:[]));
+    const engines=new Set();
     const all=[...(ai?[]:[title]),...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
     const ordered=all.filter(rec=>{
+      if(options.cloudVision&&speech.has(rec)&&rec.visionTarget===to&&rec.translated?.trim()&&rec.translationProvider){
+        engines.add(rec.translationProvider);return false;
+      }
+      delete rec.visionTarget;
       delete rec.aiIssue;delete rec.translationProvider;
       if(!speech.has(rec)||!rec.incomplete)return true;
       rec.translated=rec.text;rec.translationIssue="Some lettering needs a clearer scan.";
@@ -139,7 +153,7 @@
       const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",contextual,lines):[rec.text];
       return {rec,from,lettering,parts:units.flatMap(split)};
     });
-    const groups=new Map(),engines=new Set(),approved=new Set(),jobs=new Map(),links=[];
+    const groups=new Map(),approved=new Set(),jobs=new Map(),links=[];
     for(const [i,e] of ordered.entries()){
       delete e.rec.edited;delete e.rec.translationIssue;
       if(e.from===to||!/\p{L}/u.test(e.rec.text)){e.rec.translated=e.rec.text;continue;}
@@ -295,5 +309,6 @@
     get nativeOCR(){return typeof window.PanelHost?.vision==="function";},
     get identify(){return !!ios||typeof window.PanelHost?.identify==="function";},
     get compact(){return typeof window.PanelHost?.compact==="function";},
-    call,open,translate,cancel,installed,resetDeepL:()=>deeplWait.clear(),remove:async pair=>{cancel();stopWorker();await deletePack(pair);}};
+    call,open,translate,cancel,installed,usableDialogue,
+    resetDeepL:()=>deeplWait.clear(),remove:async pair=>{cancel();stopWorker();await deletePack(pair);}};
 })();

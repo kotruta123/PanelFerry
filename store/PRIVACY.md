@@ -14,7 +14,7 @@ Use Settings to sign out or choose **Delete cloud account**. Deletion clears syn
 
 ## Optional Context AI and web imports
 
-If you enable Context AI, Panel Ferry sends recognized text, nearby lines and language choices to Cloudflare Workers AI. The relay checks your Firebase sign-in and keeps daily quota counts keyed by a hash of your account ID. Chapter images, publisher URLs and personal account details are outside the model request. You can turn off Context AI in **Settings → Translation**.
+If you enable Context AI, Panel Ferry sends recognized text, nearby lines and language choices to Cloudflare Workers AI. The separate **Cloud image recognition** option also sends cropped comic artwork with nearby recognized dialogue and language choices. With that option off, Panel Ferry keeps artwork on your device during translation. The relay checks your Firebase sign-in and keeps daily quota counts keyed by a hash of your account ID. The relay does not store the submitted crops, OCR text, or translations, and the model request omits publisher URLs and account details. You can turn off either option in **Settings → Translation**.
 
 The web reader uses IndexedDB for accounts, offline artwork and local reading data. It caches app files in your browser for offline launch. If an enabled publisher import service is used, it receives the public publisher URL and requests that content. Account sync uses the same project and access controls as the mobile app.
 

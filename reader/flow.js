@@ -33,10 +33,11 @@ const FerryFlow=(()=>{
     const doc=FerryLanguage.describe(snapshot,scanOptions),token=saved?.token||("chapter-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9));
     if(saved&&saved.recognition!==doc.recognition)saved={...saved,titleDone:false,translatedTitle:"",engines:[]};
     const keys=doc.items.map((_,i)=>token+"/"+i),dirty=new Map(),engines=new Set(saved?.engines||[]),images=new Map();
-    const retryEdits=new Map();
+    const retryEdits=new Map(),visionAttempts=new Set();
+    const artworkEdition=doc.comic||doc.items.length===1&&doc.items[0].type==="image";
     let target=saved?.target||"",options=saved?.options||{},override=saved?.override||"",priority=saved?.priority??0;
     let running=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",phase="",complete=false,bytes=0;
-    let firstArtwork=false;
+    let firstArtwork=false,visionAbort,visionIssue="",visionPausedUntil=0;
     let writes=Promise.resolve(),timer=null,revision=0,disposed=false;
     if(saved){
       if(saved.recognition===doc.recognition){
@@ -48,9 +49,14 @@ const FerryFlow=(()=>{
       for(const it of doc.items)if(it.type==="image"&&it.ocr==="ready")for(const r of it.regions){if(r.lang&&r.lang!=="und"&&!doc.languages.includes(r.lang))doc.languages.push(r.lang);}
       doc.items.forEach((it,i)=>{if(it.ocr==="pending")rememberCorrections(i);});
     }
+    const needsVision=i=>{
+      const item=doc.items[i];
+      return artworkEdition&&!!target&&options.cloudVision===true&&item.type==="image"&&!item.promotion&&item.ocr!=="pending"&&
+        !visionAttempts.has(i)&&Date.now()>=visionPausedUntil&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
+    };
     const state=i=>{
       const it=doc.items[i];
-      if(it.ocr==="failed")return "failed";
+      if(it.ocr==="failed")return needsVision(i)?"translate":"failed";
       if(it.promotion)return "skipped";
       if(it.ocr==="pending")return "scan";
       if(!target||it.outputTarget!==target)return "translate";
@@ -69,7 +75,7 @@ const FerryFlow=(()=>{
           if(status==="failed"){failed++;scanIssue||=it.ocrIssue||"A panel could not be recognized.";}
         }
       });
-      return {ready,scanned,panels,failed,partial,issue,scanIssue,aiIssue,total:doc.items.length-skipped,running,error,phase,complete,target,priority};
+      return {ready,scanned,panels,failed,partial,issue,scanIssue,aiIssue,visionIssue,total:doc.items.length-skipped,running,error,phase,complete,target,priority};
     }
     function flush(){
       clearTimeout(timer);timer=null;if(dirty.size){const rows=[...dirty];dirty.clear();writes=writes.catch(()=>{}).then(()=>FerryData.write("session",rows));}return writes;
@@ -95,6 +101,38 @@ const FerryFlow=(()=>{
       finally{if(pass===stamp){recognizing=false;scanCancel=null;events.status?.();pump(stamp);}}
     }
     function ordered(){return doc.items.map((_,i)=>i).sort((a,b)=>(a<priority)-(b<priority)||a-b);}
+    async function enhance(i,stamp){
+      const item=doc.items[i],controller=new AbortController();
+      visionAttempts.add(i);visionAbort={controller,i};
+      phase="Reading panels with Context AI";events.status?.();
+      try{
+        const context=contextRows(doc.items.slice(Math.max(0,i-1),i+2).filter(it=>it.type==="image"))
+          .map(row=>row.text).join("\n").slice(0,1600);
+        const blob=images.get(i)||initialBlobs[item.src]||await events.image?.(item,controller.signal);
+        if(!valid(stamp)||!blob)return;
+        const showTile=({regions,width,height})=>{
+          if(!valid(stamp))return;
+          const output=FerryCloudAI.mergePanel(item.regions||[],regions,target);
+          if(!output.added)return;
+          Object.assign(item,{regions:output.regions,width,height,ocr:"ready"});
+          delete item.ocrIssue;
+          for(const {lang} of output.regions)if(lang&&lang!=="und"&&doc.artLanguages&&!doc.artLanguages.includes(lang))doc.artLanguages.push(lang);
+          changed(i);
+        };
+        const result=await FerryCloudAI.recover(blob,{from:FerryLanguage.base(scanOptions.artLanguage),to:target,
+          context,regions:item.regions||[],trim:item.promotionTop||0},controller.signal,showTile);
+        if(!valid(stamp))return;
+        if(result.error){
+          visionIssue||=result.error;
+          if(result.status===0||[400,401,403,404,429].includes(result.status)||result.status>=500)
+            visionPausedUntil=Date.now()+5*60000;
+        }
+      }catch{
+        if(valid(stamp))visionIssue||="Context AI could not read a panel image.";
+      }finally{
+        if(visionAbort?.controller===controller){visionAbort=null;phase="";}
+      }
+    }
     async function pump(stamp){
       if(!valid(stamp)||!target||translating||error||complete)return;translating=true;
       try{
@@ -102,17 +140,23 @@ const FerryFlow=(()=>{
           const ids=ordered().filter(i=>state(i)==="translate");
           if(!ids.length&&recognizing)break;
           const contextAI=options.engine==="ai"||options.contextAI;
+          const imageAI=ids.find(needsVision);
           const openingPanel=doc.comic&&!firstArtwork?ids.find(i=>doc.items[i].type==="image"&&doc.items[i].regions?.length):undefined;
-          if(doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined)break;
-          const selected=openingPanel!==undefined&&!contextAI?[openingPanel]:ids.slice(0,contextAI||titleDone?8:2)
+          if(doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined&&imageAI===undefined)break;
+          const selected=imageAI!==undefined?[imageAI]:openingPanel!==undefined&&!contextAI?[openingPanel]:ids.slice(0,contextAI||titleDone?8:2)
             .filter(i=>i>=priority||ids[0]<priority);
           const first=selected[0]??0,last=selected.at(-1)??0;
           const lookahead=doc.items.slice(last+1,last+3);
-          if(contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
+          if(imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
             contextRows(selected.map(i=>doc.items[i])).length<8)break;
           const fallback=override||doc.lang;
           // Pass the title along so Context AI can retain it while focusing on dialogue.
-          const includeTitle=(openingPanel===undefined||contextAI)&&!titleDone&&!!fallback&&fallback!=="und";
+          const includeTitle=imageAI===undefined&&(openingPanel===undefined||contextAI)&&!titleDone&&!!fallback&&fallback!=="und";
+          if(imageAI!==undefined){
+            await enhance(imageAI,stamp);
+            if(!valid(stamp))return;
+            if(state(imageAI)==="failed"){changed(imageAI);continue;}
+          }
           const emptyImages=selected.filter(i=>doc.items[i].type==="image"&&!doc.items[i].regions.length);
           if(emptyImages.length){emptyImages.forEach(i=>{doc.items[i].outputTarget=target;changed(i);});continue;}
           if(!selected.length&&(!includeTitle||!fallback||fallback==="und")){
@@ -147,7 +191,7 @@ const FerryFlow=(()=>{
       }catch(e){if(valid(stamp)){error=e.message;events.status?.();}}
       finally{if(pass===stamp){translating=false;phase="";events.status?.();
         if(valid(stamp)&&!error&&titleDone&&!recognizing&&doc.items.every((_,i)=>["ready","failed","partial","skipped"].includes(state(i)))){
-          complete=true;doc.aiIssue=getStatus().aiIssue;events.status?.();await flush();if(valid(stamp))await events.finished?.();
+          complete=true;doc.aiIssue=getStatus().aiIssue;doc.visionIssue=visionIssue;events.status?.();await flush();if(valid(stamp))await events.finished?.();
         }
       }}
     }
@@ -156,7 +200,12 @@ const FerryFlow=(()=>{
       if(doc.items.some(it=>it.ocr==="pending"))recognize(stamp);
       pump(stamp);events.status?.();
     }
-    function pause(){running=false;pass++;recognizing=false;translating=false;phase="";scanCancel?.();scanCancel=null;FerryDevice.cancel();flush();events.status?.();}
+    function pause(){
+      running=false;pass++;recognizing=false;translating=false;phase="";
+      scanCancel?.();scanCancel=null;
+      if(visionAbort){visionAttempts.delete(visionAbort.i);visionAbort.controller.abort();visionAbort=null;}
+      FerryDevice.cancel();flush();events.status?.();
+    }
     function select(to,source,settings){
       if(target&&(to!==target||source!==override||JSON.stringify(settings)!==JSON.stringify(options))){
         pause();
@@ -164,11 +213,12 @@ const FerryFlow=(()=>{
           delete it.outputTarget;delete it.translated;delete it.translationIssue;delete it.translationProvider;delete it.aiIssue;
           for(const r of it.regions||[]){
             if(r.edited&&target===to)continue;
-            delete r.translated;delete r.edited;delete r.translationIssue;delete r.translationProvider;delete r.aiIssue;
+            delete r.translated;delete r.edited;delete r.translationIssue;delete r.translationProvider;delete r.aiIssue;delete r.visionTarget;
           }
           if(it.ocr==="failed")resetPanel(i);else changed(i);
         }
-        titleDone=false;firstArtwork=false;engines.clear();doc.translatedTitle="";doc.aiIssue="";
+        titleDone=false;firstArtwork=false;engines.clear();visionAttempts.clear();visionIssue="";visionPausedUntil=0;
+        doc.translatedTitle="";doc.aiIssue="";doc.visionIssue="";
       }
       target=to;doc.target=to;doc.sourceOverride=source;options=settings;override=source;complete=false;start();
     }
@@ -179,6 +229,7 @@ const FerryFlow=(()=>{
     function resetPanel(i){
       const it=doc.items[i];
       rememberCorrections(i);
+      visionAttempts.delete(i);
       it.ocr="pending";delete it.outputTarget;delete it.ocrIssue;changed(i);
     }
     function retry(i){
