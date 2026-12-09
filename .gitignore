@@ -4,6 +4,7 @@
 /android/app/build/
 /android/local.properties
 /backend/deepl-relay/.wrangler/
+/backend/web-import/.wrangler/
 /.wrangler/
 /outputs/
 node_modules/

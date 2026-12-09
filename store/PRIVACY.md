@@ -12,15 +12,9 @@ If you create an account, Firebase Authentication processes your email address a
 
 Use Settings to sign out or choose **Delete cloud account**. Deletion clears synced data and removes the Firebase Auth account. An empty record keyed by a Firebase ID prevents older sessions from restoring deleted content. Local files and reading data remain on the device until you remove them or clear app storage. App operators maintain a private account entitlement for the owner.
 
-## Optional DeepL translation
-
-If you choose DeepL for a chapter or enable it by default, the app sends text, nearby dialogue and language codes directly to DeepL over HTTPS using your own API key. The key is verified with DeepL and stored in device-protected storage. Use the Translation section in Settings to change your preference, test, replace or remove the key. Illustrations remain on your device. DeepL applies its own plan limits and privacy terms.
-
-If the publisher enables shared DeepL, the app sends the same text and a Firebase ID token to the publisher’s relay. The relay validates the token, records character counts and forwards the text to DeepL. Its quota records contain a Firebase user ID, the usage date and character totals.
-
 ## Optional Context AI and web imports
 
-If you enable Context AI, Panel Ferry sends recognized text, nearby lines and language choices to Cloudflare Workers AI. The relay checks your Firebase sign-in and keeps daily quota counts keyed by a hash of your account ID. Chapter images, publisher URLs and personal account details are outside the model request.
+If you enable Context AI, Panel Ferry sends recognized text, nearby lines and language choices to Cloudflare Workers AI. The relay checks your Firebase sign-in and keeps daily quota counts keyed by a hash of your account ID. Chapter images, publisher URLs and personal account details are outside the model request. You can turn off Context AI in **Settings → Translation**.
 
 The web reader uses IndexedDB for accounts, offline artwork and local reading data. It caches app files in your browser for offline launch. If an enabled publisher import service is used, it receives the public publisher URL and requests that content. Account sync uses the same project and access controls as the mobile app.
 

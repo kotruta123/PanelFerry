@@ -28,6 +28,7 @@ await fs.cp(path.join(root,"web","fixtures"),path.join(destination,"fixtures"),{
 await fs.copyFile(path.join(root,"web","install.js"),path.join(destination,"install.js"));
 await fs.copyFile(path.join(root,"web","app.webmanifest"),path.join(destination,"app.webmanifest"));
 const index=path.join(destination,"index.html");
+// The browser imports CORS-enabled HTTPS pages and images directly.
 const page=(await fs.readFile(index,"utf8")).replace("img-src 'self' blob: data:","img-src 'self' blob: data: https:")
   .replace("connect-src 'self'","connect-src 'self' https:")
   .replace("form-action 'none'","form-action 'none'; frame-src 'none'")

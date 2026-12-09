@@ -60,7 +60,7 @@
     return value.replace(/^(Do|Does|Did) not (I|you|he|she|we|they) (.+\?)$/iu,(_,verb,pronoun,rest)=>
       verb[0].toUpperCase()+verb.slice(1).toLowerCase()+"n’t "+(pronoun.toLowerCase()==="i"?"I":pronoun.toLowerCase())+" "+rest);
   }
-  const finalQuestion=/[?？][!?！？\s"'’”»」』】）)]*$/u;
+  const finalQuestion=/[?？][!?！？.…\s"'’”»」』】）)\]]*$/u;
   function droppedKoreanStutter(source,value){
     const original=/^([가-힣])\s*,\s*([가-힣]{1,4})[아야](?=…|\.{2,}|[!?？！])/u.exec(source);
     if(!original)return false;
@@ -93,6 +93,22 @@
       batch.push(job);characters+=size;
     }
     if(batch.length)yield batch;
+  }
+  function cloudContext(ordered,index,neighbors,limit){
+    const {from,lettering}=ordered[index];
+    const matching=rows=>rows.filter(row=>row.from===from&&row.lettering===lettering).map(row=>row.rec.text);
+    const adjacent=rows=>(rows||[]).filter(row=>row.lang===from&&row.lettering===lettering).map(row=>row.text);
+    const start=Math.floor(index/8)*8,end=start+8;
+    const before=[...adjacent(neighbors?.before),...matching(ordered.slice(Math.max(0,start-2),start))].join("\n");
+    const batch=matching(ordered.slice(start,end)).join("\n");
+    const after=[...matching(ordered.slice(end,end+2)),...adjacent(neighbors?.after)].join("\n");
+    const separators=Number(Boolean(before))+Number(Boolean(after));
+    // Keep the nearest material on each side when the full context does not fit.
+    const current=batch.slice(0,Math.max(Math.ceil(limit/2),limit-before.length-after.length-separators));
+    const room=Math.max(0,limit-current.length-separators);
+    const beforeSize=Math.min(before.length,room-Math.min(after.length,Math.ceil(room/2)));
+    const afterSize=Math.min(after.length,room-beforeSize);
+    return [beforeSize?before.slice(-beforeSize):"",current,after.slice(0,afterSize)].filter(Boolean).join("\n");
   }
   async function translate(page,to,override,progress,confirm,active,options={}){
     const quality=options.quality==="quick"?"quick":"best",deepL=options.engine==="cloud",fallbackOnly=options.engine==="portable";
@@ -128,10 +144,7 @@
         if(!cloud){e.rec.translated=e.rec.text;e.rec.translationIssue="Source language uncertain.";continue;}
         e.from="";
       }
-      const start=Math.floor(i/8)*8;
-      const context=cloud?[...(options.neighbors||[]).filter(r=>r.lang===e.from&&r.lettering===e.lettering).map(r=>r.text),
-        ...ordered.slice(Math.max(0,start-2),start+10).filter(r=>r.from===e.from&&r.lettering===e.lettering).map(r=>r.rec.text)]
-        .join("\n").slice(0,ai?1600:3500):"";
+      const context=cloud?cloudContext(ordered,i,options.neighbors,ai?1600:3500):"";
       const group=JSON.stringify([e.from,context,e.lettering]);
       if(!groups.has(group))groups.set(group,[]);
       const refs=e.parts.map(text=>{

@@ -1,12 +1,14 @@
-# Panel Ferry 2.10.1 verification
+# Panel Ferry verification
 
-The 2.10.1 Android build uses version code 15. The contextual AI Worker remains free and requires a verified account with opt-in. Earlier live checks confirmed AI origin and verified-account enforcement. An authenticated live AI translation has not yet been tested. AI translation tests use mocked model responses.
+Version 2.10.2 uses build 16 on Android and iOS. GitHub Actions prepares the web and mobile builds from one commit. The contextual AI Worker requires a verified account with opt-in. Earlier live checks confirmed origin and verified-account enforcement. Automated Context AI translation tests use mocked model responses.
+
+## Earlier build verification
 
 The Android APK and AAB built successfully. The APK passed v2 signature and 16 KB alignment checks, then installed as an in-place update over 2.9.0 without clearing test reading data. A targeted emulator check confirmed that Context AI appears as configured and requires a verified account. The AAB passed bundletool validation and remains unsigned for release signing. A Chromium test confirmed that a blocked browser link offers and opens the local image/CBZ import dialog.
 
 The legacy Android smoke script was not completed on the prepopulated emulator because its first-run sample selection path is unavailable when the sample chapter is already saved. I left the existing emulator data in place and separately verified the updated app and Context AI screen.
 
-Baseline was the public 2.8.1 source at commit `b5c8fe3`. The supplied 64-second recording shows delayed ad cards, overlapping lettering, and a “Translated” indicator while passages remain in the original language. The two screenshots show the Korean and translated versions of the same bubble.
+The baseline was the 2.8.1 source. The earlier 64-second recording shows delayed ad cards, overlapping lettering, and a “Translated” indicator while passages remain in the original language. The two screenshots show the Korean and translated versions of the same bubble.
 
 ## Screenshot benchmark
 

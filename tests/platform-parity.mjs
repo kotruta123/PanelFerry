@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+const read=path=>fs.readFileSync(new URL("../"+path,import.meta.url),"utf8");
+const android=read("android/app/build.gradle");
+const iosProject=read("ios/PanelFerry.xcodeproj/project.pbxproj");
+const iosApp=read("ios/PanelFerry/App.swift");
+const pages=read("tools/build_pages.mjs");
+const version=android.match(/versionName\s+'([^']+)'/)?.[1];
+const build=android.match(/versionCode\s+(\d+)/)?.[1];
+const iosVersions=[...iosProject.matchAll(/MARKETING_VERSION\s*=\s*([^;]+);/g)].map(match=>match[1]);
+const iosBuilds=[...iosProject.matchAll(/CURRENT_PROJECT_VERSION\s*=\s*([^;]+);/g)].map(match=>match[1]);
+
+assert.ok(version&&build,"Android version metadata must be present.");
+assert.deepEqual(iosVersions,[version,version],"iOS Debug and Release versions must match Android.");
+assert.deepEqual(iosBuilds,[build,build],"iOS Debug and Release build numbers must match Android.");
+assert.match(android,/assets\.srcDirs\s*=\s*\['\.\.\/\.\.\/reader'\]/,"Android packages the shared reader source.");
+assert.match(iosProject,/path\s*=\s*"\.\.\/reader";\s*sourceTree\s*=\s*"<group>"/,"iOS includes the shared reader folder.");
+assert.match(iosApp,/appendingPathComponent\("reader",isDirectory:true\)/,"iOS loads the shared reader folder at runtime.");
+assert.match(pages,/fs\.cp\(reader,destination,\{recursive:true\}\)/,"The web build copies that same reader source.");
+
+console.log("Android, iOS and web builds share the reader source and matching native version metadata.");

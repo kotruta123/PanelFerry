@@ -48,6 +48,13 @@ assert.deepEqual([...dialog.translationUnits("ME… ME VUELVO LOCA… MI… MI C
   ["Me… me vuelvo loca…","Mi… mi cuerpo… ¡no me obedece…!"]);
 assert.equal(dialog.promotion("Read Comic 18+ Online For Free"),true);
 assert.equal(dialog.promotion("He reads a comic every night"),false);
+assert.equal(dialog.promotionHeader([
+  {text:"EXAMPLE.COM",box:[.12,.04,.76,.06]},
+  {text:"Read Manga Online in English Free!",box:[.2,.16,.6,.07]}
+],930,1600),.23,"A top promotional banner is recognized from its OCR copy without depending on a publisher hostname.");
+assert.equal(dialog.promotionHeader([
+  {text:"What are you looking at?",box:[.12,.04,.76,.06]}
+],930,1600),0,"Ordinary chapter dialogue does not trigger promotional trimming.");
 
 // Draw the layout of the reported balloon using generated glyph blocks.
 const width=930,height=600;

@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=30;
+  const recognitionVersion=31;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -112,13 +112,6 @@
     await new Promise((ok,fail)=>{if(img.complete&&img.naturalWidth)return ok();img.onload=ok;img.onerror=()=>fail(Error("Image could not be opened."));});
     return img;
   }
-  function promotionHeader(rows,width,height){
-    if(height<=width)return 0;
-    const top=rows.filter(r=>r.box?.length===4&&r.box[1]+r.box[3]<=Math.min(.42,width*.60/height));
-    if(!top.some(r=>/\b[a-z0-9-]+\s*\.\s*(?:com|club)\b/iu.test(r.text))||
-      !FerryDialogue.promotion(top.map(r=>r.text).join(" ")))return 0;
-    return Math.max(...top.map(r=>r.box[1]+r.box[3]));
-  }
   function promotionEdge(img,start){
     if(!start)return 0;
     const W=img.naturalWidth,H=img.naturalHeight,scale=Math.min(1,160/W),width=Math.round(W*scale);
@@ -192,7 +185,13 @@
       for(const c of voted)panelVotes[c]=(panelVotes[c]||0)+1;
     }
     function languages(){page.artLanguages=Object.keys(artCounts).sort((a,b)=>artCounts[b]-artCounts[a]);page.languages=Object.keys(counts).sort((a,b)=>counts[b]-counts[a]);if(!page.languages.length&&hint&&hint!=="und")page.languages.push(hint);page.lang=page.languages[0]||forced||hint||"und";}
-    page.items.forEach((it,i)=>{if(it.type==="text")add(it.lang,Math.min(80,it.text.length));else{panels++;if(it.ocr==="pending")indices.push(i);else if(it.ocr==="ready")vote(it.regions);}});
+    page.items.forEach((it,i)=>{
+      if(it.type==="text"){add(it.lang,Math.min(80,it.text.length));return;}
+      panels++;
+      if(it.promotion){it.ocr="ready";return;}
+      if(it.ocr==="pending")indices.push(i);
+      else if(it.ocr==="ready")vote(it.regions);
+    });
     const pending=new Set(indices),fetches=new Map(),abort=new AbortController();
     let probes=0,done=panels-indices.length,worker=null,workerKey="",blobs=new Map(),failedCodes=new Set(),failedDetail=new Set(),stopped=false;
     if(parked){clearTimeout(parkTimer);({worker,workerKey,blobs}=parked);parked=null;}
@@ -443,7 +442,7 @@
       }
       const publicComic=page.comic&&!page.local;
       const shortBanner=publicComic&&height<width&&FerryDialogue.promotion(out.map(r=>r.text).join(" "));
-      const trimTop=publicComic?promotionEdge(img,promotionHeader(out,width,height)):0;
+      const trimTop=publicComic?promotionEdge(img,FerryDialogue.promotionHeader(out,width,height)):0;
       const readings=shortBanner?[]:out.filter(r=>r.box[1]>=trimTop);
       let regions=FerryDialogue.finish(readings,width,height,detect,language,forced);
       regions.promotion=shortBanner;
@@ -496,7 +495,7 @@
               if(!Array.isArray(r.regions))throw Error("Image unavailable.");
               p.width=r.width;p.height=r.height;
               p.promotion=page.comic&&p.height<p.width&&FerryDialogue.promotion(r.regions.map(row=>row.text).join(" "));
-              const start=page.comic?promotionHeader(r.regions,p.width,p.height):0;
+              const start=page.comic?FerryDialogue.promotionHeader(r.regions,p.width,p.height):0;
               if(start){
                 let src;
                 try{src=URL.createObjectURL(await panelImage(p));p.promotionTop=promotionEdge(await bitmap(src),start);}

@@ -19,8 +19,8 @@
   const sample = window.FERRY_SAMPLE;
   const browser = typeof FerryWeb!=="undefined"&&FerryWeb.web;
   const contextReady = () => typeof FerryCloudAI!=="undefined"&&FerryCloudAI.configured();
-  let sourceOverride='', pendingPack=null;
-  let draft=null,draftVersion=0,draftWrites=Promise.resolve(),cloudConnected=false,cloudUsage="";
+  let sourceOverride='';
+  let draft=null,draftVersion=0,draftWrites=Promise.resolve();
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const languageNames = {
     pl:"Polish", tr:"Turkish", ar:"Arabic", vi:"Vietnamese", th:"Thai", id:"Indonesian", hi:"Hindi", pt : "Portuguese", en : "English", ru : "Russian", ja : "Japanese", ko : "Korean", zh : "Chinese", ro : "Romanian", uk : "Ukrainian", fr : "French", es : "Spanish", de : "German", it : "Italian", und : "Uncertain"
@@ -41,10 +41,15 @@
       return {};
     }
   }
-  const prefs = Object.assign({theme : "system", size : 20, mode : "translated", target:"en",quality:"best",engine:"device",lettering:"inplace",scope:"auto",artLanguage:"",ocrDetail:"standard",autoNext:"off",websiteLayout:"on",adBlock:"on",hidePromotions:"on",deepLDefault:""}, loadPrefs());
+  const translationEngine=engine=>engine==="portable"?"portable":"device";
+  const prefs = Object.assign({theme : "system", size : 20, mode : "translated", target:"en",quality:"best",engine:"device",lettering:"inplace",scope:"auto",artLanguage:"",ocrDetail:"standard",autoNext:"off",websiteLayout:"on",adBlock:"on",hidePromotions:"on"}, loadPrefs());
+  const migratePrefs=prefs.engine!==translationEngine(prefs.engine)||Object.hasOwn(prefs,"deepLDefault");
+  prefs.engine=translationEngine(prefs.engine);
+  delete prefs.deepLDefault;
   if(!FerryTargets[prefs.target])prefs.target="en";
-  if(prefs.letteringRevision!==24){
-    prefs.lettering="inplace";prefs.letteringRevision=24;
+  const updateLettering=prefs.letteringRevision!==24;
+  if(updateLettering){prefs.lettering="inplace";prefs.letteringRevision=24;}
+  if(migratePrefs||updateLettering){
     try{localStorage.setItem("ferry-prefs",JSON.stringify(prefs));}catch{}
   }
   function theme() {
@@ -114,7 +119,6 @@
     document.querySelectorAll("nav").forEach(n => n.innerHTML = html);
   }
   function closeModal() {
-    if(pendingPack){const done=pendingPack;pendingPack=null;done(false);}
     modal.innerHTML = "";
     if (modalFocus && document.contains(modalFocus))modalFocus.focus({preventScroll : true});
     modalFocus = null;
@@ -324,12 +328,9 @@
       pref("Image lettering","Read translated dialogue in its original position. Tap marked areas to read anything that needs a closer look.",picker("lettering",[["inplace","In place"],["captions","Captions"]]))+
       '</div><div class="settings-group"><h2>Translation</h2>'+
       pref("Preferred language","Used when opening a chapter.",optionPref("target",Object.entries(FerryTargets).map(([k,v])=>[k,v.native])))+
-      pref("Translation engine","Automatic uses your preferred service when available and prepares offline models as needed.",'<div>'+engineControls(false)+'</div>')+
+      pref("Translation engine","Automatic prepares offline models as needed and uses Context AI if you enable it.",engineControls())+
       pref("Context AI",contextReady()?"Translate dialogue with its surrounding panels. A verified account is required.":"Cloud translation is awaiting deployment.",contextReady()?
         action(prefs.contextAI?"contextOff":"contextOn",prefs.contextAI?"Turn off":"Enable for Automatic"):"")+
-      (browser?"":pref("DeepL API key",esc(cloudConnected?cloudUsage||"Key saved on this device.":"Connect a key from your DeepL API account."),deepLControls()))+
-      (deepLProvider()?pref("DeepL by default","Use DeepL for new chapters and switch to on-device translation if it is unavailable.",
-        action(prefs.deepLDefault===deepLProvider()?"cloudDefaultOff":"cloudDefault",prefs.deepLDefault===deepLProvider()?"Turn off":"Use DeepL automatically")):"")+
       (prefs.engine==="portable"?pref("Offline decoding","Choose the best available offline result or a faster response.",picker("quality",[["best","Best"],["quick","Quick"]])):"")+
       pref("Page content","Story only skips navigation and sidebars when the website identifies its story.",optionPref("scope",[["auto","Automatic"],["all","Whole page"],["story","Story only"]]))+
       (FerryDevice.apple?"":pref("Recognition detail","Detailed uses larger lettering models for the identified script. Its first scan may take longer.",picker("ocrDetail",[["standard","Standard"],["detailed","Detailed"]])))+
@@ -355,25 +356,7 @@
   function optionPref(key,values){
     return '<select aria-label="'+esc({artLanguage:"Artwork language",scope:"Page content",target:"Preferred reading language"}[key]||key)+'" data-setting="'+key+'">'+values.map(([code,name])=>'<option value="'+esc(code)+'" '+(prefs[key]===code?"selected":"")+'>'+esc(name)+'</option>').join("")+'</select>';
   }
-  function deepLControls(){
-    return '<div class="engine-row">'+action("cloudKey",cloudConnected?"Replace key":"Add API key")+
-      (cloudConnected?action("cloudCheck","Test connection")+action("cloudRemove","Remove key","","linkbtn"):
-       action("cloudGetKey","Get a Developer key","","linkbtn"))+'</div>';
-  }
-  function engineControls(withKey=true){
-    const deepL=!browser||FerryRelay.available();
-    return picker("engine",[["device","Automatic"],...(deepL?[["cloud","DeepL"]]:[]),["portable","Expanded offline"]])+
-      (withKey&&!browser&&prefs.engine==="cloud"?'<div class="engine-row"><small>'+esc(cloudConnected?"DeepL key connected":"DeepL needs a key from your account.")+
-        '</small>'+action("cloudKey",cloudConnected?"Replace key":"Add API key","","linkbtn")+'</div>':"");
-  }
-  function updateDeepL(result){
-    if(typeof result.connected==="boolean")cloudConnected=result.connected;
-    if(!cloudConnected)cloudUsage="";
-    else if(Number.isSafeInteger(result.used)&&Number.isSafeInteger(result.limit)&&result.limit>0)
-      cloudUsage=result.used.toLocaleString()+" of "+result.limit.toLocaleString()+" characters used.";
-    else if(result.verified)cloudUsage="Connection verified.";
-    if(result.changed)FerryDevice.resetDeepL();
-  }
+  function engineControls(){return picker("engine",[["device","Automatic"],["portable","Expanded offline"]]);}
   function chooseView(keepOptions=false){
     const counts=page.items.reduce((n,x)=>{x.type==="image"?n.images++:n.text++;n.lines+=x.regions?.length||0;return n;},{images:0,text:0,lines:0});
     const progressive=live&&page===live.flow.doc;const readable=counts.text||counts.lines||progressive&&counts.images;
@@ -473,13 +456,6 @@
       else {
         await draftWrite({stage:"translation",page:captured,target,override:sourceOverride,options});
         if(stamp!==epoch)return;
-        if(options.engine==="cloud"&&!options.preferred){
-          const permission=await useCloud(stamp);
-          if(stamp!==epoch)return;
-          if(!permission){change("choose");chooseView(true);return;}
-          if(permission==="automatic")options.engine="device";
-          if(permission==="shared")options.relay=true;
-        }
         const accessKey=[captured.id,sourceOverride,target].join("|");
         await FerryAccess.check(accessKey,isOwner());
         d=await FerryDevice.translate(captured,target,sourceOverride,(...args)=>{if(stamp===epoch)step(...args);},approvePacks,()=>stamp===epoch,options);
@@ -862,48 +838,26 @@
   }
   async function resumeDraft(){
     const d=draft;if(!d)return;
-    if(d.stage==="live"){change("loading");await scan(d.snapshot,epoch,d.scanOptions,d);return;}
+    if(d.stage==="live"){
+      restoreTranslationChoices(d.options);
+      const saved=d.options?.engine==="cloud"?{...d,options:translationOptions()}:d;
+      change("loading");await scan(saved.snapshot,epoch,saved.scanOptions,saved);return;
+    }
     if(d.stage==="open"){await openLink(d.url,d.chapter);return;}
     if(d.stage==="scan"){change("loading");job={title:"Resuming image recognition",phase:"Reading the saved page…",host:slimUrl(d.snapshot.url)};loadingView();await scan(d.snapshot,epoch,d.options);return;}
     page=d.page;sourceOverride=d.override||"";if(d.target)prefs.target=d.target;
     restoreTranslationChoices(d.options);savePrefs();change("choose");notice="";chooseView();
     if(d.stage==="translation")await choose(d.target);
   }
-  function deepLProvider(){return cloudConnected?"personal":FerryRelay.available()?"shared":"";}
   function restoreTranslationChoices(options){
     if(!options)return;
-    if(!options.preferred&&["device","cloud","portable"].includes(options.engine))prefs.engine=options.engine;
+    if(options.engine)prefs.engine=translationEngine(options.engine);
     if(["best","quick"].includes(options.quality))prefs.quality=options.quality;
   }
   function translationOptions(){
-    const options={engine:prefs.engine,quality:prefs.quality};
-    const provider=deepLProvider();
-    if(browser&&options.engine==="cloud"&&!provider)options.engine="device";
+    const options={engine:translationEngine(prefs.engine),quality:prefs.quality};
     if(options.engine==="device"&&prefs.contextAI&&contextReady()&&FerryCloudAI.available())options.contextAI=true;
-    else if(options.engine!=="portable"&&provider&&prefs.deepLDefault===provider){
-      Object.assign(options,{engine:"cloud",relay:provider==="shared",preferred:true});
-    }
     return options;
-  }
-  function confirmDeepLDefault(){
-    dialog("Use DeepL automatically?",'<p>DeepL receives recognized text and nearby lines for context. Images stay on this device.</p><div class="actions">'+
-      action("confirmCloudDefault","Use DeepL by default","","btn primary")+action("close","Keep current setting")+'</div>');
-  }
-  async function useCloud(stamp){
-    const status=await FerryDevice.call("cloud",{op:"status"});updateDeepL(status);
-    if(stamp!==epoch)return false;
-    return new Promise(resolve=>{
-      const shared=!cloudConnected&&FerryRelay.available();
-      if(cloudConnected||shared){
-        dialog("Use DeepL for this chapter?",'<p>DeepL receives the recognized text and nearby lines for context. Images stay on this device.</p><div class="actions">'+
-          action("downloadPack","Translate with DeepL","","btn primary")+action("useAutomatic","Use Automatic","","btn")+action("close","Cancel")+'</div>');
-      }else{
-        dialog("Connect DeepL",'<p>Add an API key from your DeepL account or translate this chapter with Automatic.</p><div class="actions">'+
-          action("cloudKey","Add API key","","btn")+action("cloudGetKey","Get a free key","","linkbtn")+
-          action("useAutomatic","Use Automatic","","btn primary")+action("close","Cancel")+'</div>');
-      }
-      pendingPack=value=>resolve(value===true&&shared?"shared":value);
-    });
   }
   let live=null,liveRequest=0,backgroundLink=null,queuedNext=null,upNext=null,libraryContext=null;
   function viewing(ctx){return screen==="read"&&current===ctx?.rec;}
@@ -949,7 +903,7 @@
       const el=$("#liveInfo");if(el){
         const remaining=s.failed+s.partial;
         el.hidden=s.complete&&!remaining;
-        const value=s.error||((s.complete?"Finished":s.running?"Preparing chapter":"Paused")+" · "+s.ready+" of "+s.total+" sections ready"+
+        const value=s.error||(FerryFlow.statusLabel(s)+" · "+s.ready+" of "+s.total+" sections ready"+
           (remaining?" · "+remaining+" to review":""));
         const counter=el.querySelector("strong"),button=el.querySelector("button");if(counter.textContent!==value)counter.textContent=value;
         button.hidden=s.complete&&!remaining;button.textContent=s.complete?"Retry remaining":s.error?"Retry translation":s.running?"Pause":"Resume";
@@ -1005,13 +959,6 @@
     const f=ctx.flow,doc=f.doc,opts=translationOptions(),stamp=epoch;
     prefs.target=target;savePrefs(!background);notice="";
     try{
-      if(opts.engine==="cloud"&&!opts.preferred){
-        const permission=background?"automatic":await useCloud(stamp);
-        if(!permission)return;
-        if(permission==="automatic")opts.engine="device";
-        if(permission==="shared")opts.relay=true;
-      }
-      if(live!==ctx||stamp!==epoch)return;
       await FerryAccess.check([doc.id,sourceOverride,target].join("|"),isOwner());
       if(live!==ctx||stamp!==epoch)return;
       const prior=records.find(r=>r.key===target+"|"+doc.url);
@@ -1086,7 +1033,7 @@
       if(!ctx||stamp!==epoch)return;
       sourceOverride=saved?.override||"";page=ctx.flow.doc;notice="";change("choose");chooseView();await remember(ctx);
       if(live!==ctx)return;
-      if(saved?.target){sourceOverride=saved.override||"";restoreTranslationChoices(saved.options);await edition(ctx,saved.target);}
+      if(saved?.target)await edition(ctx,saved.target);
       else ctx.flow.start();
     }catch(e){if(stamp===epoch)failOpen(e);}
   }
@@ -1290,32 +1237,6 @@
     if(a==="forgetDraft"){const snapshot=draft?.snapshot;if(snapshot?.local&&!records.some(r=>r.doc.url===snapshot.url))await FerryImports.remove(snapshot.items);if(live&&!live.flow.status().complete){const ctx=live;stopLive();await ctx.flow.forget();}else if(draft?.stage==="live"){await FerryData.write("session",[...Array(draft.snapshot?.items?.length||0)].map((_,i)=>[draft.token+"/"+i,null]).concat([[draft.token+"/position",null]]));}await draftWrite(null);if(screen==="home")home();return;}
     if(a==="clearMemory"){dialog("Clear reusable translations?",'<p>This clears saved recognition results and translated phrases. Your shelf and downloaded language packs are kept.</p>'+action("confirmClear","Clear cache"));return;}
     if(a==="confirmClear"){try{await FerryData.clearMemory();closeModal();toast("Translation and OCR cache cleared.");}catch{toast("Device storage is unavailable.");}return;}
-    if(a==="cloudGetKey"){await FerryDevice.call("catalog",{op:"external",url:"https://www.deepl.com/en/signup?cta=checkout&is_api=true&productId=api-developer"});return;}
-    if(a==="cloudDefault"){confirmDeepLDefault();return;}
-    if(a==="confirmCloudDefault"||a==="cloudDefaultOff"){
-      prefs.deepLDefault=a==="confirmCloudDefault"?deepLProvider():"";
-      if(prefs.deepLDefault&&prefs.engine==="portable")prefs.engine="device";
-      savePrefs();closeModal();
-      if(screen==="settings")settings();else if(screen==="choose")chooseView(true);
-      return;
-    }
-    if(a==="cloudRemove"){
-      dialog("Remove DeepL key?",'<p>You can add another key at any time in Settings.</p>'+action("confirmCloudRemove","Remove key","","btn primary")+action("close","Cancel"));return;
-    }
-    if(["cloudKey","cloudCheck","confirmCloudRemove"].includes(a)){
-      const op={cloudKey:"configure",cloudCheck:"check",confirmCloudRemove:"forget"}[a];
-      b.disabled=true;
-      try{
-        const result=await FerryDevice.call("cloud",{op});updateDeepL(result);
-        if(op==="forget"&&result.changed&&prefs.deepLDefault==="personal"){prefs.deepLDefault="";savePrefs();}
-        if(!result.cancelled&&(result.verified||op==="forget"))closeModal();
-        if(screen==="choose")chooseView(true);else if(screen==="settings")settings();
-        if(result.error||result.timeout)toast(result.error||"DeepL did not respond.");
-        else if(result.changed)toast(cloudConnected?"DeepL key verified and saved.":"DeepL key removed.");
-        else if(result.verified)toast("DeepL connection verified.");
-        if(op==="configure"&&result.verified&&result.changed&&prefs.deepLDefault!=="personal")confirmDeepLDefault();
-      }finally{b.disabled=false;}return;
-    }
     if (a === "target")return choose(b.dataset.val);
     if (a === "choose" || a === "language") {
       if (page) {
@@ -1380,14 +1301,11 @@
       b.disabled=true;try{await invoke[a]();toast(FerryAccount.status());}catch(e){toast(e.message);}finally{b.disabled=false;}
       return;
     }
-    if(a==="downloadPack"||a==="useAutomatic"){
-      const done=pendingPack;pendingPack=null;closeModal();if(done)done(a==="useAutomatic"?"automatic":true);return;
-    }
     if(a==="deletePack"){const p=b.dataset.val;dialog("Remove this language pack?",'<p>'+esc(p.split("-").map(lang).join(" → "))+'</p><p class="small muted">Your saved chapters remain available. You can download the pack again when translating.</p><button class="btn" data-do="confirmPack" data-val="'+esc(p)+'">Remove pack</button>');return;}
     if(a==="confirmPack"){try{await FerryDevice.remove(b.dataset.val);closeModal();settings();}catch{toast("Could not remove this pack.");}return;}
     if (a === "pref") {
       const k = b.dataset.pref;
-      prefs[k] = k === "size" ? Number(b.dataset.val) : b.dataset.val;
+      prefs[k] = k === "size" ? Number(b.dataset.val) : k === "engine" ? translationEngine(b.dataset.val) : b.dataset.val;
       savePrefs();
       if(screen==="choose")chooseView(true);else settings();
       return;
@@ -1492,5 +1410,4 @@
     if (screen === "home" || screen === "shelf")render();
   }).catch (() => { }).finally(()=>FerryAccount.connect({collect:collectSync,apply:applySync,changed:()=>{if(screen==="settings")settings();}}));
   FerryData.getDraft().then(value=>{if(draftVersion===0){draft=value;if(screen==="home")home();}});
-  FerryDevice.call("cloud",{op:"status"}).then(r=>{updateDeepL(r);if(screen==="settings")settings();});
 })();

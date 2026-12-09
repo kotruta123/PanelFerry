@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.10.1 (build 15) is a free testing build. The APK is debug-signed and the Android App Bundle is unsigned. Build and verify a release package with the original Android signing identity before installing over an existing release or uploading to Google Play. Keep a copy of the old installation on your device while testing on an emulator or a separate phone.
+Panel Ferry 2.10.2 (build 16) is a free testing build. The GitHub Actions run prepares the Android test APK, unsigned Android App Bundle and iOS Simulator app from the same commit that deploys the web reader. Build and verify a release package with the original signing identity before installing over an existing store release or uploading to an app store.
 
 ## Google Play
 
@@ -19,12 +19,17 @@ Panel Ferry 2.10.1 (build 15) is a free testing build. The APK is debug-signed a
 
 1. Register the bundle ID with your Apple Developer team. Set your team and the registered ID in ios/PanelFerry.xcodeproj. Use the current supported Xcode and SDK.
 2. Verify the file picker, Apple Vision OCR, Apple Translation downloads, Firebase account verification and account deletion on an iPhone and an iPad. Run a signed archive through TestFlight before review.
-3. Include your privacy and support addresses, content rating and actual device screenshots. Declare the linked email address, account ID, synced reading progress and other usage shown in the privacy manifest. Review the optional DeepL data flow.
+3. Include your privacy and support addresses, content rating and actual device screenshots. Declare the linked email address, account ID, synced reading progress and other usage shown in the privacy manifest. Review the optional Context AI data flow.
 4. An Apple developer certificate or App Store upload is separate from the Android signing kit.
 
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.10.2 release notes
+
+- Build Android, iOS and web from the same commit.
+- Preserve scene order in translation context and identify unfinished sections for review.
 
 ## 2.10.0 release notes
 
@@ -44,11 +49,8 @@ Panel Ferry 2.10.1 (build 15) is a free testing build. The APK is debug-signed a
 
 **Panel Ferry**
 
-Translate websites, manga and webtoons as you read. Paste a link or pick a series from the Library, select a language and start reading as translated dialogue appears. Follow series for new chapter updates or import your own comic images. Switch between captions and original artwork, compare translations, correct a line and save chapters offline. Verified accounts can opt into limited free contextual translation. Some language pairs require a model download or an optional DeepL account.
+Translate websites, manga and webtoons as you read. Paste a link or pick a series from the Library, select a language and start reading as translated dialogue appears. Follow series for new chapter updates or import your own comic images. Switch between captions and original artwork, compare translations, correct a line and save chapters offline. Verified accounts can opt into limited free contextual translation. Some language pairs require a model download.
 
-## Future paid products
+## Pricing
 
-The release ships free reading. There are no live subscriptions or ads. If you add paid features, use verified platform purchase entitlements and keep the Firebase owner entitlement independent from billing.
-
-[Google Play Billing](https://developer.android.com/google/play/billing)  
-[Apple StoreKit](https://developer.apple.com/storekit/)
+Panel Ferry has no subscriptions, advertisements, or in-app purchases. Reading and on-device processing are available to guests. Firebase and Cloudflare free plans have provider-controlled limits and terms.

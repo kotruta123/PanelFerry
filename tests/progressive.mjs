@@ -22,6 +22,9 @@ const env=vm.createContext({Date,Map,Set,Math,setTimeout,clearTimeout,
   FerryData:{read:async(_,keys)=>keys.map(k=>rows.get(k)),write:async(_,vals)=>vals.forEach(([k,v])=>v===null?rows.delete(k):rows.set(k,v))}});
 vm.runInContext(fs.readFileSync(new URL("../reader/dialogue.js",import.meta.url),"utf8"),env);
 const FerryFlow=vm.runInContext(source+"\nFerryFlow",env);
+assert.equal(FerryFlow.statusLabel({complete:true,failed:0,partial:20}),"Review needed");
+assert.equal(FerryFlow.statusLabel({complete:true,failed:0,partial:0}),"Ready");
+assert.equal(FerryFlow.statusLabel({complete:false,running:true,failed:0,partial:0}),"Preparing chapter");
 let chapter=await FerryFlow.create({}, {}, {item(i){ready.push(i);if(i===1&&chapter.state(i)==="ready")showFirst();}});
 chapter.select("ru","",{});
 await first;assert.equal(chapter.state(1),"ready");assert.equal(chapter.state(2),"scan");assert.equal(chapter.status().complete,false);

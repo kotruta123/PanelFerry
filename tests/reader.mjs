@@ -76,6 +76,26 @@ assert.equal(repeated.items[0].regions[0].translated,"I put it in, I took it out
 assert.equal(repeated.items[0].regions[1].translated,"Don’t you do it?");
 env.PanelHost.compact=native;
 
+const priorTranslate=env.PanelHost.translate;
+const questionPage={lang:"ko",items:[{type:"image",regions:[{text:"그녀는 어느 쪽을 봤어요?…",lang:"ko"}]}]};
+const spokenRussian="На какую она посмотрела?…";
+let compactQuestionCalls=0,nativeQuestionCalls=0;
+env.PanelHost.compact=raw=>{
+  const r=JSON.parse(raw);compactQuestionCalls++;
+  env.panelDeviceReply({id:r.id,texts:r.texts.map(()=>"Она посмотрела туда.")});
+};
+env.PanelHost.translate=raw=>{
+  const r=JSON.parse(raw);nativeQuestionCalls++;
+  env.panelDeviceReply({id:r.id,texts:r.texts.map(()=>spokenRussian)});
+};
+const reviewedRussian=await run(questionPage,"device","ru");
+assert.equal(reviewedRussian.items[0].regions[0].translated,spokenRussian);
+assert.ok(!reviewedRussian.items[0].regions[0].translationIssue);
+await run(questionPage,"device","ru");
+assert.equal(compactQuestionCalls,1,"A missing question mark falls through to the next provider.");
+assert.equal(nativeQuestionCalls,1,"The preserved question is accepted and cached.");
+env.PanelHost.compact=native;env.PanelHost.translate=priorTranslate;
+
 const whole="스, 슬아... 왔어...?";
 const bubblePage={lang:"ko",title:"웹사이트 제목",items:[{type:"text",lang:"ko",text:"사이트 소개"},{type:"image",regions:[
   {text:whole,lang:"ko",sourceLines:["스, 슬아...","왔어...?"]},
@@ -92,14 +112,13 @@ env.PanelHost.compact=raw=>{
   localRequest=JSON.parse(raw);
   env.panelDeviceReply({id:localRequest.id,texts:["S-Seul-a… you're here…?"]});
 };
-const reviewed=await run(bubblePage,"cloud","en","best",[
-  {lang:"ko",text:"앞 장면",lettering:true},{lang:"ko",text:"다른 제목",lettering:false},
-]);
+const reviewed=await run(bubblePage,"cloud","en","best",{
+  before:[{lang:"ko",text:"앞 장면",lettering:true},{lang:"ko",text:"다른 제목",lettering:false}],
+  after:[{lang:"ko",text:"뒷 장면",lettering:true},{lang:"ja",text:"別の話",lettering:true}],
+});
 assert.deepEqual(dialogueRequest.texts,["스, 슬아… 왔어…?",line+"."]);
 assert.deepEqual(localRequest.texts,["스, 슬아… 왔어…?"]);
-assert.ok(dialogueRequest.context.includes("앞 장면"));
-assert.ok(dialogueRequest.context.includes([line,line].join(" ")));
-assert.doesNotMatch(dialogueRequest.context,/제목|소개|일부만/u);
+assert.deepEqual(dialogueRequest.context.split("\n"),["앞 장면",whole,[line,line].join(" "),"뒷 장면"]);
 assert.equal(reviewed.items[1].regions[0].translated,"S-Seul-a… you're here…?");
 assert.equal(reviewed.items[1].regions[1].translated,"이건 일부만");
 assert.ok(reviewed.items[1].regions[1].translationIssue);
@@ -133,14 +152,16 @@ env.fetch=async(url,options)=>{
 vm.runInContext(fs.readFileSync(new URL("cloud-ai.js",root),"utf8"),context);
 const aiFixture={lang:"en",url:"https://chapter.example/",items:[{type:"image",regions:[{text:whole,lang:"ko"}]}]};
 const automatic=()=>env.FerryDevice.translate(aiFixture,"en","",()=>{},()=>true,()=>true,{engine:"device",contextAI:true,
-  neighbors:[{lang:"ko",lettering:true,text:"친구가 문을 열었다."},{lang:"ko",lettering:false,text:"페이지 제목"}]});
+  neighbors:{before:[{lang:"ko",lettering:true,text:"먼 장면 "+"가".repeat(2000)+" 친구가 문을 열었다."},
+    {lang:"ko",lettering:false,text:"페이지 제목"}],after:[{lang:"ko",lettering:true,text:"두 사람이 고개를 돌렸다. "+"나".repeat(2000)+" 먼 장면"}]}});
 const aiEdition=await automatic();
 assert.equal(aiEdition.engine,"Context AI");
 assert.equal(aiEdition.items[0].regions[0].translated,"S-Seul-a… you’re here…?");
 assert.equal(aiRequests.length,1);
 assert.equal(aiRequests[0].dialogue,true);
-assert.match(aiRequests[0].context,/친구가 문을 열었다/u);
-assert.doesNotMatch(aiRequests[0].context,/페이지 제목/u);
+assert.ok(aiRequests[0].context.length<=1600);
+assert.match(aiRequests[0].context,/친구가 문을 열었다\.\n스, 슬아\.\.\. 왔어\.\.\.\?\n두 사람이 고개를 돌렸다\./u);
+assert.doesNotMatch(aiRequests[0].context,/페이지 제목|먼 장면/u);
 await automatic();
 assert.equal(aiRequests.length,1,"Automatic Context AI reuses matches for identical text and context.");
 const aiRussian=await run(aiFixture,"ai","ru");

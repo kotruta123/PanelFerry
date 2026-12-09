@@ -1,32 +1,40 @@
-name: Deploy Panel Ferry Web
+name: Build Panel Ferry and deploy web
 
 on:
   push:
     branches: [main]
     paths:
+      - "android/**"
+      - "ios/**"
       - "reader/**"
       - "web/**"
-      - "tools/build_pages.mjs"
+      - "backend/**"
+      - "tests/**"
+      - "tools/**"
+      - ".github/workflows/mobile.yml"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: panel-ferry-pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  mobile:
+    uses: ./.github/workflows/mobile.yml
+
+  web:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -38,5 +46,17 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: outputs/pages
+
+  deploy:
+    needs: [mobile, web]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - uses: actions/deploy-pages@v4
         id: deploy

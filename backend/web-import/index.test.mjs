@@ -14,6 +14,7 @@ test("only explicit reader origins and publisher destinations can make upstream 
   const unexpected=()=>assert.fail("Unsupported route contacted an upstream server");
   for(const url of ["https://example.org/a","http://www.peppercarrot.com/","https://127.0.0.1/a",
     "https://www.peppercarrot.com:444/a","https://www.peppercarrot.com.example.org/a",
+    "https://cdn01.invalid.example/online/6083/15/1.jpg",
     "https://www.peppercarrot.com./a","https://reader@www.peppercarrot.com/a",
     "https://comic.naver.com/api/unrelated"]) {
     assert.ok([400,403].includes((await importRequest(chapter(url),env,unexpected)).status),url);

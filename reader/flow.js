@@ -19,6 +19,10 @@ const FerryFlow=(()=>{
     }
     return updated;
   }
+  function statusLabel(status){
+    if(status.complete)return status.failed+status.partial>0?"Review needed":"Ready";
+    return status.running?"Preparing chapter":"Paused";
+  }
   async function create(snapshot,scanOptions,events,saved,initialBlobs={}){
     const doc=FerryLanguage.describe(snapshot,scanOptions),token=saved?.token||("chapter-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9));
     if(saved&&saved.recognition!==doc.recognition)saved={...saved,titleDone:false,translatedTitle:"",engines:[]};
@@ -88,7 +92,8 @@ const FerryFlow=(()=>{
           const ids=ordered().filter(i=>state(i)==="translate");
           const openingPanel=doc.comic&&!firstArtwork?ids.find(i=>doc.items[i].type==="image"&&doc.items[i].regions?.length):undefined;
           if(doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined)break;
-          const selected=openingPanel!==undefined?[openingPanel]:ids.slice(0,titleDone?8:2);
+          const selected=openingPanel!==undefined?[openingPanel]:ids.slice(0,titleDone?8:2)
+            .filter(i=>i>=priority||ids[0]<priority);
           const fallback=override||doc.lang;
           const includeTitle=openingPanel===undefined&&!titleDone&&!!fallback&&fallback!=="und";
           const emptyImages=selected.filter(i=>doc.items[i].type==="image"&&!doc.items[i].regions.length);
@@ -98,11 +103,13 @@ const FerryFlow=(()=>{
             titleDone=true;doc.translatedTitle=doc.translatedTitle||doc.title;break;
           }
           const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
-          const first=selected.length?Math.min(...selected):0,last=selected.length?Math.max(...selected):0;
-          const neighbors=[...doc.items.slice(Math.max(0,first-2),first),...doc.items.slice(last+1,last+3)].flatMap(it=>{
+          const first=selected[0]??0,last=selected.at(-1)??0;
+          const contextRows=items=>items.flatMap(it=>{
             const lettering=it.type==="image";
             return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete).map(r=>({lang:r.lang,text:r.text,lettering}));
           });
+          const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-2),first)),
+            after:contextRows(doc.items.slice(last+1,last+3))};
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{if(valid(stamp))events.phase?.(p,d,t);},events.packs,()=>valid(stamp),{...options,neighbors});
           if(!valid(stamp))return;
           if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}
@@ -162,5 +169,5 @@ const FerryFlow=(()=>{
     return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,start,pause,retry,retryRemaining,advance,flush,saveItem,getBlob:i=>images.get(i),
       dispose(){pause();disposed=true;images.clear();}, async forget(){await flush();await FerryData.write("session",[...keys,token+"/position"].map(k=>[k,null]));}};
   }
-  return {create,preserveCorrections};
+  return {create,preserveCorrections,statusLabel};
 })();

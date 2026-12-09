@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
 import fs from "node:fs";
+import {tmpdir} from "node:os";
+import path from "node:path";
 import vm from "node:vm";
 
 const requests=[],session=new Map();
@@ -17,6 +20,39 @@ const send=(url,method="POST",bearer="")=>account.handle({op:"request",url,metho
 const auth="https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=public-test-key";
 const refresh="https://securetoken.googleapis.com/v1/token?key=public-test-key";
 const documents="https://firestore.googleapis.com/v1/projects/panel-ferry/databases/(default)/documents";
+
+function policySources(html,directive){
+  const csp=html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1]||"";
+  return csp.split(";").map(value=>value.trim().split(/\s+/)).find(([name])=>name===directive)?.slice(1)||[];
+}
+function checkFirebasePolicy(html,label){
+  const connect=policySources(html,"connect-src");
+  for(const endpoint of [auth,refresh,documents]){
+    const origin=new URL(endpoint).origin;
+    assert.ok(connect.includes(origin),`${label} must explicitly allow ${origin} in connect-src.`);
+  }
+  return connect;
+}
+const readerHtml=fs.readFileSync(new URL("../reader/index.html",import.meta.url),"utf8");
+checkFirebasePolicy(readerHtml,"Shared reader");
+const buildRoot=fs.mkdtempSync(path.join(tmpdir(),"panel-ferry-pages-"));
+try{
+  for(const folder of ["reader","web"]){
+    fs.cpSync(new URL(`../${folder}/`,import.meta.url),path.join(buildRoot,folder),{recursive:true});
+  }
+  fs.mkdirSync(path.join(buildRoot,"tools"));
+  const builder=path.join(buildRoot,"tools","build_pages.mjs");
+  fs.copyFileSync(new URL("../tools/build_pages.mjs",import.meta.url),builder);
+  execFileSync(process.execPath,[builder]);
+  const builtHtml=fs.readFileSync(path.join(buildRoot,"outputs","pages","index.html"),"utf8");
+  assert.ok(checkFirebasePolicy(builtHtml,"Pages build").includes("https:"),
+    "Pages must allow fetches to CORS-enabled HTTPS sources.");
+  assert.ok(policySources(builtHtml,"img-src").includes("https:"),
+    "Pages must allow rendering direct HTTPS images.");
+}finally{
+  fs.rmSync(buildRoot,{recursive:true,force:true,maxRetries:5});
+}
+
 assert.equal((await send(auth)).status,200);
 assert.equal((await send(refresh)).status,200);
 assert.equal(requests[1].options.headers["Content-Type"],"application/x-www-form-urlencoded");
@@ -33,4 +69,4 @@ assert.equal((await account.handle({op:"write",token:"refresh-token"})).stored,t
 assert.equal((await account.handle({op:"read"})).token,"refresh-token");
 assert.equal((await account.handle({op:"clear"})).stored,true);
 assert.equal((await account.handle({op:"read"})).token,"");
-console.log("Browser account endpoint restrictions, Firebase request formats and session clearing passed.");
+console.log("Shared and deployed CSP, browser account endpoint restrictions, Firebase request formats and session clearing passed.");

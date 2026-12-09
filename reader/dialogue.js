@@ -83,6 +83,12 @@ const FerryDialogue=(()=>{
     const text=normalize(value);
     return /\b(?:read|watch)\s+(?:comics?|manga|manhwa|webtoons?).{0,44}online.{0,32}(?:free|18\+)|\b(?:join\s+instacams|cam\s+to\s+cam\s+now)\b/iu.test(text);
   }
+  function promotionHeader(rows,width,height){
+    if(height<=width)return 0;
+    const top=rows.filter(row=>row.box?.length===4&&row.box[1]+row.box[3]<=Math.min(.42,width*.60/height));
+    if(!top.some(row=>/\b[a-z0-9-]+\s*\.\s*(?:com|net|org|club)\b/i.test(row.text)))return 0;
+    return promotion(top.map(row=>row.text).join(" "))?Math.max(...top.map(row=>row.box[1]+row.box[3])):0;
+  }
   function equivalent(a,b){return !!key(a)&&key(a)===key(b);}
   function finish(rows,width,height,detect,hint="",force=""){
     const dedup=[];
@@ -175,5 +181,5 @@ const FerryDialogue=(()=>{
   function visible(region){
     return !!region&&!!normalize(region.text)&&(region.edited||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,finish,visible,promotion,equivalent,translationUnits};
+  return {coverage,normalize,clean,sensible,finish,visible,promotion,promotionHeader,equivalent,translationUnits};
 })();
