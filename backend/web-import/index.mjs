@@ -4,6 +4,8 @@ const publisherHosts=new Map([
   ["comic.naver.com","naver"],["m.comic.naver.com","naver"],
   ["peppercarrot.com","pepper"],["www.peppercarrot.com","pepper"],
   ["xkcd.com","xkcd"],["www.xkcd.com","xkcd"],
+  ["mangadna.com","mangadna"],["www.mangadna.com","mangadna"],
+  ["mangaforfree.com","mangaforfree"],["www.mangaforfree.com","mangaforfree"],
   ...["shonenjumpplus.com","tonarinoyj.jp","comic-days.com","kuragebunch.com","comic-gardo.com","sunday-webry.com","comic-zenon.com","magcomi.com"]
     .flatMap(host=>[[host,"giga"],["www."+host,"giga"]])
 ]);
@@ -12,6 +14,14 @@ const imageHosts=new Map([
   ["image-comic.pstatic.net","naver"],["shared-comic.pstatic.net","naver"],["imgs.xkcd.com","xkcd"],
   ["cdn-scissors.gigaviewer.com","giga"],["cdn-ak-img.shonenjumpplus.com","giga"]
 ]);
+const chapterMedia=new Map([
+  ["mangadna",new Map([["cdn01.mangadna.com","/online/"],["cdn33.mangadna.com","/chapters/"]])],
+  ["mangaforfree",new Map([
+    ["mangaforfree.com","/wp-content/uploads/WP-manga/data/"],
+    ["www.mangaforfree.com","/wp-content/uploads/WP-manga/data/"]
+  ])]
+]);
+const chapterPath=/^\/manga\/[^/%]+\/[^/%]+\/?$/;
 const imageMime=/^image\/(?:jpeg|png|gif|webp|avif|bmp)$/i;
 const sourceMime=/^(?:text\/(?:html|plain|xml)|application\/(?:xhtml\+xml|atom\+xml|rss\+xml|xml|json))$/i;
 const imageLimit=12*1024*1024,sourceLimit=1200000;
@@ -33,10 +43,19 @@ function publisherGroup(url) {
 function validateSource(url,group) {
   if(!group||publisherGroup(url)!==group)throw new ImportError(403,"This publisher is unavailable for web import.");
   const p=url.pathname;
+  if(chapterMedia.has(group)&&!chapterPath.test(p))
+    throw new ImportError(403,"Open a chapter link from this website.");
   if(group==="naver"&&p.startsWith("/api/")&&!["/api/article/list","/api/webtoon/titlelist/weekday"].includes(p))
     throw new ImportError(403,"This publisher route is unavailable for web import.");
 }
 function validateImage(url,group) {
+  const scoped=chapterMedia.get(group);
+  if(scoped){
+    const prefix=scoped.get(url.hostname);
+    if(!prefix||!url.pathname.startsWith(prefix)||url.pathname.includes("%"))
+      throw new ImportError(403,"This image host or path is unavailable for the selected publisher.");
+    return;
+  }
   if(!group||(imageHosts.get(url.hostname)||publisherGroup(url))!==group)
     throw new ImportError(403,"This image host is unavailable for the selected publisher.");
   if(publisherGroup(url))validateSource(url,group);

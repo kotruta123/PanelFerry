@@ -223,7 +223,6 @@
         if(!pendingJobs().length)continue;
         const route=from?packRoute(from,to):null;
         const hasCompact=compact&&compactLanguages.has(from)&&compactLanguages.has(to.split("-")[0]);
-        let compactProblem=false;
         if(hasCompact){
           const missing=pendingJobs();
           for(let n=0;n<missing.length;n+=12){
@@ -234,7 +233,7 @@
             if(valid(r.texts,batch.length)){
               readyPairs.add(pairId);
               await accept(batch,r.texts,"On-device translation","localKey");
-            }else{compactProblem=!r.unsupported;break;}
+            }else break;
           }
         }
         if(!fallbackOnly&&from&&(!compact||hasCompact)&&(unavailable.get(pairId)||0)<Date.now()){
@@ -249,8 +248,6 @@
         const rest=pendingJobs();
         if(!rest.length)continue;
         if(!route)throw Error(reason||"No translation model is available for this passage.");
-        if(compactProblem&&from!=="ko"&&!(await Promise.all(route.map(installed))).every(Boolean))
-          throw Error(reason||"The on-device language model could not finish preparing.");
         let result=rest.map(j=>j.text);
         for(const [stage,pair] of route.entries()){
           check();const target=pair.endsWith("-en")?"en":to;

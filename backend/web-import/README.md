@@ -4,6 +4,8 @@ The web import worker supports the browser reader with a fixed list of public pu
 
 The web reader preserves paragraph and image order in a clean reading view. It extracts content from detached HTML and applies the bundled ad host and slot filters before an approved image is loaded. It cannot run a publisher's JavaScript or reproduce publishers' live layout, embedded iframes, private sessions, or script-only chapters. Use the Android or iOS reader for the publisher layout and use local files for content that requires browser credentials.
 
+MangaDNA chapter links can load chapter images from `cdn01.mangadna.com/online/` and `cdn33.mangadna.com/chapters/`. MangaForFree chapter links can load same-site artwork under `/wp-content/uploads/WP-manga/data/`. The Worker checks the publisher and media path again after redirects.
+
 ## Deployment
 
 1. From this directory, run `node --test index.test.mjs`.

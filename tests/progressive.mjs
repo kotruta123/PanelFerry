@@ -72,3 +72,46 @@ releaseContext();
 await contextFinished;
 assert.deepEqual(batches,[3]);
 env.FerryLanguage.analyze=scan;
+
+const failedImage="A panel image could not be loaded.";
+let scanAttempts=0;
+env.FerryLanguage.describe=()=>({...doc,recognition:32,comic:true,items:[
+  {type:"image",ocr:"ready",regions:[{text:"Continuing dialogue",lang:"en"}]},
+  {type:"image",ocr:"pending",regions:[]}
+]});
+env.FerryLanguage.analyze=async(s,p,r,d,o,h)=>{
+  assert.equal(h.page.items[0].ocr,"ready","Switching engines reuses successful recognition.");
+  const panel=h.page.items[1];
+  assert.equal(panel.ocr,"pending");
+  assert.equal(panel.ocrIssue,undefined,"Retry clears the previous media error.");
+  if(++scanAttempts===1)Object.assign(panel,{ocr:"failed",ocrIssue:failedImage});
+  else Object.assign(panel,{ocr:"ready",regions:[{text:"Recovered dialogue",lang:"en"}]});
+  h.ready(1);
+};
+env.FerryDevice.translate=async(d,to,o,progress,p,a,{engine})=>{
+  progress(engine==="ai"?"Translating with Context AI":"Preparing Russian on this device",0,0);
+  if(engine!=="ai")return translate(d);
+  return {engine:"Original where translation is unavailable",items:d.items.map(i=>({...i,regions:i.regions.map(r=>
+    ({...r,translated:r.text,translationIssue:"Daily allowance reached.",aiIssue:"Daily allowance reached."}))}))};
+};
+let end;
+const aiFinished=new Promise(resolve=>end=resolve);
+const aiChapter=await FerryFlow.create({}, {}, {finished:end});
+aiChapter.select("ru","",{engine:"ai"});
+await aiFinished;
+assert.equal(aiChapter.status().scanIssue,failedImage);
+assert.equal(aiChapter.status().ready,0);
+assert.equal(aiChapter.status().failed,1);
+assert.equal(aiChapter.status().partial,1);
+const localFinished=new Promise(resolve=>end=resolve),phases=[];
+const localChapter=await FerryFlow.create({}, {}, {finished:end,status(){phases.push(localChapter.status().phase);}},aiChapter.header());
+localChapter.select("ru","",{engine:"device"});
+await localFinished;
+assert.ok(phases.includes("Preparing Russian on this device"));
+assert.equal(localChapter.status().phase,"");
+assert.equal(localChapter.status().scanIssue,"");
+assert.equal(localChapter.status().aiIssue,"");
+assert.equal(localChapter.status().ready,2);
+assert.equal(localChapter.doc.items[1].regions[0].translated,"T Recovered dialogue");
+assert.equal(scanAttempts,2);
+console.log("Switching a resumed chapter to Automatic clears AI failures, retries failed images and preserves successful recognition.");

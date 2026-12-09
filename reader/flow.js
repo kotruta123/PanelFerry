@@ -35,7 +35,7 @@ const FerryFlow=(()=>{
     const keys=doc.items.map((_,i)=>token+"/"+i),dirty=new Map(),engines=new Set(saved?.engines||[]),images=new Map();
     const retryEdits=new Map();
     let target=saved?.target||"",options=saved?.options||{},override=saved?.override||"",priority=saved?.priority??0;
-    let running=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",complete=false,bytes=0;
+    let running=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",phase="",complete=false,bytes=0;
     let firstArtwork=false;
     let writes=Promise.resolve(),timer=null,revision=0,disposed=false;
     if(saved){
@@ -57,16 +57,19 @@ const FerryFlow=(()=>{
       return it.translationIssue||it.ocrReview?"partial":"ready";
     };
     function getStatus(){
-      let ready=0,scanned=0,failed=0,partial=0,panels=0,skipped=0,issue="",aiIssue="";
+      let ready=0,scanned=0,failed=0,partial=0,panels=0,skipped=0,issue="",scanIssue="",aiIssue="";
       doc.items.forEach((it,i)=>{
         const status=state(i);
         if(status==="ready")ready++;
         if(status==="skipped")skipped++;
         if(status==="partial"){partial++;issue||=it.translationIssue||(it.ocrReview?"Some speech bubbles need another scan.":"");}
         aiIssue||=it.aiIssue||"";
-        if(it.type==="image"){panels++;if(it.ocr!=="pending")scanned++;if(it.ocr==="failed")failed++;}
+        if(it.type==="image"){
+          panels++;if(it.ocr!=="pending")scanned++;
+          if(status==="failed"){failed++;scanIssue||=it.ocrIssue||"A panel could not be recognized.";}
+        }
       });
-      return {ready,scanned,panels,failed,partial,issue,aiIssue,total:doc.items.length-skipped,running,error,complete,target,priority};
+      return {ready,scanned,panels,failed,partial,issue,scanIssue,aiIssue,total:doc.items.length-skipped,running,error,phase,complete,target,priority};
     }
     function flush(){
       clearTimeout(timer);timer=null;if(dirty.size){const rows=[...dirty];dirty.clear();writes=writes.catch(()=>{}).then(()=>FerryData.write("session",rows));}return writes;
@@ -119,8 +122,12 @@ const FerryFlow=(()=>{
           const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
           const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-2),first)),
             after:contextRows(lookahead)};
-          const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{if(valid(stamp))events.phase?.(p,d,t);},events.packs,()=>valid(stamp),{...options,neighbors});
+          phase="Translating text and dialogue";events.status?.();
+          const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{
+            if(valid(stamp)){phase=t&&d?p+" · "+d+" / "+t:p;events.status?.();}
+          },events.packs,()=>valid(stamp),{...options,neighbors});
           if(!valid(stamp))return;
+          phase="";
           if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}
           if(!result.engine.startsWith("Page is already"))engines.add(result.engine);
           doc.engine=[...engines].join(" · ")||"Original language";doc.target=target;
@@ -138,7 +145,7 @@ const FerryFlow=(()=>{
           await new Promise(ok=>setTimeout(ok,0));
         }
       }catch(e){if(valid(stamp)){error=e.message;events.status?.();}}
-      finally{if(pass===stamp){translating=false;events.status?.();
+      finally{if(pass===stamp){translating=false;phase="";events.status?.();
         if(valid(stamp)&&!error&&titleDone&&!recognizing&&doc.items.every((_,i)=>["ready","failed","partial","skipped"].includes(state(i)))){
           complete=true;doc.aiIssue=getStatus().aiIssue;events.status?.();await flush();if(valid(stamp))await events.finished?.();
         }
@@ -149,7 +156,7 @@ const FerryFlow=(()=>{
       if(doc.items.some(it=>it.ocr==="pending"))recognize(stamp);
       pump(stamp);events.status?.();
     }
-    function pause(){running=false;pass++;recognizing=false;translating=false;scanCancel?.();scanCancel=null;FerryDevice.cancel();flush();events.status?.();}
+    function pause(){running=false;pass++;recognizing=false;translating=false;phase="";scanCancel?.();scanCancel=null;FerryDevice.cancel();flush();events.status?.();}
     function select(to,source,settings){
       if(target&&(to!==target||source!==override||JSON.stringify(settings)!==JSON.stringify(options))){
         pause();
@@ -159,7 +166,7 @@ const FerryFlow=(()=>{
             if(r.edited&&target===to)continue;
             delete r.translated;delete r.edited;delete r.translationIssue;delete r.translationProvider;delete r.aiIssue;
           }
-          changed(i);
+          if(it.ocr==="failed")resetPanel(i);else changed(i);
         }
         titleDone=false;firstArtwork=false;engines.clear();doc.translatedTitle="";doc.aiIssue="";
       }
@@ -172,7 +179,7 @@ const FerryFlow=(()=>{
     function resetPanel(i){
       const it=doc.items[i];
       rememberCorrections(i);
-      it.ocr="pending";delete it.outputTarget;changed(i);
+      it.ocr="pending";delete it.outputTarget;delete it.ocrIssue;changed(i);
     }
     function retry(i){
       if(doc.items[i]?.type!=="image")return;

@@ -202,6 +202,29 @@ assert.equal(guest.items[0].translated,"손님 모드");
 assert.equal(aiRequests.length,5,"A guest cannot submit text to Context AI.");
 console.log("Context AI passed authenticated opt-in, scoped neighboring context, EN/RU output, isolated caching and quota fallback with a mocked endpoint.");
 
+const fallbackCalls=[];
+env.PanelHost.compact=raw=>{
+  fallbackCalls.push("compact");
+  env.panelDeviceReply({id:JSON.parse(raw).id,error:"MODEL_UNAVAILABLE"});
+};
+env.PanelHost.translate=raw=>{
+  fallbackCalls.push("system");
+  env.panelDeviceReply({id:JSON.parse(raw).id});
+};
+env.setTimeout=(callback,ms)=>setTimeout(callback,ms).unref();
+env.Worker=class {
+  postMessage(request){
+    fallbackCalls.push(request.pair);
+    queueMicrotask(()=>this.onmessage({data:{id:request.id,texts:["Мой друг здесь."]}}));
+  }
+  terminate(){}
+};
+const offlineEdition=await run({lang:"en",items:[{type:"text",lang:"en",text:"My friend is here."}]});
+assert.deepEqual(fallbackCalls,["compact","system","en-ru"]);
+assert.equal(offlineEdition.items[0].translated,"Мой друг здесь.");
+assert.equal(offlineEdition.engine,"OPUS-MT");
+console.log("Android Automatic prepares a portable English-to-Russian pack when both native providers are unavailable.");
+
 const f=vm.runInContext("FerryLettering",context),W=60,H=24;
 const pixels=new Uint8ClampedArray(W*H*4).fill(255);
 function paint(x,y,v){const i=(y*W+x)*4;pixels.fill(v,i,i+3);}

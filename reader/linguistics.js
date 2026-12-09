@@ -475,7 +475,7 @@
     try{
       while(pending.size){
         check();const i=pick(),original=page.items[i],p={...original},raw=p.originalURL;pending.delete(i);done++;
-        let retainedBlob;
+        let retainedBlob,ocrIssue="A panel image could not be loaded.";
         progress("Recognizing panels",done-1,panels);hooks.start?.(i);
         const inferred=page.artLanguages.find(c=>panelVotes[c]>=2&&artCounts[c]>=12)||
           (artCounts.ko>=34&&panelVotes.ko===1?"ko":"");
@@ -495,6 +495,7 @@
           };
           if(device.apple&&!p.localImage&&!hooks.localBlob?.(p)){
             const r=await device.call("ocr",{url:raw,page:page.url,hint:l,knownHash:old?.digest||""});check();digest=r.digest||"";
+            ocrIssue="A panel could not be recognized.";
             if(r.cached&&old)Object.assign(p,old.panel);
             else{
               if(!Array.isArray(r.regions))throw Error("Image unavailable.");
@@ -525,6 +526,7 @@
               const src=URL.createObjectURL(blob);
               try{
                 const img=await bitmap(src);check();p.width=img.naturalWidth;p.height=img.naturalHeight;
+                ocrIssue="A panel could not be recognized.";
                 if(p.width>=68&&p.height>=38){
                   p.regions=await recognize(img,l,false,detailed);
                   p.promotion=!!p.regions.promotion;
@@ -569,9 +571,10 @@
           check();
           const {width,height,regions,ocrReview,promotion,promotionTop}=p;
           Object.assign(original,{width,height,regions,ocrReview,promotion,promotionTop,digest,ocr:"ready"});
+          delete original.ocrIssue;
           if(retainedBlob)hooks.blob?.(i,retainedBlob);
           vote(regions);languages();
-        }catch(e){check();original.ocr="failed";missed++;}
+        }catch(e){check();Object.assign(original,{ocr:"failed",ocrIssue});missed++;}
         hooks.ready?.(i);progress("Recognizing panels",done,panels);
       }
     }finally{

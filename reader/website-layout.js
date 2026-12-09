@@ -16,10 +16,13 @@ const FerryLayout=(()=>{
     const state=view.state;
     if(!state)return;
     const message=state.complete?(!view.ready||view.active||view.queue.size||view.placing?"Placing lettering…":
+      state.scanIssue?state.scanIssue+" Tap Reader to retry.":
       state.failed||state.partial||view.review.size||view.placementReview?"Some text to review":
       state.aiIssue?"Translated with on-device fallback":"Translated"):
       state.error?"Translation needs attention":!state.running?"Paused":
-      state.target?state.ready+" / "+state.total+" ready":"Recognizing text";
+      state.phase?state.phase:
+      state.scanned<state.panels?state.scanned+" / "+state.panels+" panels checked":
+      state.target?(state.ready+state.failed+state.partial)+" / "+state.total+" sections processed":"Recognizing text";
     if(view.status!==message){view.status=message;send("status",{token:view.token,message});}
   }
   function queue(view,i){

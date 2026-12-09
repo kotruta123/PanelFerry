@@ -642,6 +642,9 @@
     if(doc.id===sample.id||doc.originalOnly)return "";
     if(doc.recognition===FerryLanguage.recognitionVersion){
       if(live?.rec===current||!needsReview(doc))return "";
+      const failed=doc.items.find(it=>it.ocr==="failed");
+      if(failed)return '<div class="pending-piece"><div><strong>'+esc(failed.ocrIssue||"A panel could not be recognized.")+
+        '</strong></div>'+action("repairChapter","Reprocess chapter","scan")+'</div>';
       return '<div class="pending-piece"><div><strong>Some passages are in the original language</strong><small>Reopen the translation choices to try again.</small></div>'+action("language","Translation choices","swap")+'</div>';
     }
     if(!doc.items.some(it=>it.type==="image"&&(it.originalURL||it.localImage)))return "";
@@ -845,20 +848,13 @@
   async function resumeDraft(){
     const d=draft;if(!d)return;
     if(d.stage==="live"){
-      restoreTranslationChoices(d.options);
-      const saved=d.options?.engine==="cloud"?{...d,options:translationOptions()}:d;
-      change("loading");await scan(saved.snapshot,epoch,saved.scanOptions,saved);return;
+      change("loading");await scan(d.snapshot,epoch,d.scanOptions,d);return;
     }
     if(d.stage==="open"){await openLink(d.url,d.chapter);return;}
     if(d.stage==="scan"){change("loading");job={title:"Resuming image recognition",phase:"Reading the saved page…",host:slimUrl(d.snapshot.url)};loadingView();await scan(d.snapshot,epoch,d.options);return;}
     page=d.page;sourceOverride=d.override||"";if(d.target)prefs.target=d.target;
-    restoreTranslationChoices(d.options);savePrefs();change("choose");notice="";chooseView();
+    savePrefs();change("choose");notice="";chooseView();
     if(d.stage==="translation")await choose(d.target);
-  }
-  function restoreTranslationChoices(options){
-    if(!options)return;
-    if(options.engine)prefs.engine=translationEngine(options.engine);
-    if(["best","quick"].includes(options.quality))prefs.quality=options.quality;
   }
   function translationOptions(){
     const options={engine:translationEngine(prefs.engine),quality:prefs.quality};
@@ -910,12 +906,15 @@
         const remaining=s.failed+s.partial;
         el.hidden=s.complete&&!remaining&&!s.aiIssue;
         const heading=s.complete&&!remaining&&s.aiIssue?"Completed with on-device fallback":FerryFlow.statusLabel(s);
-        const value=s.error||(heading+" · "+s.ready+" of "+s.total+" sections ready"+
+        const processed=s.ready+remaining;
+        const value=s.error||(heading+" · "+processed+" of "+s.total+" sections processed"+
           (remaining?" · "+remaining+" to review":""));
         const counter=el.querySelector("strong"),button=el.querySelector("button");if(counter.textContent!==value)counter.textContent=value;
         button.hidden=s.complete&&!remaining&&!s.aiIssue;button.textContent=s.complete?"Retry remaining":s.error?"Retry translation":s.running?"Pause":"Resume";
-        const meter=el.querySelector("progress");meter.max=Math.max(1,s.total);meter.value=s.ready;
-        const phase=el.querySelector("small");phase.textContent=s.aiIssue||(s.complete?s.issue||"":s.running&&!s.error?ctx.phase||"":"");
+        const meter=el.querySelector("progress");meter.max=Math.max(1,s.total);meter.value=processed;
+        const scanning=s.scanned<s.panels?s.scanned+" of "+s.panels+" panels checked":"";
+        const phase=el.querySelector("small");phase.textContent=s.complete?s.scanIssue||s.aiIssue||s.issue:
+          s.running&&!s.error?s.phase||scanning||s.scanIssue||s.aiIssue:"";
       }
       const name=main.querySelector(".reader h1");if(name&&prefs.mode!=="original"){const title=ctx.flow.doc.translatedTitle||ctx.flow.doc.title;if(name.textContent!==title)name.textContent=title;}
       const provider=$("#translationProvider"),engine=ctx.flow.doc.engine||"";
@@ -923,12 +922,11 @@
     }
     showNext();
   }
-  function liveInfo(){return '<aside id="liveInfo" class="live-info" aria-label="Chapter preparation"><div><strong role="status"></strong><small></small></div><button class="btn" data-do="livePause">Pause</button><progress aria-label="Translated sections" value="0" max="1"></progress></aside>';}
+  function liveInfo(){return '<aside id="liveInfo" class="live-info" aria-label="Chapter preparation"><div><strong role="status"></strong><small></small></div><button class="btn" data-do="livePause">Pause</button><progress aria-label="Sections processed" value="0" max="1"></progress></aside>';}
   async function createLive(snapshot,scanOptions,saved,background=false,cached={}){
     stopLive();const request=liveRequest,stamp=epoch;
-    const ctx={phase:"",rec:null,background,queuedSave:false,numbers:[],restored:null};
+    const ctx={rec:null,background,queuedSave:false,numbers:[],restored:null};
     const events={item:i=>{if(live===ctx)patchPiece(ctx,i);},status:()=>{if(live===ctx)liveStatus();},header:()=>remember(ctx),
-      phase:(p,d,t)=>{if(live===ctx){ctx.phase=p+(t?" · "+d+"/"+t:"");liveStatus();}},
       packs:pairs=>live===ctx?approvePacks(pairs):Promise.resolve(false),
       finished:async()=>{
         if(live!==ctx||!ctx.rec)return;const f=ctx.flow,d=f.doc;
@@ -976,7 +974,7 @@
       ctx.background=background;
       if(!background)showLive(ctx);else showNext();
       f.select(target,sourceOverride,opts);await remember(ctx);liveStatus();
-    }catch(e){if(live===ctx){notice=e.message;if(background){ctx.phase=notice;showNext();toast(notice);}else if(screen==="choose")chooseView(true);else toast(notice);}}
+    }catch(e){if(live===ctx){notice=e.message;if(background){showNext();toast(notice);}else if(screen==="choose")chooseView(true);else toast(notice);}}
   }
   function promptContextAI(){
     if(!FerryCloudAI.available()){
@@ -998,7 +996,10 @@
     },toast,openLink,ref,prefs.adBlock!=="off",anchor?.offset);
     if(!opened)toast("The website layout could not be opened.");
     else if(live?.flow.doc===doc)FerryLayout.status(doc,live.flow.status());
-    else FerryLayout.status(doc,{complete:true,failed:needsReview(doc),aiIssue:doc.aiIssue});
+    else {
+      const failed=doc.items.find(it=>it.ocr==="failed");
+      FerryLayout.status(doc,{complete:true,partial:needsReview(doc),scanIssue:failed&&(failed.ocrIssue||"A panel could not be recognized."),aiIssue:doc.aiIssue});
+    }
   }
   function showLive(ctx){
     change("read");current=ctx.rec;page=ctx.flow.doc;reader();liveStatus();
@@ -1012,7 +1013,11 @@
     const el=$("#nextProgress");if(!el)return;const preparing=live?.background&&live.rec&&current!==live.rec;
     if(!backgroundLink&&!queuedNext&&!preparing&&!upNext){el.hidden=true;return;}
     el.hidden=false;
-    if(preparing||upNext){const s=preparing?live.flow.status():null;el.innerHTML='<div><strong>'+esc(upNext?.doc.title||live.flow.doc.title)+'</strong><small>'+esc(s&&!s.complete?s.ready+" of "+s.total+" sections ready":"Ready to read")+'</small></div>'+action("openPrepared","Open chapter","arrow");}
+    if(preparing||upNext){
+      const s=preparing?live.flow.status():null;
+      const progress=s&&!s.complete?s.phase||(s.ready+s.failed+s.partial)+" of "+s.total+" sections processed":"Ready to read";
+      el.innerHTML='<div><strong>'+esc(upNext?.doc.title||live.flow.doc.title)+'</strong><small>'+esc(progress)+'</small></div>'+action("openPrepared","Open chapter","arrow");
+    }
     else el.textContent=queuedNext?"Next chapter queued after this one.":"Opening the next chapter in the background…";
   }
   function cancelPreload(){

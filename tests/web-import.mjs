@@ -48,6 +48,36 @@ const fixture=`<!doctype html><meta charset="UTF-8"><script>window.FERRY_WEB_CON
   const cover=FerryWeb.media("https://cdn-scissors.gigaviewer.com/cover.png","https://shonenjumpplus.com/");
   check(FerryWeb.isImportImage(cover),"allowlisted cover URL requires a browser Origin header");
   check(!FerryWeb.isImportImage("https://covers.example/v1/image"),"direct covers do not require relay CORS");
+  const comics=[
+    ["https://mangadna.com/manga/illustrated-story/chapter-6","read-content","https://cdn01.mangadna.com/online/10/6/1-123.jpg"],
+    ["https://mangaforfree.com/manga/illustrated-story/chapter-64-raw/","reading-content","https://mangaforfree.com/wp-content/uploads/WP-manga/data/manga_abcd/ef01/1.webp"]
+  ];
+  const originalFetch=window.fetch;
+  window.fetch=(input,options)=>{
+    const request=new URL(input,location.href);
+    if(request.origin!=="https://fixture-relay.example"){
+      check(!/mangadna\\.com|mangaforfree\\.com/.test(request.hostname),"supported chapter must use the relay");
+      return originalFetch(input,options);
+    }
+    const entry=comics.find(([page])=>request.searchParams.get("url")===page);
+    check(request.pathname==="/v1/source"&&entry,"relay receives the full chapter URL");
+    const [url,layout,src]=entry;
+    return Promise.resolve(Response.json({url,mime:"text/html",body:'<div class="'+layout+'"><img data-src="'+src+'"></div>'}));
+  };
+  try{
+    for(const [page,,src] of comics){
+      const {snapshot}=await capture(page,page,false);
+      check(snapshot.comic&&snapshot.items[0]?.src===src,"chapter relay returns the panel for OCR");
+      const media=new URL(FerryWeb.media(src,snapshot.url));
+      check(FerryWeb.isImportImage(media.href)&&media.searchParams.get("page")===page&&media.searchParams.get("url")===src,
+        "chapter panel uses the scoped image relay");
+    }
+    const legacyCDN="https://cdn33.mangadna.com/chapters/10/6/1.jpg";
+    check(FerryWeb.isImportImage(FerryWeb.media(legacyCDN,comics[0][0])),"second MangaDNA panel CDN");
+    check(FerryWeb.media(legacyCDN,comics[1][0])===legacyCDN,"other publishers cannot use the MangaDNA panel relay");
+    const other="https://mangaforfree.com/wp-admin/upload.php";
+    check(FerryWeb.media(other,comics[1][0])===other,"unrelated publisher paths stay outside the image relay");
+  }finally{window.fetch=originalFetch;}
   const original=await capture(url,"unfiltered",false);
   check(original.snapshot.items.some(row=>row.text?.includes("Sponsor copy")),"ad opt-out");
   const direct=await capture(location.origin+"/test-image.png","picture",true);

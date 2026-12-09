@@ -60,3 +60,56 @@ test("approved image responses carry only the expected media type and bounded st
   const largeBody=await importRequest(chapter(),env,async()=>response("a".repeat(1200001)));
   assert.equal(largeBody.status,413);
 });
+
+test("MangaDNA and MangaForFree chapters have separate media routes",async()=>{
+  const dna="https://mangadna.com/manga/example/chapter-6";
+  const mff="https://mangaforfree.com/manga/example/chapter-64-raw/";
+  const dnaOnline="https://cdn01.mangadna.com/online/12/6/1-123.jpg";
+  const dnaArchive="https://cdn33.mangadna.com/chapters/12/6/1-123.jpg";
+  const mffMedia="https://mangaforfree.com/wp-content/uploads/WP-manga/data/manga_12ab/012abc/001.webp";
+  const calls=[];
+  const redirected=await importRequest(chapter(dna.replace("://","://www.")),env,async url=>{
+    calls.push(url);
+    return url===dna?response("<main>Chapter content</main>"):new Response(null,{status:301,headers:{location:dna}});
+  });
+  assert.deepEqual(calls,[dna.replace("://","://www."),dna]);
+  assert.equal((await redirected.json()).url,dna);
+  const html=await importRequest(chapter(mff),env,async url=>{
+    assert.equal(url,mff);
+    return response("<main>Chapter content</main>");
+  });
+  assert.equal(html.status,200);
+
+  for(const [url,page,type] of [
+    [dnaOnline,dna,"image/jpeg"],[dnaArchive,dna,"image/jpeg"],
+    [mffMedia,mff,"image/webp"],[mffMedia.replace("://","://www."),mff,"image/webp"]
+  ]){
+    const result=await importRequest(image(url,page),env,async (source,options)=>{
+      assert.equal(source,url);
+      assert.equal(options.headers.get("Referer"),new URL(page).origin+"/");
+      assert.equal(options.credentials,"omit");
+      return response(new Uint8Array([1]),type);
+    });
+    assert.equal(result.status,200);
+    assert.equal(result.headers.get("content-type"),type);
+    assert.equal((await result.arrayBuffer()).byteLength,1);
+  }
+
+  const unexpected=()=>assert.fail("Unapproved chapter or media route reached an upstream server");
+  for(const request of [
+    chapter("https://mangadna.com/manga/example/"),
+    chapter("https://mangaforfree.com/wp-admin/index.php"),
+    image(dnaOnline.replace("cdn01","cdn02"),dna),
+    image(dnaOnline.replace("/online/","/chapters/"),dna),
+    image(dnaOnline.replace("/online/12/6/","/online/%2e%2e%2f"),dna),
+    image(mffMedia.replace("/WP-manga/data",""),mff),
+    image(dnaOnline,mff),
+    image(mffMedia,dna)
+  ])assert.equal((await importRequest(request,env,unexpected)).status,403);
+
+  const crossPublisher=await importRequest(image(dnaOnline,dna),env,async source=>{
+    assert.equal(source,dnaOnline);
+    return new Response(null,{status:302,headers:{location:mffMedia}});
+  });
+  assert.equal(crossPublisher.status,403);
+});

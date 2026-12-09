@@ -47,11 +47,26 @@ const FerryWeb=(()=>{
   // The server independently validates hosts. This is for routing requests to known sources.
   const publisher=/^(?:www\.)?(?:webtoons\.com|peppercarrot\.com|xkcd\.com|shonenjumpplus\.com|tonarinoyj\.jp|comic-days\.com|kuragebunch\.com|comic-gardo\.com|sunday-webry\.com|comic-zenon\.com|magcomi\.com)$|^m\.webtoons\.com$|^(?:m\.)?comic\.naver\.com$/i;
   const cdn=/^(?:swebtoon-phinf\.pstatic\.net|webtoon-phinf\.pstatic\.net|image-comic\.pstatic\.net|shared-comic\.pstatic\.net|imgs\.xkcd\.com|cdn-scissors\.gigaviewer\.com|cdn-ak-img\.shonenjumpplus\.com)$/i;
+  const mangaChapter=/^\/manga\/[^/%]+\/[^/%]+\/?$/;
+  const mangaDNA=/^(?:www\.)?mangadna\.com$/i;
+  const mangaForFree=/^(?:www\.)?mangaforfree\.com$/i;
+  function relaysSource(url){
+    return publisher.test(url.hostname)||mangaChapter.test(url.pathname)&&
+      (mangaDNA.test(url.hostname)||mangaForFree.test(url.hostname));
+  }
+  function relaysImage(url,source){
+    if(publisher.test(source.hostname))return publisher.test(url.hostname)||cdn.test(url.hostname);
+    if(!mangaChapter.test(source.pathname)||url.pathname.includes("%"))return false;
+    if(mangaDNA.test(source.hostname))return (url.hostname==="cdn01.mangadna.com"&&url.pathname.startsWith("/online/"))||
+      (url.hostname==="cdn33.mangadna.com"&&url.pathname.startsWith("/chapters/"));
+    return mangaForFree.test(source.hostname)&&mangaForFree.test(url.hostname)&&
+      url.pathname.startsWith("/wp-content/uploads/WP-manga/data/");
+  }
   function media(raw,page){
     const url=targetURL(raw);
     if(!url)return "";
     const source=targetURL(page);
-    return origin&&source&&publisher.test(source.hostname)&&(publisher.test(url.hostname)||cdn.test(url.hostname))?
+    return origin&&source&&relaysImage(url,source)?
       endpoint("image",{url:url.href,page:source.href}):url.href;
   }
   function isImportImage(raw){
@@ -100,7 +115,7 @@ const FerryWeb=(()=>{
     }catch(error){await reader.cancel().catch(()=>{});throw error;}
   }
   async function readSource(url,signal){
-    if(origin&&publisher.test(url.hostname)){
+    if(origin&&relaysSource(url)){
       const response=await direct(endpoint("source",{url:url.href}),signal);
       const snapshot=JSON.parse(await smallBody(response,2600000));
       if(!targetURL(snapshot.url)||typeof snapshot.mime!=="string"||typeof snapshot.body!=="string")throw Error("The import service returned an invalid response.");
