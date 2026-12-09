@@ -94,12 +94,16 @@ try{
     const browser=spawn(chrome,["--headless","--disable-gpu","--no-sandbox","--no-first-run","--no-default-browser-check",
       "--user-data-dir="+profile,"http://127.0.0.1:"+port+"/"],
     {windowsHide:true});
-    let stderr="",received=false;
-    const timeout=setTimeout(()=>{browser.kill();reject(Error("Chromium import fixture timed out"));},29000);
+    let stderr="",result,problem;
+    const timeout=setTimeout(()=>{problem=Error("Chromium import fixture timed out");browser.kill();},29000);
     browser.stderr.on("data",s=>stderr+=s);
-    resultReceived=value=>{received=true;browser.kill();resolve(value);};
-    browser.on("error",error=>{clearTimeout(timeout);reject(error);});
-    browser.on("close",()=>{clearTimeout(timeout);if(!received)reject(Error(stderr));});
+    resultReceived=value=>{result=value;browser.kill();};
+    browser.on("error",error=>{problem=error;});
+    browser.on("close",()=>{
+      clearTimeout(timeout);
+      if(problem||result===undefined)reject(problem||Error(stderr));
+      else resolve(result);
+    });
   });
   assert.equal(result,"passed");
   assert.deepEqual(requests.filter(path=>/\/(?:unexpected.js|tracker.gif|ad.png|frame.html|art.png)$/.test(path)),[],

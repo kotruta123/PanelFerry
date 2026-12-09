@@ -557,12 +557,12 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
                     do {
                         var credential=DeepLCredential(key:key,free:key.hasSuffix(":fx"))
                         let quota:[String:Any]
-                        do {quota=try await deepLRequest("usage",credential)}
+                        do {quota=try await self.deepLRequest("usage",credential)}
                         catch let failure as DeepLFailure where [401,403].contains(failure.status) {
                             credential=DeepLCredential(key:key,free:!credential.free)
-                            quota=try await deepLRequest("usage",credential)
+                            quota=try await self.deepLRequest("usage",credential)
                         }
-                        try saveDeepL(credential);reply(usage(quota,changed:true))
+                        try self.saveDeepL(credential);reply(usage(quota,changed:true))
                     }catch{failed(error)}
                 }
             })
