@@ -14,7 +14,7 @@ if(!chrome&&process.env.CHROME_PATH)throw Error("CHROME_PATH does not point to a
 
 export async function openChromium(url){
   const profile=mkdtempSync(join(tmpdir(),"panel-ferry-chromium-"));
-  const browser=spawn(chrome,["--headless","--disable-gpu","--no-sandbox","--disable-background-timer-throttling",
+  const browser=spawn(chrome,["--headless","--disable-gpu","--disable-dev-shm-usage","--no-sandbox","--disable-background-timer-throttling",
     "--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows","--no-first-run",
     "--no-default-browser-check","--window-size=920,800","--user-data-dir="+profile,"--remote-debugging-pipe","about:blank"],
     {stdio:["ignore","ignore","ignore","pipe","pipe"],windowsHide:true});
@@ -42,7 +42,7 @@ export async function openChromium(url){
   function call(method,params={},sessionId=session){
     const id=++serial;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{pending.delete(id);reject(Error("Chromium timed out on "+method));},10000);
+      const timer=setTimeout(()=>{pending.delete(id);reject(Error("Chromium timed out on "+method));},method==="Target.createTarget"?30000:10000);
       pending.set(id,message=>{
         clearTimeout(timer);pending.delete(id);
         if(message.error)reject(Error(message.error.message));else resolve(message.result);

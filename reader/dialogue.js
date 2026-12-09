@@ -91,12 +91,13 @@ const FerryDialogue=(()=>{
   }
   function equivalent(a,b){return !!key(a)&&key(a)===key(b);}
   function changesKoreanQuestion(source,translated,target){
-    const text=normalize(source);
-    if(!/[?？][?!？！.…"'’”»」』）)\]]*$/u.test(text))return false;
+    const question=(normalize(source).match(/[^!?！？。]+[?？]/gu)||[]).at(0);
+    if(!question)return false;
     // Clear question words and explicit object or choice phrases carry more evidence than bare indefinites.
-    const asksForDetail=/(?:^|[^\p{L}])(?:뭘|무엇(?:을|으로)?|무슨|어느|왜|언제(?:쯤|부터|까지)|어디(?:에서|에|로|까지)|누구(?:를|에게|한테|랑|와|의)|얼마나)(?!\p{L})/u;
-    if(!asksForDetail.test(text))return false;
-    const output=normalize(translated).replace(/^[\s"'‘“«]+/u,"");
+    const asksForDetail=/(?:^|[^\p{L}])(?:뭘|무엇(?:을|으로)?|무슨|어느|왜|언제(?:쯤|부터|까지)|어디(?:가|를|에서|에|로|까지)|누구(?:를|에게|한테|랑|와|의)|얼마나)(?!\p{L})/u;
+    if(!asksForDetail.test(question))return false;
+    const output=(normalize(translated).match(/[^!?！？。]+[?？]/gu)||[]).at(0)?.replace(/^[\s"'‘“«]+/u,"");
+    if(!output)return true;
     // Other forms can express the same question. Only flag recognizable yes/no constructions.
     if(target==="en"){
       return /^(?:am|is|are|was|were|do|does|did|can|could|will|would|have|has|had|may|should|must)\b/i.test(output)&&

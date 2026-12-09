@@ -21,7 +21,8 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
-      - run: node tests/translation.mjs && node tests/reader.mjs && node tests/progressive.mjs && node tests/sync.mjs && node tests/import.mjs && node tests/lettering.mjs && node tests/hangul.mjs && node tests/platform-parity.mjs
+      - run: node tests/translation.mjs && node tests/reader.mjs && node tests/progressive.mjs && node tests/sync.mjs && node tests/import.mjs && node tests/hangul.mjs && node tests/platform-parity.mjs
+      - run: CHROME_PATH="$(command -v google-chrome)" node tests/lettering.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/website-layout.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/fullscreen.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/web-import.mjs

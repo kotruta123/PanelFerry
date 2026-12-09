@@ -148,7 +148,8 @@ env.fetch=async(url,options)=>{
   assert.deepEqual(Object.keys(payload).sort(),["context","dialogue","from","texts","to"]);
   if(payload.texts.some(text=>text.includes("한도")))return {ok:false,status:429,json:async()=>({error:"Daily allowance reached."})};
   return {ok:true,status:200,json:async()=>({texts:payload.texts.map(text=>text.startsWith("뭘")?
-    "Ты что-то спрятала?":payload.to==="ru"?"С-Сыль-а… ты пришла…?":"S-Seul-a… you’re here…?")})};
+    "Ты что-то спрятала?":text.startsWith("어디가")?"Is our brother sick? Tell me.":
+    payload.to==="ru"?"С-Сыль-а… ты пришла…?":"S-Seul-a… you’re here…?")})};
 };
 vm.runInContext(fs.readFileSync(new URL("cloud-ai.js",root),"utf8"),context);
 const aiFixture={lang:"en",url:"https://chapter.example/",items:[{type:"image",regions:[{text:whole,lang:"ko"}]}]};
@@ -173,6 +174,10 @@ const aiQuestionPage={lang:"ko",items:[{type:"image",regions:[{text:question,lan
 const ambiguous=await run(aiQuestionPage,"ai","ru");
 assert.equal(ambiguous.items[0].regions[0].translated,question,"A yes/no response to this open question needs review.");
 assert.match(ambiguous.items[0].regions[0].translationIssue,/usable translation/u);
+const multiSentence="어디가 아픈 거야? 말해 봐.";
+const scene=await run({lang:"ko",items:[{type:"image",regions:[{text:multiSentence,lang:"ko"}]}]},"ai","en");
+assert.equal(scene.items[0].regions[0].translated,multiSentence,"A trailing sentence does not cancel the question check.");
+assert.match(scene.aiIssue,/usable translation/u);
 let localRequests=0;
 env.PanelHost.compact=raw=>{
   localRequests++;
@@ -189,12 +194,12 @@ assert.match(localEdition.engine,/On-device/u);
 assert.equal(localEdition.items[0].regions[0].translated,"The device translated this.");
 assert.equal(localEdition.items[0].regions[0].translationProvider,"On-device translation");
 assert.equal(localEdition.aiIssue,"Daily allowance reached.");
-assert.equal(aiRequests.length,4);
+assert.equal(aiRequests.length,5);
 signedIn=false;
 const guest=await run({lang:"ko",items:[{type:"text",lang:"ko",text:"손님 모드"}]},"ai","en");
 assert.match(guest.aiIssue,/verified account/u);
 assert.equal(guest.items[0].translated,"손님 모드");
-assert.equal(aiRequests.length,4,"A guest cannot submit text to Context AI.");
+assert.equal(aiRequests.length,5,"A guest cannot submit text to Context AI.");
 console.log("Context AI passed authenticated opt-in, scoped neighboring context, EN/RU output, isolated caching and quota fallback with a mocked endpoint.");
 
 const f=vm.runInContext("FerryLettering",context),W=60,H=24;
