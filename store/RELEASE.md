@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.10.2 (build 16) is a free testing build. The GitHub Actions run prepares the Android test APK, unsigned Android App Bundle and iOS Simulator app from the same commit that deploys the web reader. Build and verify a release package with the original signing identity before installing over an existing store release or uploading to an app store.
+Panel Ferry 2.10.3 (build 17) is a free testing build. The GitHub Actions run prepares the Android test APK, unsigned Android App Bundle and iOS Simulator app from the same commit that deploys the web reader. Build and verify a release package with the original signing identity before installing over an existing store release or uploading to an app store.
 
 ## Google Play
 
@@ -25,6 +25,12 @@ Panel Ferry 2.10.2 (build 16) is a free testing build. The GitHub Actions run pr
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.10.3 release notes
+
+- Add a Context AI mode that keeps failed lines in the original language and shows why. Automatic identifies any on-device fallback.
+- Batch nearby dialogue, preserve Korean open questions, and improve recognition of the Korean test chapter.
+- Load relayed web catalog covers and make the original link and file import available when browser import fails.
 
 ## 2.10.2 release notes
 

@@ -54,7 +54,7 @@
   const compactLanguages=new Set(("af ar be bg bn ca cs cy da de el en eo es et fa fi fr ga gl gu "+
     "he hi hr ht hu id is it ja ka kn ko lt lv mk mr ms mt nl no pl pt ro ru sk sl sq sv sw ta te th tl tr uk ur vi zh").split(" "));
   const deeplWait=new Map();
-  let contextAIWait=0;
+  let contextAIWait=null;
   function smoothDialogue(value,target){
     if(target!=="en")return value;
     return value.replace(/^(Do|Does|Did) not (I|you|he|she|we|they) (.+\?)$/iu,(_,verb,pronoun,rest)=>
@@ -73,6 +73,7 @@
     if(typeof value!=="string"||!value.trim()||value.length>9000||!/\p{L}/u.test(value))return false;
     if(target!=="en"&&target!=="ru")return true;
     if(job.dialogue&&finalQuestion.test(job.text)&&!finalQuestion.test(value))return false;
+    if(job.dialogue&&job.from==="ko"&&FerryDialogue.changesKoreanQuestion(job.text,value,target))return false;
     const expected=target==="ru"?/\p{Script=Cyrillic}/gu:/\p{Script=Latin}/gu;
     const targetLetters=(value.match(expected)||[]).length;
     if(targetLetters*2<value.match(/\p{L}/gu).length)return false;
@@ -112,16 +113,17 @@
   }
   async function translate(page,to,override,progress,confirm,active,options={}){
     const quality=options.quality==="quick"?"quick":"best",deepL=options.engine==="cloud",fallbackOnly=options.engine==="portable";
-    const ai=(options.engine==="ai"||options.engine==="device"&&options.contextAI===true)&&
-      typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
+    const aiOnly=options.engine==="ai";
+    const ai=aiOnly||options.engine==="device"&&options.contextAI===true;
     const cloud=deepL||ai,shared=deepL&&options.relay===true;
     const compact=typeof window.PanelHost?.compact==="function"&&!fallbackOnly;
     const check=()=>{if(!active())throw Error("Paused.");};
     const doc=JSON.parse(JSON.stringify(page));doc.target=to;doc.originalOnly=false;
     const title={text:doc.title||"",lang:FerryLanguage.detect(doc.title,doc.lang)};
     const speech=new Set(doc.items.flatMap(item=>item.type==="image"?item.regions||[]:[]));
-    const all=[title,...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
+    const all=[...(ai?[]:[title]),...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
     const ordered=all.filter(rec=>{
+      delete rec.aiIssue;delete rec.translationProvider;
       if(!speech.has(rec)||!rec.incomplete)return true;
       rec.translated=rec.text;rec.translationIssue="Some lettering needs a clearer scan.";
       return false;
@@ -133,7 +135,8 @@
       const lines=rec.sourceLines;
       const repetition=lettering&&from==="ko"&&lines?.length>1&&FerryDialogue.equivalent(rec.text,lines.join(" "))&&
         lines.every(line=>FerryDialogue.clean(line,from)===lines[0]);
-      const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",cloud&&!repetition,lines):[rec.text];
+      const contextual=cloud&&!repetition?(ai?"ai":true):false;
+      const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",contextual,lines):[rec.text];
       return {rec,from,lettering,parts:units.flatMap(split)};
     });
     const groups=new Map(),engines=new Set(),approved=new Set(),jobs=new Map(),links=[];
@@ -150,21 +153,24 @@
       const refs=e.parts.map(text=>{
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
-        const key=cloud?JSON.stringify(["pf29",ai?"context-ai-v1":"cloud",dialogue,e.from,to,context,text]):localKey;
+        const key=cloud?JSON.stringify(["pf29",ai?"context-ai-v2":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,dialogue};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
       });links.push([e.rec,refs]);
     }
     const entries=[...jobs.values()],hits=await FerryData.read("phrases",entries.map(j=>j.key));check();
     let done=0;
-    hits.forEach((value,i)=>{if(usable(value,entries[i],to)){entries[i].value=value;done++;}});
-    if(done)engines.add("Translation memory");
+    hits.forEach((value,i)=>{
+      const job=entries[i];
+      if(usable(value,job,to)){job.value=value;job.provider=ai?"Context AI":"Translation memory";done++;}
+    });
+    if(done)engines.add(ai?"Context AI":"Translation memory");
     const update=()=>progress("Translating text and dialogue",done,entries.length);
     async function accept(batch,values,engine,cacheKey){
       if(!valid(values,batch.length))return 0;
       const writes=[];
       batch.forEach((job,i)=>{
-        if(usable(values[i],job,to)){job.value=values[i];writes.push([job[cacheKey],job.value]);}
+        if(usable(values[i],job,to)){job.value=values[i];job.provider=engine;writes.push([job[cacheKey],job.value]);}
       });
       if(writes.length){
         if(cacheKey)await FerryData.write("phrases",writes);
@@ -180,9 +186,14 @@
       let reason="";
       try{
         const providerName=ai?"Context AI":shared?"DeepL · shared":"DeepL · contextual";
-        if(cloud&&Date.now()>=(ai?contextAIWait:deeplWait.get(shared)||0)){
+        const aiReady=ai&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
+        if(ai&&!aiReady)reason=typeof FerryCloudAI!=="undefined"&&FerryCloudAI.configured()?
+          "Sign in to a verified account to use Context AI.":"Context AI is unavailable.";
+        else if(ai&&contextAIWait?.until>Date.now())reason=contextAIWait.reason;
+        else if(cloud&&(ai||Date.now()>=(deeplWait.get(shared)||0))){
           for(const batch of cloudBatches(pendingJobs(),ai)){
             check();
+            if(ai)progress("Translating with Context AI",done,entries.length);
             const request={from,to,context,texts:batch.map(j=>j.text)};
             const r=ai?await FerryCloudAI.translate({...request,dialogue:batch[0].dialogue}):
               shared?await FerryRelay.translate(request):await call("cloud",{op:"translate",...request});check();
@@ -190,16 +201,24 @@
               reason=r.error||(r.timeout?providerName+" did not respond.":providerName+" returned an incomplete batch.");
               if(r.timeout||r.connected===false||r.status===0||[401,403,429,456].includes(r.status)||r.status>=500){
                 const until=Date.now()+(r.status===429&&ai?5*60000:60000);
-                if(ai)contextAIWait=until;else deeplWait.set(shared,until);
+                if(ai){
+                  if(r.status!==401)contextAIWait={until,reason};
+                }else deeplWait.set(shared,until);
               }
               break;
             }
             await accept(batch,r.texts,providerName,"key");
           }
         }
+        if(ai&&pendingJobs().length){
+          reason||="Context AI could not produce a usable translation for this passage.";
+          for(const job of pendingJobs())job.aiIssue=reason;
+          if(aiOnly)throw Error(reason);
+          progress("Using on-device translation",done,entries.length);
+        }
         if(cloud&&pendingJobs().length){
           const missing=pendingJobs(),values=await FerryData.read("phrases",missing.map(job=>job.localKey));check();
-          await accept(missing,values,"Translation memory");
+          await accept(missing,values,ai?"On-device translation":"Translation memory");
         }
         if(!pendingJobs().length)continue;
         const route=from?packRoute(from,to):null;
@@ -264,7 +283,11 @@
       const stalled=refs.find(j=>j.issue||!j.value);
       rec.translated=stalled?rec.text:refs.map(j=>speech.has(rec)?smoothDialogue(j.value,to):j.value).join(" ");
       if(stalled)rec.translationIssue=stalled.issue||"Translation was unavailable for this passage.";
+      if(!stalled)rec.translationProvider=[...new Set(refs.map(job=>job.provider))].join(" · ");
+      const issue=refs.find(job=>job.aiIssue)?.aiIssue;
+      if(issue)rec.aiIssue=issue;
     }
+    doc.aiIssue=all.find(rec=>rec.aiIssue)?.aiIssue||"";
     doc.translatedTitle=title.translated||doc.title;
     doc.engine=engines.size?[...engines].join(" · "):all.some(r=>r.translationIssue)?"Original where translation is unavailable":"Page is already in "+(FerryTargets[to]?.name||to);
     return doc;

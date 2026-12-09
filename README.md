@@ -1,4 +1,4 @@
-# Panel Ferry 2.10.2
+# Panel Ferry 2.10.3
 
 Panel Ferry reads translated websites, manga and webtoons from supported publisher links and opens local images or ZIP/CBZ comics.
 
@@ -12,7 +12,7 @@ The source code is checked in directly using its project folder structure. Andro
 
 ## Install and use
 
-- Get the Android debug APK from the matching GitHub Actions workflow run and install it on a test device or emulator. An in-place update that retains reading history requires the existing Android signing identity. The package identifier is `studio.panelferry.reader`, version 2.10.2 (build 16).
+- Get the Android debug APK from the matching GitHub Actions workflow run and install it on a test device or emulator. An in-place update that retains reading history requires the existing Android signing identity. The package identifier is `studio.panelferry.reader`, version 2.10.3 (build 17).
 - Paste a link, choose a title in **Library**, or open **New original chapters** for recent releases from NAVER WEBTOON and Shōnen Jump+. Pick a target language. The default **Automatic** engine prepares the models it needs on first use and caches them. Android uses ML Kit for supported languages. English, Russian and Romanian are among the choices. Model availability varies with the device and language pair.
 - Android includes OCR models for common Latin, Chinese, Japanese, Korean and Devanagari scripts. The lightweight English, Spanish and Korean Tesseract models are also included as a fallback. The reader groups detected speech and filters isolated fragments before translation. Less common script models may be fetched automatically.
 - Translated dialogue replaces the original lettering inside a speech bubble when the repair and text fit checks pass. Tap the arrow by a bubble if the artwork needs to stay intact. Use **Dialogue → Add missed dialogue** to select and correct a passage the recognizer missed.
@@ -25,13 +25,13 @@ The source code is checked in directly using its project folder structure. Andro
 
 Automatic mode manages model downloads. Typical ML Kit language models are about 30 MB per language. After the required models are cached in the app, they work without an internet connection. System translation on iOS uses Apple’s installed or on-demand languages. Expanded offline mode prepares larger portable OPUS-MT models automatically where available.
 
-**Settings → Translation → Context AI** opts verified Panel Ferry accounts into free contextual translation through Cloudflare Workers AI with Gemma 4. Only recognized dialogue and nearby text are sent. Images and publisher URLs stay on the device. The worker limits use to 10 requests per reader and 15 per day across the service, then the app falls back to local translation. The Cloudflare Workers Free plan includes a shared daily AI allowance. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+Choose **Context AI** under **Translation options** for a chapter to send recognized text and nearby dialogue to Gemma 4 through Cloudflare Workers AI. A verified Panel Ferry account is required. The reader identifies the provider and leaves unavailable lines in the original language for review. **Context AI in Automatic** enables on-device fallback and identifies when it was used. Images and publisher URLs stay on the device. The free Worker limits use to 10 requests per reader and 15 per day across the service. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 Read as a guest or sign in under **Settings → Account** to sync reading progress. Firebase Spark handles account and reading sync. The verified owner email unlocks owner access through the same sign-in form. Image recognition runs on the device.
 
 ## Build
 
-- Android uses application ID `studio.panelferry.reader`, version 2.10.2, build 16, minimum Android 9 (API 28), target API 36 and build tools 36.0.0. Use JDK 17 and Android SDK 36. Run `gradlew.bat :app:assembleDebug :app:bundleRelease` from `android` to build locally.
+- Android uses application ID `studio.panelferry.reader`, version 2.10.3, build 17, minimum Android 9 (API 28), target API 36 and build tools 36.0.0. Use JDK 17 and Android SDK 36. Run `gradlew.bat :app:assembleDebug :app:bundleRelease` from `android` to build locally.
 - Set PANELFERRY_KEYSTORE and PANELFERRY_STORE_PASSWORD to the existing private release credentials. Use :app:bundleRelease for the Play bundle and :app:assembleRelease for a universal APK. Pass -PpanelFerryInstallerAbi=arm64-v8a to build only the ARM64 installer.
 - The iOS and iPadOS 18 project is in ios/PanelFerry.xcodeproj. Build and sign it with your Apple Developer team in Xcode, then test on a phone or tablet before distribution.
 - See [store/RELEASE.md](store/RELEASE.md) and [backend/README.md](backend/README.md) for store and Firebase details.

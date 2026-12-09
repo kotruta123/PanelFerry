@@ -25,7 +25,7 @@ const chapter=`<!doctype html><html lang="ko"><head><title>Illustrated chapter</
 <p>Keep this dialogue about advertisements.</p><img src="https://cdn.ads.example/promo.png">
 <img src="https://cdn.ads.example/a/allowed.png" width="250" height="300">
 <p>End of chapter</p><a href="next.html" aria-label="NEXT"></a></article></body></html>`;
-const fixture=`<!doctype html><meta charset="UTF-8"><script src="/web-bridge.js"></script><script>
+const fixture=`<!doctype html><meta charset="UTF-8"><script>window.FERRY_WEB_CONFIG={importOrigin:"https://fixture-relay.example"};</script><script src="/web-bridge.js"></script><script>
 (async()=>{
   function check(ok,label){if(!ok)throw Error(label);}
   function capture(url,token,ads){return new Promise((resolve,reject)=>{
@@ -45,6 +45,9 @@ const fixture=`<!doctype html><meta charset="UTF-8"><script src="/web-bridge.js"
   const promo=snapshot.items.find(row=>row.src===location.origin+"/images/promo-banner.png");
   check(promo?.promotion===true&&promo.secondary===true,"promotional logo is marked before OCR");
   check(!FerryWeb.address("http://127.0.0.1:1/private")&&!FerryWeb.address("https://10.0.0.1/a"),"same-origin loopback development boundary");
+  const cover=FerryWeb.media("https://cdn-scissors.gigaviewer.com/cover.png","https://shonenjumpplus.com/");
+  check(FerryWeb.isImportImage(cover),"allowlisted cover URL requires a browser Origin header");
+  check(!FerryWeb.isImportImage("https://covers.example/v1/image"),"direct covers do not require relay CORS");
   const original=await capture(url,"unfiltered",false);
   check(original.snapshot.items.some(row=>row.text?.includes("Sponsor copy")),"ad opt-out");
   const direct=await capture(location.origin+"/test-image.png","picture",true);

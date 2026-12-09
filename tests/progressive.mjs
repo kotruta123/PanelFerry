@@ -47,3 +47,28 @@ const joined={box:[.099,.25,.203,.22],text:"A newly recognized second line"};
 assert.equal(FerryFlow.preserveCorrections([joined],[{...edited,manual:true}]).length,1);
 assert.equal(FerryFlow.preserveCorrections([joined],[edited])[0].text,joined.text);
 console.log("Rescanning preserves edits at matching positions and keeps newly discovered dialogue.");
+
+const scan=env.FerryLanguage.analyze;
+const translate=env.FerryDevice.translate;
+let releaseContext,readyForContext,finishContext;
+const waitForContext=new Promise(resolve=>releaseContext=resolve);
+const contextPending=new Promise(resolve=>readyForContext=resolve);
+const contextFinished=new Promise(resolve=>finishContext=resolve);
+const batches=[];
+env.FerryLanguage.describe=()=>({...doc,comic:true,items:[1,2,3].map(()=>({type:"image",ocr:"pending",regions:[]}))});
+env.FerryLanguage.analyze=async(s,p,r,d,o,h)=>{
+  for(const [i,item] of h.page.items.entries()){
+    if(i===1){readyForContext();await waitForContext;}
+    if(!r())return;
+    Object.assign(item,{ocr:"ready",regions:[{text:"Bubble "+i,lang:"en"}]});h.ready(i);
+  }
+};
+env.FerryDevice.translate=async(d,...args)=>{batches.push(d.items.length);return translate(d,...args);};
+const contextual=await FerryFlow.create({}, {}, {finished:finishContext});
+contextual.select("ru","",{engine:"ai"});
+await contextPending;
+assert.deepEqual(batches,[],"Context AI waits for nearby OCR before sending the first sparse batch.");
+releaseContext();
+await contextFinished;
+assert.deepEqual(batches,[3]);
+env.FerryLanguage.analyze=scan;

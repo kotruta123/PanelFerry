@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import {createServer} from "node:http";
 import vm from "node:vm";
+import {chrome,openChromium} from "./chromium.mjs";
 
 const env=vm.createContext({TextEncoder,Uint8Array,Uint8ClampedArray});
 const reader=new URL("../reader/",import.meta.url);
@@ -92,6 +94,18 @@ assert.deepEqual([...repeated[0].sourceLines],["넣었다, 뺐다","넣었다, �
 assert.deepEqual([...dialog.translationUnits(repeated[0].text,"ko",false,repeated[0].sourceLines)],["넣었다, 뺐다.","넣었다, 뺐다."]);
 assert.deepEqual([...dialog.translationUnits(repeated[0].text,"ko",true,repeated[0].sourceLines)],["넣었다, 뺐다 넣었다, 뺐다"]);
 assert.deepEqual([...dialog.translationUnits("왔어? 왔어!", "ko",false,["왔어?","왔어!"])],["왔어? 왔어!"]);
+assert.deepEqual([...dialog.translationUnits("보고 싶었어~", "ko","ai")],["보고 싶었어~"]);
+assert.deepEqual([...dialog.translationUnits("보고 싶었어~", "ko",false)],["보고 싶었어."]);
+const choiceQuestion="둘 중 어느 쪽을 봤어요?…";
+assert.equal(dialog.changesKoreanQuestion(choiceQuestion,"Did you see it?…","en"),true);
+assert.equal(dialog.changesKoreanQuestion(choiceQuestion,"Она это видела?…","ru"),true);
+assert.equal(dialog.changesKoreanQuestion(choiceQuestion,"Which one did you see?…","en"),false);
+assert.equal(dialog.changesKoreanQuestion(choiceQuestion,"Ты на какую посмотрела?…","ru"),false);
+assert.equal(dialog.changesKoreanQuestion(choiceQuestion,"Was it the first or the second one?…","en"),false);
+assert.equal(dialog.changesKoreanQuestion("벌써 왔어?","Ты уже пришла?","ru"),false);
+assert.equal(dialog.changesKoreanQuestion("뭐 좀 드시겠어요?","Would you like something to eat?","en"),false,
+  "A polite offer with a bare indefinite remains a yes/no question.");
+assert.equal(dialog.changesKoreanQuestion("몇 분만 기다려 주시겠어요?","Could you wait a few minutes?","en"),false);
 
 env.document={createElement(){return {getContext(){return {
   drawImage(_,x,y,w,h){this.area=[x,y,w,h];},
@@ -210,3 +224,53 @@ assert.equal(cancelled.items[0].width,0);
 assert.equal(cancelled.items[0].height,0);
 assert.equal(cancelled.items[0].ocr,"pending","A cancelled recognition run cannot publish stale state.");
 console.log("Bubble grouping, fragment rejection, lettering repair, outline preservation, and atomic replacement passed.");
+
+if(chrome){
+  const scripts=["vendor/tesseract.min.js","raster.js","panels.js","dialogue.js","hangul.js","linguistics.js"];
+  const assets=new Set([...scripts,"vendor/worker.min.js","vendor/tesseract-core-lstm.js",
+    "vendor/tesseract-core-lstm.wasm","vendor/kor.traineddata","vendor/hangul-raster.bin"]);
+  const html='<meta charset="utf-8">'+scripts.map(name=>'<script src="'+name+'"></script>').join("");
+  const server=createServer((req,res)=>{
+    const name=new URL(req.url,"http://127.0.0.1").pathname.slice(1);
+    if(!name){res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(html);return;}
+    if(/^korean-panel-[12]\.png$/.test(name)){
+      res.writeHead(200,{"Content-Type":"image/png"}).end(fs.readFileSync(new URL("../web/fixtures/"+name,import.meta.url)));
+      return;
+    }
+    if(!assets.has(name)){res.writeHead(404).end();return;}
+    const type=name.endsWith(".wasm")?"application/wasm":name.endsWith(".js")?"text/javascript; charset=utf-8":"application/octet-stream";
+    res.writeHead(200,{"Content-Type":type}).end(fs.readFileSync(new URL(name,reader)));
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  let browser;
+  try{
+    browser=await openChromium("http://127.0.0.1:"+server.address().port+"/");
+    await browser.until('!!window.FerryLanguage && document.readyState==="complete"');
+    await browser.evaluate(`{
+      window.FerryData={read:async()=>[],write:async()=>{}};
+      window.FerryImports={validKey:()=>true};
+      (async()=>{
+        const files=await Promise.all([1,2].map(i=>fetch("korean-panel-"+i+".png").then(r=>r.blob())));
+        const snapshot={title:"Fixture",local:true,lang:"ko",url:location.origin+"/chapter/1",
+          items:files.map((_,i)=>({type:"image",localImage:String(i)}))};
+        const scanned=await FerryLanguage.analyze(snapshot,()=>{},()=>true,{}, {artLanguage:"ko"}, {
+          localBlob:panel=>files[Number(panel.localImage)]
+        });
+        window.fixtureResult=scanned.items;
+      })().catch(error=>{window.fixtureResult={error:error.message};});
+    }`);
+    const result=await browser.until("window.fixtureResult",60000);
+    assert.ok(!result.error,result.error);
+    const [first,second]=result;
+    assert.equal(first.ocr,"ready");
+    assert.equal(first.ocrReview,false);
+    assert.deepEqual(first.regions.map(region=>region.text),["스, 슬아… 왔어…?"]);
+    assert.equal(second.ocr,"ready");
+    assert.equal(second.ocrReview,false);
+    assert.equal(second.regions.map(region=>region.text).join(" ").replace(/[^가-힣]/gu,""),"서둘러마지막배가곧출발한대");
+    console.log("Chromium and bundled Korean OCR recovered both printed lines of the fixture, including the question and name.");
+  }finally{
+    await browser?.close();
+    await new Promise(resolve=>server.close(resolve));
+  }
+}

@@ -90,6 +90,24 @@ const FerryDialogue=(()=>{
     return promotion(top.map(row=>row.text).join(" "))?Math.max(...top.map(row=>row.box[1]+row.box[3])):0;
   }
   function equivalent(a,b){return !!key(a)&&key(a)===key(b);}
+  function changesKoreanQuestion(source,translated,target){
+    const text=normalize(source);
+    if(!/[?？][?!？！.…"'’”»」』）)\]]*$/u.test(text))return false;
+    // Clear question words and explicit object or choice phrases carry more evidence than bare indefinites.
+    const asksForDetail=/(?:^|[^\p{L}])(?:뭘|무엇(?:을|으로)?|무슨|어느|왜|언제(?:쯤|부터|까지)|어디(?:에서|에|로|까지)|누구(?:를|에게|한테|랑|와|의)|얼마나)(?!\p{L})/u;
+    if(!asksForDetail.test(text))return false;
+    const output=normalize(translated).replace(/^[\s"'‘“«]+/u,"");
+    // Other forms can express the same question. Only flag recognizable yes/no constructions.
+    if(target==="en"){
+      return /^(?:am|is|are|was|were|do|does|did|can|could|will|would|have|has|had|may|should|must)\b/i.test(output)&&
+        !/\b(?:what|who|whom|whose|which|where|when|why|how|or)\b/i.test(output);
+    }
+    if(target==="ru"){
+      return /^(?:ты|вы|он|она|они|мы|это|разве|неужели)(?!\p{L})/iu.test(output)&&
+        !/(?:^|[^\p{L}\p{Pd}])(?:что|чего|чему|чем|кто|кого|кому|кем|как(?:ой|ая|ое|ие|ого|ому|им|ом|ую|их|ими)?|котор\p{L}+|чей|чья|чьё|чье|чью|где|куда|откуда|когда|почему|зачем|отчего|сколько|или)(?![\p{L}\p{Pd}])/iu.test(output);
+    }
+    return false;
+  }
   function finish(rows,width,height,detect,hint="",force=""){
     const dedup=[];
     for(const row of rows){
@@ -157,9 +175,8 @@ const FerryDialogue=(()=>{
     function capitalize(part){
       return part.trim().replace(/\p{Ll}/u,c=>c.toLocaleUpperCase(lang==="und"?"en":lang));
     }
-    // In Korean comics this trailing mark lengthens the spoken ending.
-    // Sentence punctuation helps the on-device model interpret the verb.
-    if(lang==="ko")text=text.replace(/(\p{Script=Hangul})\s*[~～〜:]+(?=\s*$)/u,"$1.");
+    // Sentence punctuation helps the on-device model interpret a lengthened spoken ending.
+    if(lang==="ko"&&contextual!=="ai")text=text.replace(/(\p{Script=Hangul})\s*[~～〜:]+(?=\s*$)/u,"$1.");
     if(contextual)return [capitalize(text)];
     const chunks=text.match(/[^…]+(?:…[!?？！]*)?|…+/gu)||[text],out=[];
     let current="",substantive=false;
@@ -181,5 +198,5 @@ const FerryDialogue=(()=>{
   function visible(region){
     return !!region&&!!normalize(region.text)&&(region.edited||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,finish,visible,promotion,promotionHeader,equivalent,translationUnits};
+  return {coverage,normalize,clean,sensible,finish,visible,promotion,promotionHeader,equivalent,translationUnits,changesKoreanQuestion};
 })();

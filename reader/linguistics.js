@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=31;
+  const recognitionVersion=32;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -394,7 +394,12 @@
           const spot=prospects[shape.group??raw.spot];
           let reading={text:raw.text,box:shape.box,confidence:raw.confidence},recovered=false,uncertain=false;
           if(script==="ko"&&hangul.test(raw.text)){
-            const words=(raw.words||[]).map(w=>({...w,box:locate(w.box)?.box})).filter(w=>w.box);
+            const recognizedWords=(raw.words||[]).map(w=>({...w,box:locate(w.box)?.box})).filter(w=>w.box);
+            const lineHeight=shape.box[3]-shape.box[1];
+            // The OCR can read a sliver of the question mark as an additional consonant.
+            const words=recognizedWords.filter((word,i,all)=>!(word.confidence<.2&&/^[ㄱ-ㅣ]$/u.test(word.text)&&
+              word.box[2]-word.box[0]<.18*lineHeight&&/[.…]+$/u.test(all[i-1]?.text||"")&&/^[!?！？]+$/u.test(all[i+1]?.text||"")));
+            const removedNoise=words.length!==recognizedWords.length;
             const lexical=words.filter(w=>/[\p{L}\p{N}]/u.test(w.text));
             if(lexical.length>1){
               for(const [j,w] of words.entries()){
@@ -407,7 +412,7 @@
                 if(result){Object.assign(w,result,{confidence:.90});recovered=true;}
                 else if((spot||flat)&&w.confidence<.45)uncertain=true;
               }
-              if(recovered){
+              if(recovered||removedNoise){
                 const bounds=words.map(w=>w.box),[a,b,c,d]=shape.box;
                 reading={text:words.map(w=>w.text).join(" "),confidence:Math.min(...lexical.map(w=>w.confidence)),
                   box:[Math.min(a,...bounds.map(w=>w[0])),Math.min(b,...bounds.map(w=>w[1])),Math.max(c,...bounds.map(w=>w[2])),Math.max(d,...bounds.map(w=>w[3]))]};

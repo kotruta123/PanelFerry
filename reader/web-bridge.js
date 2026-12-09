@@ -54,6 +54,10 @@ const FerryWeb=(()=>{
     return origin&&source&&publisher.test(source.hostname)&&(publisher.test(url.hostname)||cdn.test(url.hostname))?
       endpoint("image",{url:url.href,page:source.href}):url.href;
   }
+  function isImportImage(raw){
+    const url=origin&&targetURL(raw);
+    return !!url&&url.origin===origin&&url.pathname==="/v1/image";
+  }
   async function smallBody(response,limit){
     if(Number(response.headers.get("content-length"))>limit)throw Error("This source is too large. Open one chapter or image.");
     if(!response.body)throw Error("The source did not return content.");
@@ -269,5 +273,5 @@ const FerryWeb=(()=>{
     if(payload.op!=="fetch")return {};
     try{return await readSource(url,AbortSignal.timeout(10000));}catch{return {};}
   }
-  return {web,relayAvailable:!!origin,address:(raw,base)=>targetURL(raw,base)?.href||"",media,imageBlob,open,preload:open,stopPreload,catalog,buildRules,snapshot};
+  return {web,relayAvailable:!!origin,address:(raw,base)=>targetURL(raw,base)?.href||"",media,isImportImage,imageBlob,open,preload:open,stopPreload,catalog,buildRules,snapshot};
 })();

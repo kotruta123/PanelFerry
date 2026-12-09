@@ -23,6 +23,12 @@ const FerryFlow=(()=>{
     if(status.complete)return status.failed+status.partial>0?"Review needed":"Ready";
     return status.running?"Preparing chapter":"Paused";
   }
+  function contextRows(items){
+    return items.flatMap(it=>{
+      const lettering=it.type==="image";
+      return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete&&r.text?.trim()).map(r=>({lang:r.lang,text:r.text,lettering}));
+    });
+  }
   async function create(snapshot,scanOptions,events,saved,initialBlobs={}){
     const doc=FerryLanguage.describe(snapshot,scanOptions),token=saved?.token||("chapter-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9));
     if(saved&&saved.recognition!==doc.recognition)saved={...saved,titleDone:false,translatedTitle:"",engines:[]};
@@ -51,15 +57,16 @@ const FerryFlow=(()=>{
       return it.translationIssue||it.ocrReview?"partial":"ready";
     };
     function getStatus(){
-      let ready=0,scanned=0,failed=0,partial=0,panels=0,skipped=0,issue="";
+      let ready=0,scanned=0,failed=0,partial=0,panels=0,skipped=0,issue="",aiIssue="";
       doc.items.forEach((it,i)=>{
         const status=state(i);
         if(status==="ready")ready++;
         if(status==="skipped")skipped++;
         if(status==="partial"){partial++;issue||=it.translationIssue||(it.ocrReview?"Some speech bubbles need another scan.":"");}
+        aiIssue||=it.aiIssue||"";
         if(it.type==="image"){panels++;if(it.ocr!=="pending")scanned++;if(it.ocr==="failed")failed++;}
       });
-      return {ready,scanned,panels,failed,partial,issue,total:doc.items.length-skipped,running,error,complete,target,priority};
+      return {ready,scanned,panels,failed,partial,issue,aiIssue,total:doc.items.length-skipped,running,error,complete,target,priority};
     }
     function flush(){
       clearTimeout(timer);timer=null;if(dirty.size){const rows=[...dirty];dirty.clear();writes=writes.catch(()=>{}).then(()=>FerryData.write("session",rows));}return writes;
@@ -90,12 +97,19 @@ const FerryFlow=(()=>{
       try{
         while(valid(stamp)&&!error){
           const ids=ordered().filter(i=>state(i)==="translate");
+          if(!ids.length&&recognizing)break;
+          const contextAI=options.engine==="ai"||options.contextAI;
           const openingPanel=doc.comic&&!firstArtwork?ids.find(i=>doc.items[i].type==="image"&&doc.items[i].regions?.length):undefined;
           if(doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined)break;
-          const selected=openingPanel!==undefined?[openingPanel]:ids.slice(0,titleDone?8:2)
+          const selected=openingPanel!==undefined&&!contextAI?[openingPanel]:ids.slice(0,contextAI||titleDone?8:2)
             .filter(i=>i>=priority||ids[0]<priority);
+          const first=selected[0]??0,last=selected.at(-1)??0;
+          const lookahead=doc.items.slice(last+1,last+3);
+          if(contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
+            contextRows(selected.map(i=>doc.items[i])).length<8)break;
           const fallback=override||doc.lang;
-          const includeTitle=openingPanel===undefined&&!titleDone&&!!fallback&&fallback!=="und";
+          // Pass the title along so Context AI can retain it while focusing on dialogue.
+          const includeTitle=(openingPanel===undefined||contextAI)&&!titleDone&&!!fallback&&fallback!=="und";
           const emptyImages=selected.filter(i=>doc.items[i].type==="image"&&!doc.items[i].regions.length);
           if(emptyImages.length){emptyImages.forEach(i=>{doc.items[i].outputTarget=target;changed(i);});continue;}
           if(!selected.length&&(!includeTitle||!fallback||fallback==="und")){
@@ -103,13 +117,8 @@ const FerryFlow=(()=>{
             titleDone=true;doc.translatedTitle=doc.translatedTitle||doc.title;break;
           }
           const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
-          const first=selected[0]??0,last=selected.at(-1)??0;
-          const contextRows=items=>items.flatMap(it=>{
-            const lettering=it.type==="image";
-            return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete).map(r=>({lang:r.lang,text:r.text,lettering}));
-          });
           const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-2),first)),
-            after:contextRows(doc.items.slice(last+1,last+3))};
+            after:contextRows(lookahead)};
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{if(valid(stamp))events.phase?.(p,d,t);},events.packs,()=>valid(stamp),{...options,neighbors});
           if(!valid(stamp))return;
           if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}
@@ -117,19 +126,21 @@ const FerryFlow=(()=>{
           doc.engine=[...engines].join(" · ")||"Original language";doc.target=target;
           selected.forEach((i,j)=>{
             const dest=doc.items[i],out=result.items[j];dest.outputTarget=target;
-            if(dest.type==="text"){dest.translated=out.translated;dest.translationIssue=out.translationIssue||"";}
+            if(dest.type==="text"){dest.translated=out.translated;dest.translationIssue=out.translationIssue||"";dest.translationProvider=out.translationProvider;}
             else{
               dest.regions=out.regions.map((r,k)=>dest.regions[k]?.edited?dest.regions[k]:r);
               dest.translationIssue=dest.regions.find(r=>r.translationIssue)?.translationIssue||"";
               firstArtwork||=dest.regions.some(r=>r.translated&&!r.translationIssue);
-            }changed(i);
+            }
+            dest.aiIssue=dest.type==="text"?out.aiIssue||"":dest.regions.find(r=>r.aiIssue)?.aiIssue||"";
+            changed(i);
           });
           await new Promise(ok=>setTimeout(ok,0));
         }
       }catch(e){if(valid(stamp)){error=e.message;events.status?.();}}
       finally{if(pass===stamp){translating=false;events.status?.();
         if(valid(stamp)&&!error&&titleDone&&!recognizing&&doc.items.every((_,i)=>["ready","failed","partial","skipped"].includes(state(i)))){
-          complete=true;events.status?.();await flush();if(valid(stamp))await events.finished?.();
+          complete=true;doc.aiIssue=getStatus().aiIssue;events.status?.();await flush();if(valid(stamp))await events.finished?.();
         }
       }}
     }
@@ -140,7 +151,18 @@ const FerryFlow=(()=>{
     }
     function pause(){running=false;pass++;recognizing=false;translating=false;scanCancel?.();scanCancel=null;FerryDevice.cancel();flush();events.status?.();}
     function select(to,source,settings){
-      if(target&&(to!==target||source!==override||JSON.stringify(settings)!==JSON.stringify(options))){pause();for(const [i,it] of doc.items.entries()){delete it.outputTarget;delete it.translated;delete it.translationIssue;for(const r of it.regions||[]){delete r.translated;delete r.edited;delete r.translationIssue;}saveItem(i);}titleDone=false;firstArtwork=false;engines.clear();doc.translatedTitle="";}
+      if(target&&(to!==target||source!==override||JSON.stringify(settings)!==JSON.stringify(options))){
+        pause();
+        for(const [i,it] of doc.items.entries()){
+          delete it.outputTarget;delete it.translated;delete it.translationIssue;delete it.translationProvider;delete it.aiIssue;
+          for(const r of it.regions||[]){
+            if(r.edited&&target===to)continue;
+            delete r.translated;delete r.edited;delete r.translationIssue;delete r.translationProvider;delete r.aiIssue;
+          }
+          changed(i);
+        }
+        titleDone=false;firstArtwork=false;engines.clear();doc.translatedTitle="";doc.aiIssue="";
+      }
       target=to;doc.target=to;doc.sourceOverride=source;options=settings;override=source;complete=false;start();
     }
     function rememberCorrections(i){
@@ -154,14 +176,17 @@ const FerryFlow=(()=>{
     }
     function retry(i){
       if(doc.items[i]?.type!=="image")return;
-      pause();resetPanel(i);priority=i;complete=false;start();
+      pause();
+      if(complete)doc.items.forEach((_,index)=>saveItem(index));
+      resetPanel(i);priority=i;complete=false;start();
     }
     function retryRemaining(){
       if(disposed)return;
       pause();
       for(const [i,it] of doc.items.entries()){
         if(it.ocr==="failed"||it.ocrReview)resetPanel(i);
-        else if(it.translationIssue){delete it.outputTarget;changed(i);}
+        else if(it.translationIssue||it.aiIssue){delete it.outputTarget;changed(i);}
+        else if(complete)saveItem(i);
       }
       complete=false;start();
     }

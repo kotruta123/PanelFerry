@@ -147,7 +147,8 @@ env.fetch=async(url,options)=>{
   const payload=JSON.parse(options.body);aiRequests.push(payload);
   assert.deepEqual(Object.keys(payload).sort(),["context","dialogue","from","texts","to"]);
   if(payload.texts.some(text=>text.includes("한도")))return {ok:false,status:429,json:async()=>({error:"Daily allowance reached."})};
-  return {ok:true,status:200,json:async()=>({texts:payload.texts.map(()=>payload.to==="ru"?"С-Сыль-а… ты пришла…?":"S-Seul-a… you’re here…?")})};
+  return {ok:true,status:200,json:async()=>({texts:payload.texts.map(text=>text.startsWith("뭘")?
+    "Ты что-то спрятала?":payload.to==="ru"?"С-Сыль-а… ты пришла…?":"S-Seul-a… you’re here…?")})};
 };
 vm.runInContext(fs.readFileSync(new URL("cloud-ai.js",root),"utf8"),context);
 const aiFixture={lang:"en",url:"https://chapter.example/",items:[{type:"image",regions:[{text:whole,lang:"ko"}]}]};
@@ -157,27 +158,43 @@ const automatic=()=>env.FerryDevice.translate(aiFixture,"en","",()=>{},()=>true,
 const aiEdition=await automatic();
 assert.equal(aiEdition.engine,"Context AI");
 assert.equal(aiEdition.items[0].regions[0].translated,"S-Seul-a… you’re here…?");
+assert.equal(aiEdition.items[0].regions[0].translationProvider,"Context AI");
 assert.equal(aiRequests.length,1);
 assert.equal(aiRequests[0].dialogue,true);
 assert.ok(aiRequests[0].context.length<=1600);
 assert.match(aiRequests[0].context,/친구가 문을 열었다\.\n스, 슬아\.\.\. 왔어\.\.\.\?\n두 사람이 고개를 돌렸다\./u);
 assert.doesNotMatch(aiRequests[0].context,/페이지 제목|먼 장면/u);
-await automatic();
+assert.equal((await automatic()).engine,"Context AI");
 assert.equal(aiRequests.length,1,"Automatic Context AI reuses matches for identical text and context.");
 const aiRussian=await run(aiFixture,"ai","ru");
 assert.equal(aiRussian.items[0].regions[0].translated,"С-Сыль-а… ты пришла…?");
+const question="뭘 숨긴 거야?";
+const aiQuestionPage={lang:"ko",items:[{type:"image",regions:[{text:question,lang:"ko"}]}]};
+const ambiguous=await run(aiQuestionPage,"ai","ru");
+assert.equal(ambiguous.items[0].regions[0].translated,question,"A yes/no response to this open question needs review.");
+assert.match(ambiguous.items[0].regions[0].translationIssue,/usable translation/u);
+let localRequests=0;
 env.PanelHost.compact=raw=>{
+  localRequests++;
   const payload=JSON.parse(raw);
   env.panelDeviceReply({id:payload.id,texts:payload.texts.map(()=>"The device translated this.")});
 };
 const fallbackFixture={lang:"ko",items:[{type:"image",regions:[{text:"오늘 한도를 다 썼어.",lang:"ko"}]}]};
-const localEdition=await run(fallbackFixture,"ai","en");
+const strictEdition=await run(fallbackFixture,"ai","en");
+assert.equal(strictEdition.items[0].regions[0].translated,"오늘 한도를 다 썼어.");
+assert.equal(strictEdition.items[0].regions[0].translationIssue,"Daily allowance reached.");
+assert.equal(localRequests,0,"Explicit Context AI cannot quietly substitute the local model.");
+const localEdition=await env.FerryDevice.translate(fallbackFixture,"en","",()=>{},()=>true,()=>true,{engine:"device",contextAI:true});
 assert.match(localEdition.engine,/On-device/u);
 assert.equal(localEdition.items[0].regions[0].translated,"The device translated this.");
-assert.equal(aiRequests.length,3);
+assert.equal(localEdition.items[0].regions[0].translationProvider,"On-device translation");
+assert.equal(localEdition.aiIssue,"Daily allowance reached.");
+assert.equal(aiRequests.length,4);
 signedIn=false;
-await run({lang:"ko",items:[{type:"text",lang:"ko",text:"손님 모드"}]},"ai","en");
-assert.equal(aiRequests.length,3,"A guest cannot submit text to Context AI.");
+const guest=await run({lang:"ko",items:[{type:"text",lang:"ko",text:"손님 모드"}]},"ai","en");
+assert.match(guest.aiIssue,/verified account/u);
+assert.equal(guest.items[0].translated,"손님 모드");
+assert.equal(aiRequests.length,4,"A guest cannot submit text to Context AI.");
 console.log("Context AI passed authenticated opt-in, scoped neighboring context, EN/RU output, isolated caching and quota fallback with a mocked endpoint.");
 
 const f=vm.runInContext("FerryLettering",context),W=60,H=24;
