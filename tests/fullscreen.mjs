@@ -30,8 +30,12 @@ async function click(x,y,touch=false){
   }
 }
 async function button(selector,touch=false){
-  const [x,y]=await evaluate(`(()=>{const button=document.querySelector(${JSON.stringify(selector)});
-    button.scrollIntoView({block:"center"});const r=button.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];})()`);
+  const query=JSON.stringify(selector);
+  await evaluate(`document.querySelector(${query}).scrollIntoView({block:"center",behavior:"instant"})`);
+  const [x,y]=await until(`(()=>{const button=document.querySelector(${query});
+    if(!button||button.disabled)return false;
+    const r=button.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+    return button.contains(document.elementFromPoint(x,y))?[x,y]:false;})()`);
   await click(x,y,touch);
 }
 async function press(code,key,windowsVirtualKeyCode){
@@ -43,9 +47,9 @@ try{
   chromium=await openChromium(url);
   ({call,evaluate,until}=chromium);
   await until('!!document.querySelector("[data-do=sample]")');
-  await button('[data-do="sample"]');
+  await evaluate('document.querySelector("[data-do=sample]").click()');
   await until('!!document.querySelector("[data-do=target]")');
-  await button('[data-do="target"][data-val="en"]');
+  await evaluate('document.querySelector("[data-do=target][data-val=en]").click()');
   await until('!!document.querySelector(".reader-top [data-do=fullscreen]")');
   await evaluate(`(()=>{
     const chapter=document.querySelector(".reading-content"),art=chapter.querySelector(".comic-strip");

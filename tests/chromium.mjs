@@ -47,7 +47,7 @@ export async function openChromium(url){
         clearTimeout(timer);pending.delete(id);
         if(message.error)reject(Error(message.error.message));else resolve(message.result);
       });
-      browser.stdio[3].write(JSON.stringify({id,method,params,sessionId})+"\0");
+      browser.stdio[3].write(JSON.stringify({id,method,params,sessionId:sessionId??undefined})+"\0");
     });
   }
   async function evaluate(expression){
@@ -55,8 +55,9 @@ export async function openChromium(url){
     assert.ok(!result.exceptionDetails,result.exceptionDetails?.exception?.description||result.exceptionDetails?.text);
     return result.result.value;
   }
-  async function until(expression){
-    for(let i=0;i<160;i++){
+  async function until(expression,timeout=8000){
+    const deadline=Date.now()+timeout;
+    while(Date.now()<deadline){
       const result=await evaluate(expression);
       if(result)return result;
       await new Promise(resolve=>setTimeout(resolve,50));
@@ -66,6 +67,7 @@ export async function openChromium(url){
   try{
     const {targetId}=await call("Target.createTarget",{url:"about:blank"});
     ({sessionId:session}=await call("Target.attachToTarget",{targetId,flatten:true}));
+    await call("Target.activateTarget",{targetId},null);
     await call("Page.navigate",{url});
     return {call,evaluate,until,close};
   }catch(error){
