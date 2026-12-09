@@ -91,7 +91,7 @@
     flush();
     let next = document.querySelector("a[rel~=next],link[rel~=next]");
     if (!next) {
-      const labels = new Set(["next chapter", "next page", "следующая глава", "следующая страница", "次の話", "次のページ", "次へ", "다음 화", "다음화", "다음 페이지", "下一話", "下一话", "下一章"]);
+      const labels = new Set(["next", "next chapter", "next page", "следующая глава", "следующая страница", "次の話", "次のページ", "次へ", "다음 화", "다음화", "다음 페이지", "下一話", "下一话", "下一章"]);
       next = Array.from(document.querySelectorAll("a[href]")).find(a => labels.has((a.getAttribute("aria-label") || a.title || a.textContent ||
       "").trim().toLowerCase().replace(/^[ ›»→➜]+|[ ›»→➜]+$/g, "")));
     }

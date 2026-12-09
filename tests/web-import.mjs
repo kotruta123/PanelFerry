@@ -18,13 +18,13 @@ if(!chrome){
 const reader=new URL("../reader/",import.meta.url);
 const line="스, 슬아… 왔어…?";
 const chapter=`<!doctype html><html lang="ko"><head><title>Illustrated chapter</title>
-<link rel="next" href="next.html"><script src="/unexpected.js"></script></head>
+<script src="/unexpected.js"></script></head>
 <body><nav>Menu</nav><article><p>${line}</p><figure><img src="/tracker.gif" data-src="art.png" width="240" height="930"><figcaption>Caption</figcaption></figure>
 <div class="ad-container"><p>Sponsor copy</p><img src="/ad.png"></div><iframe src="/frame.html"></iframe>
 <div class="toast-card" style="position: fixed"><p>Join InstaCams / Cam to Cam now!</p></div>
 <p>Keep this dialogue about advertisements.</p><img src="https://cdn.ads.example/promo.png">
 <img src="https://cdn.ads.example/a/allowed.png" width="250" height="300">
-<p>End of chapter</p></article></body></html>`;
+<p>End of chapter</p><a href="next.html" aria-label="NEXT"></a></article></body></html>`;
 const fixture=`<!doctype html><meta charset="UTF-8"><script src="/web-bridge.js"></script><script>
 (async()=>{
   function check(ok,label){if(!ok)throw Error(label);}

@@ -13,7 +13,7 @@ const FerryWeb=(()=>{
   const overlays="[role=dialog],[class*='toast' i],[class*='popup' i],[class*='push-notification' i],[style*='fixed' i]";
   const storySelector=".reading-content,.read-content,#chapter-images,#comic_view_area,#toonLayer,.wt_viewer,.viewer_img,.chapter-content,.reader-area,.comic-reader";
   const block=new Set("ADDRESS ARTICLE ASIDE BLOCKQUOTE CAPTION DD DIV DL DT FIGCAPTION FIGURE FOOTER H1 H2 H3 H4 H5 H6 HEADER LI MAIN NAV OL P PRE SECTION TABLE TD TH TR UL BR".split(" "));
-  const chapterNext=/^(?:next chapter|next page|следующая глава|следующая страница|次の話|次のページ|次へ|다음 화|다음화|다음 페이지|下一話|下一话|下一章)$/iu;
+  const chapterNext=/^(?:next|next chapter|next page|следующая глава|следующая страница|次の話|次のページ|次へ|다음 화|다음화|다음 페이지|下一話|下一话|下一章)$/iu;
 
   function targetURL(raw,base){
     if(typeof raw!=="string"||!raw.trim()||raw.length>3000)return null;
