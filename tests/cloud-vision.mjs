@@ -31,12 +31,13 @@ try{
   await evaluate(`(()=>{
     const original="서둘러. 마지막 배가 곧 출발한대!";
     const box=[.214,.111,.572,.142];
-    window.visionTest={requests:[],fail:false};
+    window.visionTest={requests:[],fail:false,needsReview:false};
     FerryAccount.profile=()=>({verified:true,email:"reader@example.com"});
     FerryAccount.relayToken=async()=>"fixture-token";
     FerryLanguage.analyze=async(_snapshot,_progress,_active,_device,_options,hooks)=>{
       for(const [index,item] of hooks.page.items.entries()){
-        Object.assign(item,{ocr:"ready",regions:[{text:original,lang:"ko",confidence:.95,cropped:true,box,ink:[box]}]});
+        Object.assign(item,{ocr:"ready",ocrReview:visionTest.needsReview,
+          regions:[{text:original,lang:"ko",confidence:.95,cropped:true,box,ink:[box]}]});
         hooks.ready(index);
       }
       return hooks.page;
@@ -70,6 +71,7 @@ try{
     await until('!!document.querySelector("#openform")');
     await evaluate(`document.querySelector("#link").value=${JSON.stringify(base+"fixture.png?run="+id)};
       document.querySelector("#openform").requestSubmit()`);
+    await until('document.querySelector("#dialogueCount")?.textContent==="1 dialogue line"');
     await click('[data-do="target"][data-val="en"]');
     const expected=JSON.stringify(translation);
     await until('(()=>{const info=document.querySelector("#liveInfo");return info&&(info.hidden||info.querySelector("strong").textContent.includes("1 of 1 sections processed"));})()');
@@ -87,6 +89,10 @@ try{
   await until('document.querySelector("#modal").textContent.includes("Cloudflare")');
   assert.equal(await evaluate("visionTest.requests.length"),0,"opening the consent dialog must not submit an image");
   await click('[data-do="cloudVisionConfirm"]');
+  await read("already-scanned",fallback);
+  assert.equal(await evaluate("visionTest.requests.length"),0,"A complete local scan preserves the free cloud quota");
+  await click('[data-do="close"]');
+  await evaluate("visionTest.needsReview=true");
   await read("vision","Hurry! They say the last boat is leaving soon!");
   const requests=await evaluate("visionTest.requests");
   assert.equal(requests.length,1);

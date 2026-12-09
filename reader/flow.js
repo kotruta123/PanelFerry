@@ -52,6 +52,7 @@ const FerryFlow=(()=>{
     const needsVision=i=>{
       const item=doc.items[i];
       return artworkEdition&&!!target&&options.cloudVision===true&&item.type==="image"&&!item.promotion&&item.ocr!=="pending"&&
+        (item.ocr==="failed"||item.ocrReview||item.regions?.some(region=>region.incomplete))&&
         !visionAttempts.has(i)&&Date.now()>=visionPausedUntil&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
     };
     const state=i=>{
@@ -119,7 +120,7 @@ const FerryFlow=(()=>{
           for(const {lang} of output.regions)if(lang&&lang!=="und"&&doc.artLanguages&&!doc.artLanguages.includes(lang))doc.artLanguages.push(lang);
           changed(i);
         };
-        const result=await FerryCloudAI.recover(blob,{from:FerryLanguage.base(scanOptions.artLanguage),to:target,
+        const result=await FerryCloudAI.recover(blob,{from:FerryLanguage.base(scanOptions.artLanguage||item.hint),to:target,
           context,regions:item.regions||[],trim:item.promotionTop||0},controller.signal,showTile);
         if(!valid(stamp))return;
         if(result.error){

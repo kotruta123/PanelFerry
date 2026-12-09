@@ -18,8 +18,8 @@ def main():
     cli.add_argument("bundle",type=Path)
     cli.add_argument("--build-tools",type=Path,required=True)
     cli.add_argument("--bundletool",type=Path,required=True)
-    cli.add_argument("--version",default="2.10.4")
-    cli.add_argument("--build",type=int,default=18)
+    cli.add_argument("--version",default="2.10.5")
+    cli.add_argument("--build",type=int,default=19)
     cli.add_argument("--signer",default=SIGNER,help="Expected SHA-256 of the authorized APK signing certificate")
     args=cli.parse_args()
     windows=os.name=="nt"

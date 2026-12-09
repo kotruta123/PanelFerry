@@ -34,6 +34,23 @@ assert.ok(spots.some(spot=>spot.rect[0]<=36&&spot.rect[1]<=23&&spot.rows>=1));
 for(let y=23;y<H-1;y++)paint(61,y,[56,14,12]);
 paint(61,H-1,[56,14,12]);
 assert.equal(art.repair(pixels,W,H,[[30,19,84,40]]),null,"The outline must remain when it runs into the dialogue.");
+const shaded=new Uint8ClampedArray(W*H*4);
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const blue=225-Math.floor(y*.9)+(y<35?16:0);
+  shaded.set([blue-16,blue-9,blue,255],(y*W+x)*4);
+}
+const shading=shaded.slice();
+for(let y=23;y<58;y++)for(let x=35;x<112;x++){
+  if(y>38&&y<45||x%13>5)continue;
+  shaded.set(x%13===0?[251,252,253,255]:[14,19,25,255],(y*W+x)*4);
+}
+const gradientRepair=art.repair(shaded,W,H,[[30,21,87,20],[30,43,87,18]]);
+assert.ok(gradientRepair,"Outlined lettering can be replaced inside a translucent shaded bubble.");
+assert.equal(gradientRepair.flat,false,"A varying background cannot use a solid-color fallback.");
+for(const i of [(26*W+39)*4,(46*W+40)*4])assert.deepEqual(gradientRepair.rgba.slice(i,i+4),shading.slice(i,i+4));
+assert.equal(gradientRepair.rgba[(35*W+20)*4+3],0,"The artwork outside the text is preserved.");
+for(let y=10;y<70;y++)shaded.set([27,34,40,255],(y*W+16)*4);
+assert.equal(art.repair(shaded,W,H,[[30,21,87,20],[30,43,87,18]]),null,"Artwork crossing the repair area prevents replacement.");
 for(const text of ["q","4","On","of","rrrrrr"])assert.equal(dialog.sensible(text,0.98,false),false);
 assert.equal(dialog.sensible("Yes!",.93,false),true);
 const rows=[
@@ -126,6 +143,8 @@ assert.equal(art.inspect(img,missed,[detectedFirst,missed]),null,"A separately d
 assert.ok(art.inspect(img,korean[0],korean),"A complete reread can safely replace both lines.");
 const incomplete={...korean[0],incomplete:true};
 assert.equal(art.inspect(img,incomplete,[incomplete]),null);
+assert.equal(art.overlay(img,incomplete,[incomplete]),null,"A partial reading cannot paint a colored rectangle over the original.");
+assert.equal(art.overlay(null,korean[0],korean),null,"A publisher fallback requires verified image pixels.");
 const updated=artwork.slice();artwork.fill(255);img.src="replacement.png";
 assert.equal(art.inspect(img,korean[0],korean),null,"Changing the decoded image invalidates the old repair.");
 artwork.set(updated);
@@ -139,7 +158,7 @@ const recognition={data:{blocks:[{paragraphs:[{lines:[{text:"스, 슬아…",con
 }}]}]}]}};
 const settings={artLanguage:"ko"};
 const page={local:true,url:"https://fixture.invalid/chapter/7",lang:"en",items:[{type:"image",localImage:"balloon"}]};
-let tookPortable=0,nativeCalls=0;
+let tookPortable=0,nativeCalls=0,portableReading=recognition;
 const indexedDB={open(){
   const request={result:{createObjectStore(){},transaction(){
     const transaction={objectStore:()=>({get:()=>({result:undefined}),put:()=>({result:undefined})})};
@@ -160,7 +179,7 @@ const scanEnv=vm.createContext({TextEncoder,URL,AbortController,crypto:globalThi
   Tesseract:{createWorker:async()=>({
     setParameters:async()=>{},recognize:async(_,options)=>{
       tookPortable++;
-      return options.tessedit_pageseg_mode==="7"?{data:{blocks:[]}}:recognition;
+      return ["7","11"].includes(options.tessedit_pageseg_mode)?{data:{blocks:[]}}:portableReading;
     },terminate(){}
   })}
 });
@@ -183,6 +202,21 @@ const missedBoth=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{nativ
   settings,{localBlob:()=>sourceBlob});
 assert.ok(missedBoth.items[0].ocrReview,"An empty native result cannot certify a panel with unrecognized multiline lettering.");
 assert.equal(missedBoth.items[0].regions[0].text,"스, 슬아…");
+
+const retainedArtwork=artwork.slice();
+portableReading={data:{blocks:[]}};
+for(let i=0;i<artwork.length;i+=4)artwork.set([156,168,185,255],i);
+for(let i=0;i<8;i++)mark(240+i*28,140,14,21);
+const tinted=panels.spots(artwork,width,height,false,true);
+assert.ok(tinted.some(spot=>spot.soft&&spot.rows===1&&spot.letters===8),"Gray-blue bubbles get a targeted OCR crop.");
+const missedSingle=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{},
+  settings,{localBlob:()=>sourceBlob});
+assert.equal(missedSingle.items[0].regions.length,0);
+assert.equal(missedSingle.items[0].ocrReview,true,"A strongly detected single line with no transcription needs a reread.");
+for(let i=0;i<artwork.length;i+=4)artwork.set([156,168,185,255],i);
+const blank=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{},settings,{localBlob:()=>sourceBlob});
+assert.equal(blank.items[0].ocrReview,false,"Flat gray-blue artwork does not trigger OCR review.");
+artwork.set(retainedArtwork);portableReading=recognition;
 
 const fallbackModels=[],createWorker=scanEnv.Tesseract.createWorker;
 let automaticScript="ja";
@@ -251,6 +285,18 @@ if(chrome){
       window.FerryImports={validKey:()=>true};
       (async()=>{
         const files=await Promise.all([1,2].map(i=>fetch("korean-panel-"+i+".png").then(r=>r.blob())));
+        const bitmap=await createImageBitmap(files[0]),canvas=document.createElement("canvas");
+        canvas.width=bitmap.width;canvas.height=bitmap.height;
+        const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.drawImage(bitmap,0,0);bitmap.close();
+        const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+        for(let y=0;y<canvas.height;y++)for(let x=0;x<canvas.width;x++){
+          const i=(y*canvas.width+x)*4;
+          if(Math.min(pixels.data[i],pixels.data[i+1],pixels.data[i+2])<230)continue;
+          const shade=Math.max(143,203-y*.18);
+          pixels.data.set([shade,shade+7,shade+17,255],i);
+        }
+        ctx.putImageData(pixels,0,0);
+        files.push(await new Promise(resolve=>canvas.toBlob(resolve)));
         const snapshot={title:"Fixture",local:true,lang:"ko",url:location.origin+"/chapter/1",
           items:files.map((_,i)=>({type:"image",localImage:String(i)}))};
         const scanned=await FerryLanguage.analyze(snapshot,()=>{},()=>true,{}, {artLanguage:"ko"}, {
@@ -261,14 +307,17 @@ if(chrome){
     }`);
     const result=await browser.until("window.fixtureResult",60000);
     assert.ok(!result.error,result.error);
-    const [first,second]=result;
+    const [first,second,gradient]=result;
     assert.equal(first.ocr,"ready");
     assert.equal(first.ocrReview,false);
     assert.deepEqual(first.regions.map(region=>region.text),["스, 슬아… 왔어…?"]);
     assert.equal(second.ocr,"ready");
     assert.equal(second.ocrReview,false);
     assert.equal(second.regions.map(region=>region.text).join(" ").replace(/[^가-힣]/gu,""),"서둘러마지막배가곧출발한대");
-    console.log("Chromium and bundled Korean OCR recovered both printed lines of the fixture, including the question and name.");
+    assert.equal(gradient.ocr,"ready");
+    assert.equal(gradient.ocrReview,false);
+    assert.deepEqual(gradient.regions.map(region=>region.text.replace(/[^가-힣]/gu,"")),["스슬아왔어"]);
+    console.log("Chromium and bundled Korean OCR recovered both printed lines in the original and gray-blue fixture.");
   }finally{
     await browser?.close();
     await new Promise(resolve=>server.close(resolve));

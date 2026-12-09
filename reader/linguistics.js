@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=32;
+  const recognitionVersion=33;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -254,12 +254,24 @@
       }
       ctx.putImageData(data,0,0);return c;
     }
+    function stitchHangulWords(words,lineHeight){
+      const singles=words.filter(word=>/^[가-힣]$/u.test(word.text)).length;
+      const tight=lineHeight*(singles>=4&&singles>=words.length*.65?.30:.20);
+      return words.map((word,i)=>{
+        if(!i)return word.text;
+        const previous=words[i-1];
+        const gap=word.box[0]-previous.box[2];
+        const insideWord=/[가-힣]$/u.test(previous.text)&&/^[가-힣]/u.test(word.text)&&gap<=tight;
+        return (insideWord?"":" ")+word.text;
+      }).join("");
+    }
     async function recognize(img,language,vertical=false,detailed=false,portable=false){
       const width=img.naturalWidth,height=img.naturalHeight;
       const wanted=detailed?1170:840,scale=Math.min(detailed?1.85:1.55,(detailed?1580:1500)/width,Math.max(1,wanted/width));
-      const out=[],unread=[],evidence=[],maxHeight=Math.max(160,Math.floor(1510/scale)),overlap=Math.min(118,Math.floor(maxHeight*.16));
-      let lastTile=-1,nativeError=portable,usedNative=false;
       const script=["ja","ko","zh","hi"].includes(language)?language:"latin";
+      const out=[],unread=[],evidence=[],maxHeight=Math.max(160,Math.floor(1510/scale));
+      const overlap=script==="ko"?Math.min(250,Math.floor(maxHeight*.23)):Math.min(118,Math.floor(maxHeight*.16));
+      let lastTile=-1,nativeError=portable,usedNative=false;
       for(let y=0;y<height;y+=maxHeight-overlap){
         check();
         const h=Math.min(height-y,maxHeight),canvas=document.createElement("canvas");
@@ -276,7 +288,9 @@
         for(const spot of prospects){
           // A partial tile at the panel edge may have a better reading in its overlap.
           if(spot.rect[1]<=2&&y>0||spot.rect[1]+spot.rect[3]>=H-2&&y+h<height)continue;
-          evidence.push(spot.lines.map(normalized));
+          const lines=spot.lines.map(normalized);
+          evidence.push(lines);
+          if(script==="ko"&&spot.rows===1&&spot.letters>=6&&spot.lines[0][2]>=3*spot.lines[0][3])unread.push(lines[0]);
         }
         const packed=prospects.length&&!flat?FerryPanels.sheet(pixels,W,H,prospects,true):null;
         const ws=packed?.mapping?packed:null;
@@ -354,24 +368,62 @@
           const r=await timed(candidate.recognize(raster.bytes,{}, {text:true,blocks:true}),90000,"Image recognition timed out.");check();
           raws=readLines(r);
           if(mapping&&script==="ko"){
+            const credible=row=>row.confidence>=.68&&usefulHangul(row,false);
             const retries=[];
             for(const [i,spot] of prospects.entries()){
-              const recognized=raws.filter(row=>row.confidence>=.46&&hangul.test(row.text))
+              const recognized=raws.filter(row=>row.confidence>=.68&&hangul.test(row.text))
                 .map(row=>FerryPanels.locate(row.box,mapping)).filter(shape=>shape?.group===i)
                 .map(({box:[x,y,r,b]})=>[x,y,r-x,b-y]);
               const missing=FerryPanels.missingLines(spot.lines,recognized);
-              if(missing.length<spot.lines.length)for(const line of missing)retries.push({line,inverted:spot.inverted,i});
+              const partial=missing.length<spot.lines.length;
+              if(missing.length&&spot.soft&&spot.rows===2&&spot.letters<=6){
+                const [[a,b,w1,h1],[c,d,w2,h2]]=spot.lines;
+                const shared=Math.min(a+w1,c+w2)-Math.max(a,c);
+                if(d-b-h1<=.32*Math.max(h1,h2)&&shared>=.75*Math.min(w1,w2)){
+                  // A short syllable can have a separate lower row of disconnected strokes.
+                  const left=Math.min(a,c);
+                  retries.push({line:[left,b,Math.max(a+w1,c+w2)-left,d+h2-b],
+                    inverted:false,soft:true,i,partial:true,letters:spot.letters,join:true});
+                }
+              }
+              for(const line of missing)retries.push({line,inverted:spot.inverted,soft:spot.soft,i,partial,letters:spot.letters});
             }
-            for(const {line:[x,y,w,h],inverted,i} of retries.slice(0,4)){
+            retries.sort((a,b)=>Number(b.partial)-Number(a.partial)||b.letters-a.letters);
+            const joined=new Set();
+            for(const {line:[x,y,w,h],inverted,soft,i,join} of retries.slice(0,6)){
+              if(joined.has(i))continue;
               const pad=Math.min(16,Math.max(5,Math.round(h*.22)));
-              const left=Math.max(0,x-pad),top=Math.max(0,y-pad);
-              const rect=[left,top,Math.min(W,x+w+pad)-left,Math.min(H,y+h+pad)-top];
-              const cut=FerryPanels.sheet(pixels,W,H,[{rect,inverted}],true);
+              const padX=soft?Math.min(24,Math.max(8,Math.round(h*.46))):pad;
+              const left=Math.max(0,x-padX),top=Math.max(0,y-pad);
+              const rect=[left,top,Math.min(W,x+w+padX)-left,Math.min(H,y+h+pad)-top];
+              const cut=FerryPanels.sheet(pixels,W,H,[{rect,inverted,soft}],true);
               if(!cut.mapping)continue;
               const retry=await timed(candidate.recognize(cut.bytes,{tessedit_pageseg_mode:"7"},{text:true,blocks:true}),
                 12000,"Speech line recognition timed out.").catch(()=>null);check();
-              raws.push(...readLines(retry).filter(row=>row.confidence>=.42&&hangul.test(row.text))
-                .map(row=>({...row,cropMapping:cut.mapping,spot:i})));
+              const lines=readLines(retry).filter(row=>row.confidence>=.42&&hangul.test(row.text));
+              if(join){
+                const full=lines.find(row=>{
+                  const shape=FerryPanels.locate(row.box,cut.mapping);
+                  if(!shape||row.confidence<.76||!usefulHangul(row,false))return false;
+                  const [a,b,r,d]=shape.box;
+                  return !FerryPanels.missingLines(prospects[i].lines,[[a,b,r-a,d-b]]).length;
+                });
+                if(full){
+                  joined.add(i);
+                  raws=raws.filter(row=>row.spot!==i&&FerryPanels.locate(row.box,mapping)?.group!==i);
+                  raws.push({...full,cropMapping:cut.mapping,spot:i});
+                }
+              }else raws.push(...lines.map(row=>({...row,cropMapping:cut.mapping,spot:i})));
+            }
+            if(detailed||!raws.some(credible)){
+              // A crop can exclude dialogue when its background blends into the artwork.
+              const whole=FerryRaster.pack(pixels,W,H);
+              if(whole){
+                const result=await timed(candidate.recognize(whole.bytes,{tessedit_pageseg_mode:"11"},{text:true,blocks:true}),
+                  18000,"Panel reread timed out.").catch(()=>null);check();
+                raws.push(...readLines(result).filter(row=>credible(row)&&FerryDialogue.sensible(row.text,row.confidence))
+                  .map(row=>({...row,sourceRaster:whole})));
+              }
             }
           }
           incoming="wasm";
@@ -379,19 +431,30 @@
         const tile=++lastTile,decoded=[];
         for(const raw of raws){
           if(!raw.box||!raw.text)continue;
-          const fromSheet=incoming==="wasm"?!!mapping:!!raw.sheet;
+          const fromSheet=incoming==="wasm"?!!mapping&&!raw.sourceRaster:!!raw.sheet;
           function locate(bounds){
             const [l,t,r,b]=bounds;
             if(fromSheet&&incoming==="wasm"){
               const mapped=FerryPanels.locate(bounds,raw.cropMapping||mapping);
               return mapped&&raw.cropMapping?{...mapped,group:raw.spot}:mapped;
             }
-            if(incoming==="wasm")return {box:[l,raster.sourceY(t),r,raster.sourceY(b)]};
+            if(incoming==="wasm"){
+              const whole=raw.sourceRaster||raster;
+              return {box:[l,whole.sourceY(t),r,whole.sourceY(b)]};
+            }
             const w=fromSheet?ws.width:W,h=fromSheet?ws.height:H;
             return FerryPanels.locate([l*w,t*h,(l+r)*w,(t+b)*h],fromSheet?mapping:null);
           }
           const shape=locate(raw.box);if(!shape)continue;
           const spot=prospects[shape.group??raw.spot];
+          if(spot&&script==="ko"&&incoming==="wasm"){
+            const [,top,,cropHeight]=spot.rect,bottom=top+cropHeight,shared=overlap*H/h;
+            // Prefer a complete reread when a crop is cut by an internal scan boundary.
+            const clipped=y>0&&top<=2&&bottom<=shared||y+h<height&&bottom>=H-2&&top>=H-shared;
+            const recoveredLine=raw.cropMapping&&raw.confidence>=.84&&usefulHangul(raw,true)&&
+              /^[\p{Script=Hangul}\p{P}\s]+$/u.test(raw.text);
+            if(clipped&&!recoveredLine)continue;
+          }
           let reading={text:raw.text,box:shape.box,confidence:raw.confidence},recovered=false,uncertain=false;
           if(script==="ko"&&hangul.test(raw.text)){
             const recognizedWords=(raw.words||[]).map(w=>({...w,box:locate(w.box)?.box})).filter(w=>w.box);
@@ -412,9 +475,10 @@
                 if(result){Object.assign(w,result,{confidence:.90});recovered=true;}
                 else if((spot||flat)&&w.confidence<.45)uncertain=true;
               }
-              if(recovered||removedNoise){
+              const spaced=stitchHangulWords(words,lineHeight);
+              if(recovered||removedNoise||spaced!==words.map(w=>w.text).join(" ")){
                 const bounds=words.map(w=>w.box),[a,b,c,d]=shape.box;
-                reading={text:words.map(w=>w.text).join(" "),confidence:Math.min(...lexical.map(w=>w.confidence)),
+                reading={text:spaced,confidence:recovered||removedNoise?Math.min(...lexical.map(w=>w.confidence)):reading.confidence,
                   box:[Math.min(a,...bounds.map(w=>w[0])),Math.min(b,...bounds.map(w=>w[1])),Math.max(c,...bounds.map(w=>w[2])),Math.max(d,...bounds.map(w=>w[3]))]};
               }
             }else if(raw.confidence<.81){
@@ -427,18 +491,22 @@
           const actualText=reading.text,originalBox=reading.box;
           const [a,b,c,d]=script==="ko"&&/[~～:!?…]\s*$/u.test(actualText)?
             FerryHangul.includePunctuation(pixels,W,H,originalBox,!!spot?.inverted):originalBox;
-          decoded.push({text:actualText,localBox:[a,b,c,d],confidence:reading.confidence||0,lang:raw.lang,uncertain,inverted:!!spot?.inverted,
+          decoded.push({text:actualText,localBox:[a,b,c,d],confidence:reading.confidence||0,lang:raw.lang,
+            uncertainBox:uncertain?shape.box:null,inverted:!!spot?.inverted,
             group:shape.group!==undefined?"crop"+tile+":"+shape.group:raw.spot>=0?"crop"+tile+":"+raw.spot:raw.group!==undefined?"row"+tile+":"+raw.group:undefined,
             cropped:recovered||fromSheet||flat||raw.spot>=0});
         }
         for(const row of decoded){
-          const {localBox:[a,b,c,d],uncertain,inverted,...result}=row;
+          const {localBox:[a,b,c,d],uncertainBox,inverted,...result}=row;
           result.box=normalized([a,b,c-a,d-b]);
-          if(uncertain){
+          if(uncertainBox){
             // A repeated printed line can fill a failed reading only when the visible glyphs match.
-            const match=decoded.find(x=>!x.uncertain&&x.group===row.group&&x.confidence>=.86&&
+            const match=decoded.find(x=>!x.uncertainBox&&x.group===row.group&&x.confidence>=.86&&
               hangul.test(x.text)&&FerryHangul.sameLineInk(pixels,W,x.localBox,row.localBox,inverted));
-            if(!match){unread.push(result.box);continue;}
+            if(!match){
+              const [left,top,right,bottom]=uncertainBox;
+              unread.push(normalized([left,top,right-left,bottom-top]));continue;
+            }
             Object.assign(result,{text:match.text,confidence:match.confidence,cropped:true});
           }
           out.push(result);

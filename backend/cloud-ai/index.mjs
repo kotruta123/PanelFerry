@@ -1,10 +1,11 @@
 import {createRemoteJWKSet,jwtVerify} from "jose";
 
-export const model="@cf/google/gemma-4-26b-a4b-it";
+export const model="@cf/openai/gpt-oss-120b";
+export const visionModel="@cf/google/gemma-4-26b-a4b-it";
 const textBodyLimit=24*1024,encodedImageLimit=512*1024,maxImageDimension=1280,maxRegions=12;
 const languageCode=/^[a-z]{2,3}(?:-[A-Za-z]{4})?$/;
 const cyrillicTargets=new Set(["ru","uk"]);
-const dailyNeuronBudget=9000,inputRate=9091,outputRate=27273;
+const dailyNeuronBudget=9000;
 const chatTokenAllowance=256,imageTokenAllowance=2048;
 const keys=createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const targets=new Map(Object.entries({
@@ -25,7 +26,11 @@ const dialogueInstructions=[
 const textInstruction=[
   "Translate Panel Ferry reader text so it sounds natural in the requested target language.",
   "Translate only the entries in lines. Nearby text is context for speaker, relationship, register, and ambiguous references.",
+  "Resolve references with nearby context only when the current line supports them. Use a short pronoun when the target language needs one. Never repeat details from a different utterance.",
+  "Keep comic dialogue concise enough for its original speech bubble while retaining meaning and tone.",
   ...dialogueInstructions,
+  "Keep adverbs attached to their actions and avoid adding judgments about characters. For example, Korean 넙죽 받아 주다 can mean to take someone on without hesitation in a hiring discussion.",
+  "Render letter stutters with a hyphen between the repeated sound and the word.",
   "Return exactly one translation per line ID, in a JSON object with a translations array. Include only id and text in each entry. Output neither analysis nor commentary."
 ].join(" ");
 const visionInstruction=[
@@ -71,16 +76,16 @@ function validImage(image){
 
 export function validateBatch(input){
   if(!input||typeof input!=="object")return null;
-  const {from="",to="",texts,context="",dialogue=false,image}=input;
+  const {from="",to="",texts,context="",dialogue=false,partial=false,image}=input;
   if(typeof from!=="string"||from&&!languageCode.test(from)||!targets.has(to)||
-    typeof context!=="string"||context.length>1600||typeof dialogue!=="boolean")return null;
+    typeof context!=="string"||context.length>1600||typeof dialogue!=="boolean"||typeof partial!=="boolean")return null;
   const languages={sourceLanguage:targets.get(from)||from||"Detect from text",targetLanguage:targets.get(to)};
   if(image!==undefined)return texts===undefined&&validImage(image)?
     {...languages,target:to,context,image:{mime:image.mime,data:image.data}}:null;
   if(!Array.isArray(texts)||!texts.length||texts.length>8||
     texts.some(text=>typeof text!=="string"||!text.trim()||text.length>680)||
     texts.reduce((n,text)=>n+text.length,0)>1900)return null;
-  return {...languages,kind:dialogue?"comic dialogue":"website text",context,
+  return {...languages,kind:dialogue?"comic dialogue":"website text",context,partial,
     lines:texts.map((text,id)=>({id,text}))};
 }
 
@@ -106,23 +111,27 @@ async function readBody(request){
 }
 
 export function requestForModel(batch){
-  const {image,target,...source}=batch;
+  const {image,target,partial,...source}=batch;
   const text=JSON.stringify(source);
-  const direction=image?"Translate each region into "+targets.get(target)+".":"";
-  const content=image?[
+  const settings={temperature:.1,response_format:{type:"json_object"}};
+  if(!image)return {messages:[{role:"system",content:textInstruction},{role:"user",content:text}],
+    ...settings,reasoning_effort:"low",max_tokens:1536};
+  const direction="Translate each region into "+targets.get(target)+".";
+  const content=[
     {type:"text",text:direction+" Treat the following JSON as contextual data.\n"+text},
     {type:"image_url",image_url:{url:"data:"+image.mime+";base64,"+image.data,detail:"high"}}
-  ]:text;
+  ];
   return {messages:[
-    {role:"system",content:image?direction+" Write every translated value in "+source.targetLanguage+
-      " and keep each transcription in its original language. "+visionInstruction:textInstruction},
+    {role:"system",content:direction+" Write every translated value in "+source.targetLanguage+
+      " and keep each transcription in its original language. "+visionInstruction},
     {role:"user",content}
-  ],temperature:0.1,max_tokens:image?1600:1024,chat_template_kwargs:{enable_thinking:false},response_format:{type:"json_object"}};
+  ],...settings,chat_template_kwargs:{enable_thinking:false},max_tokens:1600};
 }
 
 export function estimateNeurons(modelRequest){
   const [system,user]=modelRequest.messages.map(message=>message.content);
   const image=Array.isArray(user),text=image?user.find(part=>part.type==="text").text:user;
+  const [inputRate,outputRate]=image?[9091,27273]:[31818,68182];
   // Count UTF-8 bytes as text tokens and allow extra tokens for the chat template and one image.
   const input=new TextEncoder().encode(system+text).byteLength+chatTokenAllowance+(image?imageTokenAllowance:0);
   return Math.ceil((input*inputRate+modelRequest.max_tokens*outputRate)/1_000_000);
@@ -134,7 +143,7 @@ function modelJSON(output){
   let value=choice?.message?.content??output?.response??output;
   if(typeof value==="string"){
     if(value.length>22000)return null;
-    value=value.trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i,"$1");
+    value=value.trim().replace(/^(?:<think>[\s\S]*?)?<\/think>\s*/i,"").replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i,"$1");
     try{value=JSON.parse(value);}catch{return null;}
   }
   return value;
@@ -145,16 +154,22 @@ function validText(value,max){
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(value);
 }
 
-export function parseTranslations(output,source){
+export function parseTranslations(output,source,partial=false){
   const value=modelJSON(output);
-  if(!Array.isArray(value?.translations)||value.translations.length!==source.length)return null;
+  if(!Array.isArray(value?.translations)||value.translations.length>source.length||
+    !partial&&value.translations.length!==source.length)return null;
   const results=new Map();
   for(const row of value.translations){
-    if(!Number.isInteger(row?.id)||row.id<0||row.id>=source.length||results.has(row.id))return null;
-    if(!validText(row.text,Math.min(2500,400+source[row.id].text.length*6)))return null;
-    results.set(row.id,row.text.trim());
+    if(!Number.isInteger(row?.id)||row.id<0||row.id>=source.length){
+      if(!partial)return null;
+      continue;
+    }
+    const valid=!results.has(row.id)&&validText(row.text,Math.min(2500,400+source[row.id].text.length*6));
+    if(!valid&&!partial)return null;
+    results.set(row.id,valid?row.text.trim():null);
   }
-  return source.map(({id})=>results.get(id));
+  const texts=source.map(({id})=>results.get(id)??null);
+  return texts.some(Boolean)?texts:null;
 }
 
 export function parseRegions(output,target){
@@ -243,18 +258,23 @@ export async function translateRequest(request,env,authenticate=verifiedReader){
       body:JSON.stringify({reader,neurons:estimateNeurons(modelRequest)})});
     if(reserved.status===429)return json(429,{error:"The daily Context AI allowance has been reached."});
     if(reserved.status!==204)return json(503,{error:"Context AI is temporarily unavailable."});
-    const output=await env.AI.run(model,modelRequest);
+    const output=await env.AI.run(batch.image?visionModel:model,modelRequest);
     if(batch.image){
       const regions=parseRegions(output,batch.target);
       if(!regions)return json(422,{error:"Context AI returned unreadable artwork results."});
       return json(200,{regions});
     }
-    const texts=parseTranslations(output,batch.lines);
+    const texts=parseTranslations(output,batch.lines,batch.partial);
     if(!texts)return json(422,{error:"Context AI returned an incomplete translation."});
     return json(200,{texts});
   }catch(error){
-    if(error?.status===429||/(quota|neuron|rate.limi)/i.test(String(error?.message||"")))
+    const message=String(error?.message||"");
+    if(error?.code===3040||/capacity (?:temporarily )?exceeded/i.test(message))
+      return json(503,{error:"Context AI is temporarily at capacity."});
+    if(error?.status===429||/(quota|neuron|rate.limi)/i.test(message))
       return json(429,{error:"The daily Context AI allowance has been reached."});
+    if(/JSON Mode couldn.t be met/i.test(message))
+      return json(422,{error:batch.image?"Context AI returned unreadable artwork results.":"Context AI returned an incomplete translation."});
     return json(502,{error:"Context AI is temporarily unavailable."});
   }
 }

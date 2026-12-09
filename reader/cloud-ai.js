@@ -33,9 +33,9 @@ const FerryCloudAI=(()=>{
     }finally{clearTimeout(timer);signal?.removeEventListener("abort",abort);}
   }
   async function translate({from,to,texts,context,dialogue}){
-    const {result,...reply}=await request({from,to,texts,context,dialogue});
+    const {result,...reply}=await request({from,to,texts,context,dialogue,partial:true});
     if(reply.error)return reply;
-    if(!Array.isArray(result?.texts)||result.texts.length!==texts.length||result.texts.some(value=>typeof value!=="string"))
+    if(!Array.isArray(result?.texts)||result.texts.length!==texts.length||result.texts.some(value=>value!==null&&typeof value!=="string"))
       return {status:422,error:"Context AI returned an incomplete translation."};
     return {...reply,texts:result.texts};
   }
@@ -56,19 +56,17 @@ const FerryCloudAI=(()=>{
   function tiles(width,height,regions,trim){
     const top=Math.floor(height*trim),length=height-top;
     const size=Math.min(length,Math.floor(width*1.6));
-    const count=Math.min(3,Math.ceil(length/(size*.88)));
     if(size===length)return [{top,height:size}];
-    const max=height-size,step=(length-size)/(count-1);
-    const starts=Array.from({length:count},(_,i)=>Math.round(top+i*step));
-    for(const row of regions.filter(row=>row.incomplete&&validBox(row.box)).slice(0,count)){
-      const center=(row.box[1]+row.box[3]/2)*height;
-      if(starts.some(start=>center>=start+size*.08&&center<=start+size*.92))continue;
-      const distance=start=>Math.abs(start+size/2-center);
-      let closest=0;
-      for(let index=1;index<starts.length;index++)if(distance(starts[index])<distance(starts[closest]))closest=index;
-      starts[closest]=Math.round(Math.max(top,Math.min(max,center-size/2)));
-    }
-    return [...new Set(starts)].sort((a,b)=>a-b).map(top=>({top,height:size}));
+    const count=Math.min(10,1+Math.ceil((length-size)/(size*.82)));
+    // Cover the whole strip even when the request cap requires larger crops.
+    const cropHeight=Math.max(size,Math.ceil(length/(1+(count-1)*.82)));
+    const step=(length-cropHeight)/(count-1);
+    const needingReview=regions.filter(row=>row.incomplete&&validBox(row.box));
+    return Array.from({length:count},(_,i)=>{
+      const y=Math.round(top+i*step);
+      const coversMissing=needingReview.some(({box})=>box[1]*height>=y&&(box[1]+box[3])*height<=y+cropHeight);
+      return {top:y,height:cropHeight,coversMissing};
+    }).sort((a,b)=>Number(b.coversMissing)-Number(a.coversMissing));
   }
   function encode(img,tile){
     const width=img.naturalWidth,scale=Math.min(1,1280/Math.max(width,tile.height));
@@ -89,7 +87,7 @@ const FerryCloudAI=(()=>{
   async function recover(blob,{from,to,context,regions,trim=0},signal,onTile){
     if(!blob||signal.aborted)return {};
     const src=URL.createObjectURL(blob),img=new Image();
-    let rejected;
+    let rejected,accepted=false;
     try{
       img.src=src;await img.decode();
       const width=img.naturalWidth,height=img.naturalHeight;
@@ -104,6 +102,7 @@ const FerryCloudAI=(()=>{
           if(reply.status!==422)return reply;
           rejected=reply;continue;
         }
+        accepted=true;
         const rows=[];
         for(const row of reply.regions){
           const [x,y,w,h]=row.box;
@@ -115,7 +114,7 @@ const FerryCloudAI=(()=>{
     }catch{
       return {error:"Context AI could not prepare a panel image."};
     }finally{URL.revokeObjectURL(src);}
-    return rejected||{};
+    return accepted?{}:rejected||{};
   }
   const imageProvider="Context AI image recognition";
   function mergePanel(previous,found,to){
@@ -135,7 +134,7 @@ const FerryCloudAI=(()=>{
       const prior=exact[0]||matches[0];
       const stable=prior&&!prior.incomplete&&prior.confidence>=.59&&prior.ink?.length;
       const region={text,lang,translated,box:stable?prior.box:row.box,cropped:true,
-        confidence:stable?prior.confidence:.9,uncertainBox:!stable,visionTarget:to,translationProvider:imageProvider};
+        confidence:stable?prior.confidence:row.confidence,uncertainBox:!stable,visionTarget:to,translationProvider:imageProvider};
       if(stable)region.ink=prior.ink;
       if(prior)regions[regions.indexOf(prior)]=region;
       else regions.push(region);

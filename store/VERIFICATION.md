@@ -38,7 +38,7 @@ The real OPUS-MT Korean → English model took 38.06 seconds to prepare on deskt
 
 ## Reader architecture
 
-Both apps load the shared reader from bundled assets and open publisher pages in a separate WebView. The shared pipeline recognizes image regions in overlapping tiles, groups dialogue using pixel and OCR evidence, and translates accepted passages through the configured provider. Layout code verifies the loaded image and atomically commits the lettering for each image after the publisher WebView reports readiness. If artwork cannot be repaired safely, the original remains visible and a reader can review available dialogue through the translation marker.
+Both apps load the shared reader from bundled assets and open publisher pages in a separate WebView. The shared pipeline recognizes image regions in overlapping tiles, groups dialogue using pixel and OCR evidence, and translates accepted passages through the configured provider. Layout code verifies the loaded image and atomically commits the lettering for each image after the publisher WebView reports readiness. When an area cannot be safely lettered, the reader keeps the original artwork and makes recognized text available under **Dialogue**.
 
 The reader holds chapter progress in local storage between sessions. Firebase sync covers reading metadata for the supported built-in catalog. ML Kit on Android and Apple Translation on supported iOS versions are the no-key default. The optional DeepL relay stores server-side credentials and limits usage by verified Firebase identity.
 

@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.10.4 (build 18) is a free testing build. The GitHub Actions run prepares the Android test APK, unsigned Android App Bundle and iOS Simulator app from the same commit that deploys the web reader. Build and verify a release package with the original signing identity before installing over an existing store release or uploading to an app store.
+Panel Ferry 2.10.5 (build 19) is a free testing build. The GitHub Actions run prepares the Android test APK, unsigned Android App Bundle and iOS Simulator app from the same commit that deploys the web reader. Build and verify a release package with the original signing identity before installing over an existing store release or uploading to an app store.
 
 ## Google Play
 
@@ -25,6 +25,15 @@ Panel Ferry 2.10.4 (build 18) is a free testing build. The GitHub Actions run pr
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.10.5 release notes
+
+- Fit translations inside the original speech bubbles. Preserve the artwork around the replaced lettering, including shaded and translucent backgrounds.
+- Improve Korean OCR with overlapping tiles and targeted rereads. Update the detected dialogue count as the chapter is scanned.
+- Use GPT‑OSS‑120B for Context AI text translation. Preserve successful lines in partial cloud results and translate the remaining lines on the device when possible.
+- Use optional cloud image recognition on panels that the local scanner flags for review. Cloud requests stay within the free allowance.
+
+Open **Reprocess chapter** to apply the updated scanner to a saved chapter.
 
 ## 2.10.4 release notes
 
@@ -60,7 +69,7 @@ Panel Ferry 2.10.4 (build 18) is a free testing build. The GitHub Actions run pr
 
 **Panel Ferry**
 
-Translate websites, manga and webtoons as you read. Paste a link or pick a series from the Library, select a language and start reading as translated dialogue appears. Follow series for new chapter updates or import your own comic images. Switch between captions and original artwork, compare translations, correct a line and save chapters offline. Verified accounts can opt into limited free contextual translation. Some language pairs require a model download.
+Translate websites, manga and webtoons as you read. Paste a link or pick a series from the Library, select a language and start reading translated dialogue inside the speech bubbles. Follow series for new chapter updates or import your own comic images. Compare translated and original artwork, correct a line and save chapters offline. Verified accounts can opt into limited free contextual translation. Some language pairs require a model download.
 
 ## Pricing
 

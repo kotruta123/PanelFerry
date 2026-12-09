@@ -34,8 +34,8 @@ const FerryLayout=(()=>{
     const regions=item.regions||[];
     const rows=item.promotion?[]:regions.flatMap((r,line)=>
       FerryDialogue.visible(r)&&r.translated?.trim()&&!FerryDialogue.equivalent(r.translated,r.text)?[{line,region:r}]:[]);
-    const fingerprint=JSON.stringify([key,result,rows.map(({line,region:r})=>
-      [line,r.box,r.ink,r.confidence,r.text,r.translated,r.ocrReview,r.edited,r.uncertainBox])]);
+    const fingerprint=JSON.stringify([key,result,regions.map(r=>
+      [r.box,r.ink,r.confidence,r.text,r.translated,r.cropped,r.incomplete,r.edited,r.uncertainBox])]);
     const previous=view.planned.get(i);
     if(previous?.fingerprint===fingerprint||!previous&&!rows.length&&(!result||result===source))return;
     const job={item,source,result,regions,rows,fingerprint};
@@ -63,19 +63,24 @@ const FerryLayout=(()=>{
     const push=async patch=>(await send("patch",{token:view.token,patch:{...patch,page:view.doc.url,ref:item.ref,source}})).applied===true;
     if(item.type==="text")return push({type:"text",text:result});
     if(!rows.length)return push({type:"clearArt"});
-    if(rows.length>120||rows.some(row=>row.line>=120))return false;
     const img=await image(item.src);
     if(!current())return false;
-    const revision=++view.revision;
-    if(!await push({type:"beginArt",revision,count:rows.length}))return false;
-    let safe=true;
-    for(const {line,region} of rows){
-      if(!current())return false;
-      const patch=img?FerryLettering.patch(img,region,regions):null;
-      safe&&=!!patch;
-      if(!await push({type:"image",revision,line,box:region.box,width:item.width,height:item.height,...patch,text:region.translated}))return false;
+    const patches=[];
+    if(img)for(const {line,region} of rows){
+      if(line>=120)break;
+      const patch=FerryLettering.patch(img,region,regions);
+      const overlay=FerryLettering.overlay(img,region,regions);
+      if(patch||overlay)patches.push({line,box:overlay?.box,width:img.naturalWidth,height:img.naturalHeight,
+        ...patch,overlay,text:region.translated});
     }
-    return current()&&await push({type:"commitArt",revision})&&safe;
+    if(!patches.length){await push({type:"clearArt"});return false;}
+    const revision=++view.revision;
+    if(!await push({type:"beginArt",revision,count:patches.length}))return false;
+    for(const patch of patches){
+      if(!current()||!await push({type:"image",revision,...patch}))return false;
+    }
+    const committed=current()&&await push({type:"commitArt",revision});
+    return committed&&patches.length===rows.length;
   }
   async function pump(view){
     if(view.active||!view.queue.size)return;

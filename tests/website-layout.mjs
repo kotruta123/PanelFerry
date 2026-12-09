@@ -9,7 +9,8 @@ import {chrome,openChromium} from "./chromium.mjs";
 const read = name => readFileSync(new URL("../reader/"+name,import.meta.url),"utf8");
 const messages=[];
 let opening;
-const env=vm.createContext({setTimeout:queueMicrotask,PanelHost:{layout(){}},FerryDevice:{
+const env=vm.createContext({setTimeout:(fn,ms)=>ms===12000?setTimeout(fn,ms).unref():queueMicrotask(fn),clearTimeout,
+  PanelHost:{layout(){}},FerryDevice:{
   call:async(kind,payload)=>{
     assert.equal(kind,"layout");
     const {op}=payload;
@@ -18,6 +19,11 @@ const env=vm.createContext({setTimeout:queueMicrotask,PanelHost:{layout(){}},Fer
     if(op==="patch")return {applied:payload.patch.ref!==12 && payload.patch.ref!==429};
     return {};
   }
+},FerryDialogue:{visible:()=>true,equivalent:(a,b)=>a===b},FerryLettering:{
+  patch:(_,region)=>region.box?{box:region.box,data:"cG5n"}:null,overlay:()=>null
+},Image:class {
+  naturalWidth=420;naturalHeight=840;
+  set src(value){queueMicrotask(this.onload);}
 }});
 env.window=env;
 const layout=vm.runInContext(read("website-layout.js")+"\nFerryLayout",env);
@@ -63,6 +69,23 @@ assert.equal(replay[0].patch.text,"Newly translated after reload");
 layout.close();
 env.panelLayoutEvent({ready:true,token:opening.token});
 assert.equal(messages.at(-1).op,"close");
+const comic={url:"https://fixture.example/comic",layoutVersion:1,items:[{
+  type:"image",ref:0,src:"media?url=panel",originalURL:"https://fixture.example/panel.png",regions:[
+    {text:"Source one",translated:"Translated one",box:[.25,.38,.3,.09]},
+    {text:"Source two",translated:"Translated two"}
+  ]
+}]};
+assert.equal(await layout.open(comic,()=>{},()=>{},()=>{},0),true);
+const start=messages.length;
+env.panelLayoutEvent({ready:true,token:opening.token});
+await new Promise(resolve=>setImmediate(resolve));
+const artwork=messages.slice(start).filter(m=>m.op==="patch").map(m=>m.patch);
+assert.deepEqual(artwork.map(p=>p.type),["beginArt","image","commitArt"]);
+assert.equal(artwork[0].count,1,"An unplaceable region does not prevent committing its translated neighbor.");
+assert.equal(artwork[1].line,0);
+layout.status(comic,{complete:true});
+assert.equal(messages.at(-1).message,"Some text to review");
+layout.close();
 console.log("Publisher bridge waited for readiness, prioritized the visible panel, delivered 430 patches and surfaced rejected patches.");
 
 if(!chrome){
@@ -138,6 +161,16 @@ try{
   await until(()=>!canvas(),"the patch was applied to ambiguous recycled panels");
   ambiguous.remove();
   await until(()=>canvas()?.style.display==="block","lettering did not return after removing the duplicate");
+  const fallback=(type,extra={})=>receive(type,{revision:2,...extra});
+  check(fallback("beginArt",{count:1}),"a verified replacement could not be staged");
+  check(!fallback("image",{line:0,data:""}),"a translation without a verified repair was accepted");
+  check(fallback("image",{line:0,data:"",overlay:{box:patch.box,background:"#f5e6cb",foreground:"#171717"}}),
+    "a verified flat replacement was rejected");
+  check(fallback("commitArt"),"the verified flat replacement could not be committed");
+  await until(()=>canvas()?.tagName==="DIV"&&canvas().style.visibility==="visible","the translation was not placed in the repaired box");
+  aligned(recycled);
+  check(canvas().textContent==="Translated bubble"&&!document.querySelector("[data-panel-ferry-overlay] button"),
+    "a translation must be directly on the artwork without an arrow");
   const quote=document.createElement("p");quote.textContent="Join InstaCams is a line from this page";source.after(quote);
   const first=document.createElement("aside");first.className="toast-card";
   const late=document.createTextNode("Loading…");first.append(late);

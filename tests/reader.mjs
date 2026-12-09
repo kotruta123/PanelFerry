@@ -97,6 +97,7 @@ assert.equal(nativeQuestionCalls,1,"The preserved question is accepted and cache
 env.PanelHost.compact=native;env.PanelHost.translate=priorTranslate;
 
 const whole="스, 슬아... 왔어...?";
+assert.ok(env.FerryDevice.usableDialogue("«С… Сэул‑а… ты пришла…?»",whole,"ko","ru"));
 const bubblePage={lang:"ko",title:"웹사이트 제목",items:[{type:"text",lang:"ko",text:"사이트 소개"},{type:"image",regions:[
   {text:whole,lang:"ko",sourceLines:["스, 슬아...","왔어...?"]},
   {text:"이건 일부만",lang:"ko",incomplete:true},
@@ -145,13 +146,19 @@ env.fetch=async(url,options)=>{
   assert.equal(url,"https://panelferry-test.workers.dev/v1/translate");
   assert.equal(options.headers.authorization,"Bearer test-id-token");
   const payload=JSON.parse(options.body);aiRequests.push(payload);
-  assert.deepEqual(Object.keys(payload).sort(),["context","dialogue","from","texts","to"]);
+  assert.deepEqual(Object.keys(payload).sort(),["context","dialogue","from","partial","texts","to"]);
+  assert.equal(payload.partial,true);
   if(payload.texts.some(text=>text.includes("한도")))return {ok:false,status:429,json:async()=>({error:"Daily allowance reached."})};
+  if(payload.texts.includes("밥 먹었어."))return {ok:true,status:200,json:async()=>({texts:["I ate.",null]})};
   return {ok:true,status:200,json:async()=>({texts:payload.texts.map(text=>text.startsWith("뭘")?
     "Ты что-то спрятала?":text.startsWith("어디가")?"Is our brother sick? Tell me.":
     payload.to==="ru"?"С-Сыль-а… ты пришла…?":"S-Seul-a… you’re here…?")})};
 };
 vm.runInContext(fs.readFileSync(new URL("cloud-ai.js",root),"utf8"),context);
+env.Worker=class {
+  postMessage(){queueMicrotask(()=>this.onerror({message:"The test has no local translation model."}));}
+  terminate(){}
+};
 const aiFixture={lang:"en",url:"https://chapter.example/",items:[{type:"image",regions:[{text:whole,lang:"ko"}]}]};
 const automatic=()=>env.FerryDevice.translate(aiFixture,"en","",()=>{},()=>true,()=>true,{engine:"device",contextAI:true,
   neighbors:{before:[{lang:"ko",lettering:true,text:"먼 장면 "+"가".repeat(2000)+" 친구가 문을 열었다."},
@@ -169,11 +176,13 @@ assert.equal((await automatic()).engine,"Context AI");
 assert.equal(aiRequests.length,1,"Automatic Context AI reuses matches for identical text and context.");
 const aiRussian=await run(aiFixture,"ai","ru");
 assert.equal(aiRussian.items[0].regions[0].translated,"С-Сыль-а… ты пришла…?");
+env.PanelHost.compact=native;
 const question="뭘 숨긴 거야?";
 const aiQuestionPage={lang:"ko",items:[{type:"image",regions:[{text:question,lang:"ko"}]}]};
 const ambiguous=await run(aiQuestionPage,"ai","ru");
 assert.equal(ambiguous.items[0].regions[0].translated,question,"A yes/no response to this open question needs review.");
-assert.match(ambiguous.items[0].regions[0].translationIssue,/usable translation/u);
+assert.match(ambiguous.items[0].regions[0].aiIssue,/usable translation/u);
+assert.ok(ambiguous.items[0].regions[0].translationIssue);
 const multiSentence="어디가 아픈 거야? 말해 봐.";
 const scene=await run({lang:"ko",items:[{type:"image",regions:[{text:multiSentence,lang:"ko"}]}]},"ai","en");
 assert.equal(scene.items[0].regions[0].translated,multiSentence,"A trailing sentence does not cancel the question check.");
@@ -184,22 +193,30 @@ env.PanelHost.compact=raw=>{
   const payload=JSON.parse(raw);
   env.panelDeviceReply({id:payload.id,texts:payload.texts.map(()=>"The device translated this.")});
 };
+const partialBatch=await run({lang:"ko",items:[{type:"image",regions:[
+  {text:"밥 먹었어.",lang:"ko"},{text:"늦게 왔어요.",lang:"ko"}
+]}]},"ai","en");
+assert.deepEqual(Array.from(partialBatch.items[0].regions,region=>[region.translated,region.translationProvider]),
+  [["I ate.","Context AI"],["The device translated this.","On-device translation"]]);
+localRequests=0;
 const fallbackFixture={lang:"ko",items:[{type:"image",regions:[{text:"오늘 한도를 다 썼어.",lang:"ko"}]}]};
-const strictEdition=await run(fallbackFixture,"ai","en");
-assert.equal(strictEdition.items[0].regions[0].translated,"오늘 한도를 다 썼어.");
-assert.equal(strictEdition.items[0].regions[0].translationIssue,"Daily allowance reached.");
-assert.equal(localRequests,0,"Explicit Context AI cannot quietly substitute the local model.");
+const contextFallback=await run(fallbackFixture,"ai","en");
+assert.equal(contextFallback.items[0].regions[0].translated,"The device translated this.");
+assert.equal(contextFallback.items[0].regions[0].translationProvider,"On-device translation");
+assert.ok(!contextFallback.items[0].regions[0].translationIssue);
+assert.equal(contextFallback.aiIssue,"Daily allowance reached.");
+assert.equal(localRequests,1,"Explicit Context AI also finishes with the free local model when quota runs out.");
 const localEdition=await env.FerryDevice.translate(fallbackFixture,"en","",()=>{},()=>true,()=>true,{engine:"device",contextAI:true});
 assert.match(localEdition.engine,/On-device/u);
 assert.equal(localEdition.items[0].regions[0].translated,"The device translated this.");
 assert.equal(localEdition.items[0].regions[0].translationProvider,"On-device translation");
 assert.equal(localEdition.aiIssue,"Daily allowance reached.");
-assert.equal(aiRequests.length,5);
+assert.equal(aiRequests.length,6);
 signedIn=false;
 const guest=await run({lang:"ko",items:[{type:"text",lang:"ko",text:"손님 모드"}]},"ai","en");
 assert.match(guest.aiIssue,/verified account/u);
-assert.equal(guest.items[0].translated,"손님 모드");
-assert.equal(aiRequests.length,5,"A guest cannot submit text to Context AI.");
+assert.equal(guest.items[0].translated,"The device translated this.");
+assert.equal(aiRequests.length,6,"A guest cannot submit text to Context AI.");
 console.log("Context AI passed authenticated opt-in, scoped neighboring context, EN/RU output, isolated caching and quota fallback with a mocked endpoint.");
 
 const fallbackCalls=[];
@@ -251,7 +268,7 @@ const imageRegions=[];
 await imageAI.recover(new Blob(["test panel"]),{
   from:"",to:"en",context:"Nearby dialogue",regions:[]
 },new AbortController().signal,({regions})=>imageRegions.push(...regions));
-assert.equal(visionCalls.length,3,"Tall strips send at most three tiles.");
+assert.equal(visionCalls.length,3,"The 2,900-pixel strip is covered by three overlapping tiles.");
 assert.equal(imageRegions.length,3,"Out-of-bounds model boxes are discarded.");
 assert.ok(crops.every(([, , , , , ,w,h])=>w<=1280&&h<=1280));
 assert.ok(imageRegions.every((r,i,list)=>i===0||r.box[1]>list[i-1].box[1]));
@@ -266,7 +283,7 @@ assert.equal(merged.regions[0].text,"Esto es una prueba.");
 assert.equal(merged.regions[0].lang,"es");
 assert.equal(merged.regions[0].uncertainBox,false,"A matching local ink box can be reused.");
 assert.equal(merged.regions[1],localOCR[1],"A manual correction takes precedence.");
-assert.equal(merged.regions[2].uncertainBox,true,"A new model-only bubble uses a tap marker.");
+assert.equal(merged.regions[2].uncertainBox,true,"A new model-only box must pass the lettering placement check.");
 assert.equal(imageAI.mergePanel(localOCR,imageRegions,"ru").added,0,"Reject English output for Russian.");
 assert.equal(imageAI.mergePanel(localOCR,imageRegions,"ja").added,0,"Reject English output for Japanese.");
 assert.equal(imageAI.mergePanel([], [{...cloudText,text:"¿Esto es una prueba?"}],"en").added,0,"Keep questions as questions.");
@@ -280,7 +297,7 @@ console.log("Image opt-in validates crop bounds, corrects misleading local OCR, 
 
 const fixtureLine={text:"También podemos leer sin conexión.",lang:"es",box:firstBox,ink:[firstBox],confidence:.92};
 env.FerryLanguage.describe=()=>({comic:true,lang:"und",artLanguages:[],items:[1,2].map(index=>({
-  type:"image",src:"media-"+index,ocr:"ready",regions:[{...fixtureLine,text:fixtureLine.text+" "+index}]
+  type:"image",src:"media-"+index,ocr:"ready",ocrReview:true,regions:[{...fixtureLine,text:fixtureLine.text+" "+index}]
 }))});
 let quotaRequests=0;
 env.fetch=async(_,request)=>{

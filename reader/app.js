@@ -42,14 +42,14 @@
     }
   }
   const translationEngine=engine=>["ai","portable"].includes(engine)?engine:"device";
-  const prefs = Object.assign({theme : "system", size : 20, mode : "translated", target:"en",quality:"best",engine:"device",lettering:"inplace",scope:"auto",artLanguage:"",ocrDetail:"standard",autoNext:"off",websiteLayout:"on",adBlock:"on",hidePromotions:"on"}, loadPrefs());
-  const migratePrefs=prefs.engine!==translationEngine(prefs.engine)||Object.hasOwn(prefs,"deepLDefault");
+  const prefs = Object.assign({theme : "system", size : 20, mode : "translated", target:"en",quality:"best",engine:"device",scope:"auto",artLanguage:"",ocrDetail:"standard",autoNext:"off",websiteLayout:"on",adBlock:"on",hidePromotions:"on"}, loadPrefs());
+  const migratePrefs=prefs.engine!==translationEngine(prefs.engine)||["deepLDefault","lettering","letteringRevision"].some(key=>Object.hasOwn(prefs,key));
   prefs.engine=translationEngine(prefs.engine);
   delete prefs.deepLDefault;
+  delete prefs.lettering;
+  delete prefs.letteringRevision;
   if(!FerryTargets[prefs.target])prefs.target="en";
-  const updateLettering=prefs.letteringRevision!==24;
-  if(updateLettering){prefs.lettering="inplace";prefs.letteringRevision=24;}
-  if(migratePrefs||updateLettering){
+  if(migratePrefs){
     try{localStorage.setItem("ferry-prefs",JSON.stringify(prefs));}catch{}
   }
   function theme() {
@@ -327,13 +327,12 @@
       pref("Hide promotional images","Hide recognized promotional panels and strips in the comic reader.",picker("hidePromotions",[["on","On"],["off","Off"]]))+
       pref("Prepare next chapter","When available, start the next chapter while you read.",picker("autoNext",[["off","Manual"],["on","Automatic"]]))+
       pref("Text size","Applies to the reading text.",picker("size",[[17,"Small"],[20,"Medium"],[24,"Large"]]))+
-      pref("Image lettering","Read translated dialogue in its original position. Tap marked areas to read anything that needs a closer look.",picker("lettering",[["inplace","In place"],["captions","Captions"]]))+
       '</div><div class="settings-group"><h2>Translation</h2>'+
       pref("Preferred language","Used when opening a chapter.",optionPref("target",Object.entries(FerryTargets).map(([k,v])=>[k,v.native])))+
-      pref("Translation engine","Context AI leaves unavailable translations for review. Automatic can continue on the device.",engineControls())+
+      pref("Translation engine","Context AI uses on-device translation for passages it can’t translate.",engineControls())+
       pref("Context AI in Automatic",contextReady()?"Use Context AI when available, with on-device fallback. A verified account is required.":"Cloud translation is awaiting deployment.",contextReady()?
         action(prefs.contextAI?"contextOff":"contextOn",prefs.contextAI?"Turn off":"Enable for Automatic"):"")+
-      (contextReady()?pref("Cloud image recognition","Use Context AI to read and translate panel images in Automatic and Context AI.",
+      (contextReady()?pref("Cloud image recognition","Use Context AI to recheck panels that the local scan could not read.",
         action(prefs.cloudVision?"cloudVisionOff":"cloudVisionOn",prefs.cloudVision?"Turn off":"Enable image recognition")):"")+
       (prefs.engine==="portable"?pref("Offline decoding","Choose the best available offline result or a faster response.",picker("quality",[["best","Best"],["quick","Quick"]])):"")+
       pref("Page content","Story only skips navigation and sidebars when the website identifies its story.",optionPref("scope",[["auto","Automatic"],["all","Whole page"],["story","Story only"]]))+
@@ -361,10 +360,11 @@
     return '<select aria-label="'+esc({artLanguage:"Artwork language",scope:"Page content",target:"Preferred reading language"}[key]||key)+'" data-setting="'+key+'">'+values.map(([code,name])=>'<option value="'+esc(code)+'" '+(prefs[key]===code?"selected":"")+'>'+esc(name)+'</option>').join("")+'</select>';
   }
   function engineControls(){return picker("engine",[["device","Automatic"],...(contextReady()?[["ai","Context AI"]]:[]),["portable","Expanded offline"]]);}
+  const dialogueCount=value=>value+(value===1?" dialogue line":" dialogue lines");
   function chooseView(keepOptions=false){
     const counts=page.items.reduce((n,x)=>{x.type==="image"?n.images++:n.text++;n.lines+=x.regions?.length||0;return n;},{images:0,text:0,lines:0});
     const progressive=live&&page===live.flow.doc;const readable=counts.text||counts.lines||progressive&&counts.images;
-    const info='<p class="small muted">'+esc(page.local?"Imported files":slimUrl(page.url))+' · '+counts.text+(counts.text===1?' text block · ':' text blocks · ')+counts.images+(counts.images===1?' image · ':' images · ')+counts.lines+(counts.lines===1?' dialogue line</p>':' dialogue lines</p>');
+    const info='<p class="small muted">'+esc(page.local?"Imported files":slimUrl(page.url))+' · '+counts.text+(counts.text===1?' text block · ':' text blocks · ')+counts.images+(counts.images===1?' image · ':' images · ')+'<span id="dialogueCount">'+dialogueCount(counts.lines)+'</span></p>';
     const artLanguage=progressive&&counts.images?'<label class="field" for="chapterArtworkLanguage">Artwork language</label><select id="chapterArtworkLanguage"><option value="">Detect automatically</option>'+
       Object.keys(languageNames).filter(c=>c!=="und").map(c=>'<option value="'+c+'" '+(live.flow.header().scanOptions.artLanguage===c?"selected":"")+'>'+esc(lang(c))+'</option>').join("")+'</select>':"";
     const details='<details class="scan-details"><summary>Page details & source language</summary><div class="chips">'+chips(page)+'</div>'+(page.artLanguages?.length?'<p class="small">Artwork: '+esc(page.artLanguages.map(lang).join(", "))+'</p>':"")+(page.id===sample.id?"":'<label class="field" for="sourceLanguage">Source language override</label><select id="sourceLanguage"><option value="">Detect each text block</option>'+Object.keys(languageNames).filter(c=>c!=="und").map(c=>'<option value="'+c+'" '+(sourceOverride===c?"selected":"")+'>'+esc(lang(c))+'</option>').join("")+'</select>')+artLanguage+(progressive?'<button id="liveReview" class="linkbtn" data-do="reviewPage" '+(counts.lines?"":"hidden")+'>Review detected dialogue</button>':counts.lines&&page.id!==sample.id?action("reviewPage","Review detected dialogue","","linkbtn"):"")+warnings(page)+'</details>' ;
@@ -555,7 +555,7 @@
     return '<canvas class="ink-repair" hidden aria-hidden="true" data-ink-line="'+index+'"></canvas><button hidden class="overlay" dir="auto" lang="'+
       esc(current.doc.target)+'" data-do="line" data-item="'+itemIndex+'" data-line="'+index+'" aria-label="'+esc(text)+'">'+esc(text)+'</button>';
   }
-  function figure(item, i, mode, continuous=false) {
+  function figure(item, i, mode) {
     const src=artSrc(item),local=item.localImage;
     if(!src&&!local)return '<p class="notice warn">'+esc(item.error||"Image unavailable.")+'</p>';
     const link=local?'data-import-src="'+esc(local)+'"':(browser&&!src.startsWith("blob:")?'crossorigin="anonymous" ':"")+'src="'+esc(src)+'"';
@@ -563,28 +563,23 @@
     const lines=(item.regions||[]).map((region,index)=>({region,index})).filter(row=>FerryDialogue.visible(row.region));
     const trim=mode==="translated"&&prefs.hidePromotions==="on"&&item.promotionTop>0&&item.promotionTop<=.47&&item.width>0&&item.height>0;
     const panel=translated=>{
-      const art='<div class="art">'+image+(translated&&prefs.lettering==="inplace"?
+      const art='<div class="art">'+image+(translated?
         lines.map(({region,index})=>bubble(region,i,index)).join(""):"")+'</div>';
       return trim?'<div class="art-crop" style="aspect-ratio:'+Number(item.width)+' / '+(item.height*(1-item.promotionTop)).toFixed(2)+'">'+art+'</div>':art;
     };
-    const translated=mode!=="original";
-    const captions=!continuous&&translated&&prefs.lettering==="captions"&&lines.length?'<figcaption class="captions">'+
-      lines.map(({region,index},num)=>'<div class="caption" data-caption="'+index+'"><span>'+(num+1)+
-      '</span><button class="caption-text" dir="auto" data-do="line" data-item="'+i+'" data-line="'+index+'" lang="'+
-      esc(current.doc.target)+'">'+esc(region.translated||region.text)+'</button></div>').join("")+'</figcaption>':"";
     return '<figure>'+(mode==="compare"?'<div class="compare"><div><div class="eyebrow">Original</div>'+panel(false)+
-      '</div><div><div class="eyebrow">'+esc(lang(current.doc.target))+'</div>'+panel(true)+'</div></div>':panel(translated))+captions+'</figure>';
+      '</div><div><div class="eyebrow">'+esc(lang(current.doc.target))+'</div>'+panel(true)+'</div></div>':panel(mode!=="original"))+'</figure>';
   }
 
   function isContinuous(d,mode){
-    return mode!=="compare"&&prefs.lettering!=="captions"&&(d.comic||d.id===sample.id||d.local||d.catalog||d.items.filter(it=>it.type==="image").length>=4);
+    return mode!=="compare"&&(d.comic||d.id===sample.id||d.local||d.catalog||d.items.filter(it=>it.type==="image").length>=4);
   }
   function readerPiece(item,i,mode,continuous){
     const strip=continuous&&item.type==="image",l=strip?item.layout:null;
     const width=Math.max(.1,Math.min(1,Number(l?.width)||1)),offset=Math.max(0,Math.min(1-width,Number(l?.offset)||0));
     const gap=Math.max(0,Math.min(1,Number(l?.gap)||0));
     const geom=l?' style="--strip-width:'+(width*100).toFixed(4)+'%;--strip-offset:'+(offset*100).toFixed(4)+'%;--strip-gap:'+(gap*100).toFixed(4)+'%"':"";
-    return '<div tabindex="-1" class="read-piece'+(strip?' comic-strip':'')+'" id="piece-'+i+'"'+geom+(hidePromotion(item,mode)?' hidden':'')+'>'+partContent(item,i,mode,continuous)+'</div>';
+    return '<div tabindex="-1" class="read-piece'+(strip?' comic-strip':'')+'" id="piece-'+i+'"'+geom+(hidePromotion(item,mode)?' hidden':'')+'>'+partContent(item,i,mode)+'</div>';
   }
   function paragraph(item, mode) {
     const orig = '<p class="bodycopy' + (item.level ? ' heading' : '') + '" lang="' + esc(item.lang) + '">' + esc(item.text) + '</p>';
@@ -631,10 +626,10 @@
     [["translated", "Translated"], ["original", "Original"], ["compare", "Compare"]].filter(([k]) => !d.originalOnly || k === "original").map(([k, n]) => '<button data-do="mode" data-val="' +
     k + '" aria-pressed="' + (k === mode) + '">' + n + '</button>').join("") + '</div><div class="saved-tools">' + mini("bookmark", current.bookmark ? "Remove bookmark" : "Bookmark", "bookmark", current.bookmark) +
     mini("offline", current.offline ? "Available offline" : "Save offline", current.offline ? "check" : "download", current.offline) +
-    (d.originalOnly ? "" : mini("language", "Change translation language", "swap")) + '</div></div><div class="chapter-tools">'+action("fullscreen","Fullscreen","expand")+action("findChapter","Find in chapter")+(d.next?action("prepareNext","Prepare next","download"):"")+(d.items.some(it=>it.type==="image")?action("jumpPanels","Jump to panel"):"")+(!d.originalOnly&&d.items.some(it=>it.regions?.length)?action("toggleLettering",prefs.lettering==="captions"?"Lettering · Captions":"Lettering · In place"):"")+(d.items.some(it=>it.type==="image")&&!d.originalOnly?action("chapterDialogue","Dialogue"):"")+
+    (d.originalOnly ? "" : mini("language", "Change translation language", "swap")) + '</div></div><div class="chapter-tools">'+action("fullscreen","Fullscreen","expand")+action("findChapter","Find in chapter")+(d.next?action("prepareNext","Prepare next","download"):"")+(d.items.some(it=>it.type==="image")?action("jumpPanels","Jump to panel"):"")+(d.items.some(it=>it.type==="image")&&!d.originalOnly?action("chapterDialogue","Dialogue"):"")+
       (d.layoutVersion&&FerryLayout.available&&!d.originalOnly?action("websiteLayout","Website layout","globe"):"")+
       (browser&&!d.local&&d.id!==sample.id?action("originalSite","Publisher site","globe"):"")+
-      '</div></div>'+(live?.rec&&current===live.rec?liveInfo():d.aiIssue||d.visionIssue?'<aside class="live-info"><div><strong>Context AI needs review</strong><small>'+esc(d.visionIssue||d.aiIssue)+'</small></div>'+action("language","Translation choices","swap")+'</aside>':"")+'<div id="chapterNotes">'+warnings(d)+legacyArtNote(d)+'</div>'+
+      '</div></div>'+(live?.rec&&current===live.rec?liveInfo():d.aiIssue||d.visionIssue?'<aside class="live-info"><div><strong>'+(!d.visionIssue&&!needsReview(d)?"Completed with on-device fallback":"Context AI needs review")+'</strong><small>'+esc(d.visionIssue||d.aiIssue)+'</small></div>'+action("language","Translation choices","swap")+'</aside>':"")+'<div id="chapterNotes">'+warnings(d)+legacyArtNote(d)+'</div>'+
       '<div class="reading-content'+(continuous?' continuous':'')+'">'+d.items.map((it,i)=>readerPiece(it,i,mode,continuous)).join("")+'</div>' +
     '<div id="nextProgress" class="next-card" hidden></div><div class="spread footline"><span class="small muted">End of this page</span>' + (d.next ? action("prepareNext","Prepare next chapter","download")+action("next", "Read next page", "arrow") : action("shelf", "Your shelf", "shelf")) +
     '</div></section>';
@@ -652,6 +647,7 @@
       const failed=doc.items.find(it=>it.ocr==="failed");
       if(failed)return '<div class="pending-piece"><div><strong>'+esc(failed.ocrIssue||"A panel could not be recognized.")+
         '</strong></div>'+action("repairChapter","Reprocess chapter","scan")+'</div>';
+      if(doc.items.some(it=>it.ocrReview))return '<div class="pending-piece"><div><strong>Some speech bubbles need another scan</strong></div>'+action("repairChapter","Reprocess chapter","scan")+'</div>';
       return '<div class="pending-piece"><div><strong>Some passages are in the original language</strong><small>Reopen the translation choices to try again.</small></div>'+action("language","Translation choices","swap")+'</div>';
     }
     if(!doc.items.some(it=>it.type==="image"&&(it.originalURL||it.localImage)))return "";
@@ -879,11 +875,11 @@
     ctx.flow.dispose();live=null;
   }
   function hidePromotion(item,mode){return item.promotion&&mode==="translated"&&prefs.hidePromotions==="on";}
-  function partContent(item,i,mode,continuous){
+  function partContent(item,i,mode){
     const ctx=live&&current===live.rec?live:null,state=ctx?.flow.state(i);
     if(hidePromotion(item,mode))return "";
     if(item.type==="text")return paragraph(item,mode);
-    const art=figure(item,i,mode,continuous);
+    const art=figure(item,i,mode);
     if(state==="failed")return art+'<button class="retry-badge" data-do="retryPiece" data-item="'+i+'">Retry panel</button>';
     return art;
   }
@@ -891,11 +887,11 @@
     if(!viewing(ctx))return;
     FerryLayout.update(i);
     const el=document.getElementById("piece-"+i);if(!el)return;
-    const item=ctx.flow.doc.items[i],continuous=isContinuous(ctx.flow.doc,renderedMode);
+    const item=ctx.flow.doc.items[i];
     const before=el.getBoundingClientRect(),above=before.bottom<0;
     const old=el.querySelector(".art>img");
     // Keep the decoded original in place when its translated layer arrives.
-    const hold=document.createElement("template");hold.innerHTML=partContent(item,i,renderedMode,continuous);
+    const hold=document.createElement("template");hold.innerHTML=partContent(item,i,renderedMode);
     const incoming=hold.content.querySelector(".art>img");
     if(old?.complete&&old.naturalWidth&&incoming&&renderedMode!=="compare")incoming.replaceWith(old);
     el.replaceChildren(hold.content);el.hidden=!!hidePromotion(item,renderedMode);attachLocal(el);
@@ -907,7 +903,9 @@
     FerryLayout.status(ctx.flow.doc,s);
     if(screen==="choose"&&page===ctx.flow.doc){
       const el=$("#scanningCount");if(el)el.textContent=s.scanned+" of "+s.panels+" panels checked"+(page.artLanguages.length?" · "+page.artLanguages.map(lang).join(", "):"");
-      const review=$("#liveReview");if(review)review.hidden=!page.items.some(i=>i.regions?.length);
+      const lines=page.items.reduce((sum,item)=>sum+(item.regions?.length||0),0);
+      const count=$("#dialogueCount");if(count)count.textContent=dialogueCount(lines);
+      const review=$("#liveReview");if(review)review.hidden=!lines;
     }
     if(viewing(ctx)){
       const el=$("#liveInfo");if(el){
@@ -991,7 +989,7 @@
       if(!FerryAccount.profile())authDialog("signIn");
       return;
     }
-    dialog("Use Context AI?",'<p>Cloudflare receives recognized text and nearby dialogue. Unavailable translations stay in the original language for review.</p><div class="actions">'+
+    dialog("Use Context AI?",'<p>Cloudflare receives recognized text and nearby dialogue. If the cloud service is unavailable or reaches its free limit, translation uses models on this device.</p><div class="actions">'+
       action("useContextAI","Use Context AI","","btn primary")+action("close","Cancel")+'</div>');
   }
   async function showWebsiteLayout(){
@@ -1084,7 +1082,7 @@
     }
   }
   const readingSync=new Map();
-  const syncedPrefs=["target","size","mode","theme","lettering","letteringRevision"];
+  const syncedPrefs=["target","size","mode","theme"];
   function syncPrefs(){return Object.fromEntries(syncedPrefs.map(key=>[key,prefs[key]]));}
   function safeCatalogChapter(info){
     const t=FerrySources.titles.find(title=>title.id===info?.titleId),url=FerryCatalog.address(info?.url);if(!t||!url||url.length>540)return "";
@@ -1122,7 +1120,6 @@
         if([17,20,24].includes(value.size))prefs.size=value.size;
         if(["translated","original","compare"].includes(value.mode)&&screen!=="read")prefs.mode=value.mode;
         if(["system","paper","night"].includes(value.theme))prefs.theme=value.theme;
-        if(value.letteringRevision===24&&["captions","inplace"].includes(value.lettering)&&screen!=="read")prefs.lettering=value.lettering;
         savePrefs(false);
       }else if(key.startsWith("follow:")&&typeof value==="boolean"){
         const t=FerrySources.titles.find(t=>t.id===key.slice(7));
@@ -1229,7 +1226,7 @@
         if(!FerryAccount.profile())authDialog("signIn");
         return;
       }
-      dialog("Enable cloud image recognition?",'<p>Panel Ferry sends JPEG crops from online or imported panels, nearby recognized dialogue, and your selected language to Cloudflare. It uses on-device recognition and your chosen text engine when image results are unavailable.</p>'+
+      dialog("Enable cloud image recognition?",'<p>When the local scan needs review, Panel Ferry can send JPEG crops of the affected panels, nearby recognized dialogue, and your selected language to Cloudflare.</p>'+
         '<div class="actions">'+action("cloudVisionConfirm","Enable image recognition","","btn primary")+action("close","Cancel")+'</div>');
       return;
     }
@@ -1282,7 +1279,6 @@
     if(a==="jump")return jump(Number(b.dataset.item));
     if(a==="editLine")return editLine(Number(b.dataset.item),Number(b.dataset.line));
     if(a==="repairChapter")return repairChapter();
-    if(a==="toggleLettering"){prefs.lettering=prefs.lettering==="inplace"?"captions":"inplace";savePrefs();refreshRead();return;}
     if(a==="pauseJob"){go("home");toast("Paused. Open Resume to continue.");return;}
     if(a==="resumeDraft")return resumeDraft();
     if(a==="forgetDraft"){const snapshot=draft?.snapshot;if(snapshot?.local&&!records.some(r=>r.doc.url===snapshot.url))await FerryImports.remove(snapshot.items);if(live&&!live.flow.status().complete){const ctx=live;stopLive();await ctx.flow.forget();}else if(draft?.stage==="live"){await FerryData.write("session",[...Array(draft.snapshot?.items?.length||0)].map((_,i)=>[draft.token+"/"+i,null]).concat([[draft.token+"/position",null]]));}await draftWrite(null);if(screen==="home")home();return;}

@@ -72,7 +72,7 @@
     if(!original)return false;
     const syllable=char=>Math.floor((char.charCodeAt(0)-0xac00)/28);
     if(syllable(original[1])!==syllable(original[2][0]))return false;
-    const rendered=/^[\s"'“‘«]*([\p{L}]{1,2})\s*[-–—,]\s*([\p{L}]{2,})/u.exec(value);
+    const rendered=/^[\s"'“‘«]*([\p{L}]{1,2})\s*(?:[\p{Pd},…]|\.{2,})\s*([\p{L}]{2,})/u.exec(value);
     return !rendered||!rendered[2].toLowerCase().startsWith(rendered[1].toLowerCase());
   }
   function usable(value,job,target){
@@ -167,7 +167,7 @@
       const refs=e.parts.map(text=>{
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
-        const key=cloud?JSON.stringify(["pf29",ai?"context-ai-v2":"cloud",dialogue,e.from,to,context,text]):localKey;
+        const key=cloud?JSON.stringify(["pf29",ai?"context-ai-v3":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,dialogue};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
       });links.push([e.rec,refs]);
@@ -213,6 +213,7 @@
               shared?await FerryRelay.translate(request):await call("cloud",{op:"translate",...request});check();
             if(r.error||r.timeout||!valid(r.texts,batch.length)){
               reason=r.error||(r.timeout?providerName+" did not respond.":providerName+" returned an incomplete batch.");
+              if(ai&&[400,422].includes(r.status))continue;
               if(r.timeout||r.connected===false||r.status===0||[401,403,429,456].includes(r.status)||r.status>=500){
                 const until=Date.now()+(r.status===429&&ai?5*60000:60000);
                 if(ai){
@@ -227,7 +228,6 @@
         if(ai&&pendingJobs().length){
           reason||="Context AI could not produce a usable translation for this passage.";
           for(const job of pendingJobs())job.aiIssue=reason;
-          if(aiOnly)throw Error(reason);
           progress("Using on-device translation",done,entries.length);
         }
         if(cloud&&pendingJobs().length){

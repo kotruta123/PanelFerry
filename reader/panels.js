@@ -4,22 +4,27 @@ const FerryPanels = (() => {
     if (width < 36 || height < 25) return [];
     const stride = width + 1;
     const paper = new Uint32Array(stride * (height + 1));
+    const tinted = short && !inverted ? new Uint32Array(paper.length) : null;
     const dark = new Uint8Array(width * height);
     for (let y = 0; y < height; y++) {
-      let inRow = 0;
+      let inRow = 0, tintedInRow = 0;
       for (let x = 0, j = y * width; x < width; x++, j++) {
         const i = j * 4, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
         const raw = (77*r+150*g+29*b)>>8;
         const light=inverted?255-raw:raw;
-        if(light<168&&pixels[i+3]>=248)dark[j]=1;
+        if(light<(tinted?132:168)&&pixels[i+3]>=248)dark[j]=1;
         const neutral=inverted?Math.max(r,g,b)<=59:Math.min(r,g,b)>=201;
         if(light>=(inverted?211:226)&&neutral&&pixels[i+3]>=248)inRow++;
         const seen = (y + 1) * stride + x + 1;
         paper[seen] = paper[seen - stride] + inRow;
+        if(tinted){
+          if(light>=144&&Math.min(r,g,b)>=118&&pixels[i+3]>=248)tintedInRow++;
+          tinted[seen] = tinted[seen - stride] + tintedInRow;
+        }
       }
     }
-    const paperCount = (l, t, r, b) => paper[b * stride + r] - paper[b * stride + l]
-      - paper[t * stride + r] + paper[t * stride + l];
+    const paperCount = (plane, l, t, r, b) => plane[b * stride + r] - plane[b * stride + l]
+      - plane[t * stride + r] + plane[t * stride + l];
     const glyphs = [], queue = new Int32Array(width * height);
     const tallest = Math.min(115, width * (short ? .23 : .15), height * (short ? .52 : .39));
     const smallest = Math.max(5, Math.floor(width * .006));
@@ -46,8 +51,10 @@ const FerryPanels = (() => {
       if (l < margin || t < margin || r + margin > width || b + margin > height ||
           h < smallest || h > tallest || w < 2 || w > 3.9 * h || end < w * h * .1) continue;
       const ring = (w + 2 * margin) * (h + 2 * margin) - w * h;
-      const clear = paperCount(l - margin, t - margin, r + margin, b + margin) - paperCount(l, t, r, b);
-      if (clear / ring >= .59) glyphs.push({l, r, t, b, h});
+      const ringCount=plane=>paperCount(plane,l-margin,t-margin,r+margin,b+margin)-paperCount(plane,l,t,r,b);
+      const clear = ringCount(paper) / ring;
+      const soft = clear < .59;
+      if (!soft || tinted && ringCount(tinted) / ring >= .76) glyphs.push({l, r, t, b, h, soft});
     }
     // Break horizontal rows at larger gaps. Letters in different balloons should not share a row.
     const rows = [];
@@ -70,6 +77,7 @@ const FerryPanels = (() => {
           next.r = Math.max(next.r, g.r);
           next.t = Math.min(next.t, g.t);
           next.b = Math.max(next.b, g.b);
+          next.soft ||= g.soft;
           next.letters++;
         }
       }
@@ -103,6 +111,7 @@ const FerryPanels = (() => {
         match.l = Math.min(match.l, line.l);
         match.r = Math.max(match.r, line.r);
         match.b = Math.max(match.b, line.b);
+        match.soft ||= line.soft;
         match.letters += line.letters;
         match.lines.push(line);
       }
@@ -117,7 +126,7 @@ const FerryPanels = (() => {
         const l = Math.max(0, g.l-pad), t = Math.max(0, g.t-pad);
         const r = Math.min(width, g.r+pad), b = Math.min(height, g.b+pad);
         const lines=g.lines.map(({l,t,r,b})=>[l,t,r-l,b-t]);
-        return {rect:[l,t,r-l,b-t],rows:lines.length,lines,letters:g.letters,inverted};
+        return {rect:[l,t,r-l,b-t],rows:lines.length,lines,letters:g.letters,inverted,soft:g.soft};
       });
   }
 
@@ -141,9 +150,12 @@ const FerryPanels = (() => {
       for (let yy=0;yy<ch;yy++) {
         for (let xx=0;xx<cw;xx++) {
           const i=((y+yy)*width+x+xx)*4;
-          const paper=s.inverted?255-Math.max(pixels[i],pixels[i+1],pixels[i+2]):Math.min(pixels[i],pixels[i+1],pixels[i+2]);
+          const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+          const paper=s.inverted?255-Math.max(r,g,b):Math.min(r,g,b);
           // Preserve red lettering and strengthen its contrast against flat paper.
-          bytes[header.length+(cursor+yy)*w+sx+xx]=paper<175?Math.max(0,paper-38):paper>220?255:paper;
+          bytes[header.length+(cursor+yy)*w+sx+xx]=s.soft?
+            Math.max(0,Math.min(255,4*((77*r+150*g+29*b)/256-76))):
+            paper<175?Math.max(0,paper-38):paper>220?255:paper;
         }
       }
       cursor+=ch+24;
