@@ -10,6 +10,12 @@ const FerryWeb=(()=>{
     "[data-ad-placement],[data-advertisement],[id^=google_ads_],[id^=div-gpt-ad],[id^=ad-slot-],"+
     "[aria-label='Advertisement' i],.ad-banner,.ad-overlay,.ad-container,.sponsored-banner,.exo-native-widget,.ad-placeholder";
   const adCopy=/\b(?:join\s+instacams|cam\s+to\s+cam\s+now|create\s+your\s+ai\s+girl|your\s+ai\s+slut\s+is\s+waiting)\b/i;
+  const promotionalImage=(src,className,alt,id)=>{
+    const value=[src,className,alt,id].join(" ");
+    return /\b(?:logo|banner|sponsor|advert(?:isement)?|promo(?:tion)?|avatar|watermark)\b/i.test(value)||
+      /\b(?:read|watch)\s+(?:manga|manhwa|webtoon|comics?)\s+online\b/i.test(value)||
+      /\b(?:manga|manhwa|webtoon|comics?)\s+online\s+(?:free|for\s+free)\b/i.test(value);
+  };
   const overlays="[role=dialog],[class*='toast' i],[class*='popup' i],[class*='push-notification' i],[style*='fixed' i]";
   const storySelector=".reading-content,.read-content,#chapter-images,#comic_view_area,#toonLayer,.wt_viewer,.viewer_img,.chapter-content,.reader-area,.comic-reader";
   const block=new Set("ADDRESS ARTICLE ASIDE BLOCKQUOTE CAPTION DD DIV DL DT FIGCAPTION FIGURE FOOTER H1 H2 H3 H4 H5 H6 HEADER LI MAIN NAV OL P PRE SECTION TABLE TD TH TR UL BR".split(" "));
@@ -213,8 +219,9 @@ const FerryWeb=(()=>{
         if(width>0&&width<=2||height>0&&height<=2||seen.has(src.href))return;
         seen.add(src.href);
         const alt=(node.getAttribute("alt")||"").slice(0,300);
+        const promotion=promotionalImage(src.href,node.className,alt,node.id);
         items.push({type:"image",src:src.href,alt,width,height,lang:nextState.lang,artLang:node.getAttribute("lang")||"",
-          secondary:nextState.secondary||/\b(?:logo|avatar|sponsor|advertisement)\b/i.test([node.className,node.id,alt].join(" "))});
+          secondary:nextState.secondary||promotion,promotion});
         return;
       }
       if(block.has(tagName))flush();

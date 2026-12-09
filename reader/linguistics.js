@@ -163,12 +163,12 @@
       }
       if(it.type!=="image")continue;
       if(snapshot.local&&FerryImports.validKey(it.localImage)){
-        items.push({type:"image",src:"",originalURL:it.localImage,localImage:it.localImage,hint:artHint,alt:it.alt||"",width:0,height:0,regions:[],ocr:"pending"});
+        items.push({type:"image",src:"",originalURL:it.localImage,localImage:it.localImage,promotion:!!it.promotion,hint:artHint,alt:it.alt||"",width:0,height:0,regions:[],ocr:"pending"});
         continue;
       }
       const src=web||/^https:\/\//i.test(it.src||"")?media(it.src,url):"";
       if(!src){if(!warnings.includes("Some embedded images could not be imported."))warnings.push("Some embedded images could not be imported.");continue;}
-      items.push({type:"image",src,originalURL:it.src,hint:artworkHint(it.src)||artHint||base(it.artLang),siteHint:base(it.lang)||hint,ref:it.ref,layout:it.layout,alt:it.alt||"",width:Number(it.width)||0,height:Number(it.height)||0,regions:[],ocr:"pending"});
+      items.push({type:"image",src,originalURL:it.src,promotion:!!it.promotion,hint:artworkHint(it.src)||artHint||base(it.artLang),siteHint:base(it.lang)||hint,ref:it.ref,layout:it.layout,alt:it.alt||"",width:Number(it.width)||0,height:Number(it.height)||0,regions:[],ocr:"pending"});
     }
     if(!items.length)throw Error("No readable text or images appeared on this page.");
     const languages=Object.keys(counts).sort((a,b)=>counts[b]-counts[a]);

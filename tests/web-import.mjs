@@ -19,7 +19,7 @@ const reader=new URL("../reader/",import.meta.url);
 const line="스, 슬아… 왔어…?";
 const chapter=`<!doctype html><html lang="ko"><head><title>Illustrated chapter</title>
 <script src="/unexpected.js"></script></head>
-<body><nav>Menu</nav><article><p>${line}</p><figure><img src="/tracker.gif" data-src="art.png" width="240" height="930"><figcaption>Caption</figcaption></figure>
+<body><nav>Menu</nav><article><p>${line}</p><figure><img src="/images/promo-banner.png" alt="Read Manga Online in English Free"><img src="/tracker.gif" data-src="art.png" width="240" height="930"><figcaption>Caption</figcaption></figure>
 <div class="ad-container"><p>Sponsor copy</p><img src="/ad.png"></div><iframe src="/frame.html"></iframe>
 <div class="toast-card" style="position: fixed"><p>Join InstaCams / Cam to Cam now!</p></div>
 <p>Keep this dialogue about advertisements.</p><img src="https://cdn.ads.example/promo.png">
@@ -41,7 +41,9 @@ const fixture=`<!doctype html><meta charset="UTF-8"><script src="/web-bridge.js"
   const texts=snapshot.items.filter(row=>row.type==="text").map(row=>row.text);
   check(JSON.stringify(texts)===JSON.stringify(["Menu",${JSON.stringify(line)},"Caption","Keep this dialogue about advertisements.","End of chapter"]),"reader text order");
   const images=snapshot.items.filter(row=>row.type==="image").map(row=>row.src);
-  check(JSON.stringify(images)===JSON.stringify([location.origin+"/preview/art.png","https://cdn.ads.example/a/allowed.png"]),"lazy image and network rule filtering");
+  check(JSON.stringify(images)===JSON.stringify([location.origin+"/images/promo-banner.png",location.origin+"/preview/art.png","https://cdn.ads.example/a/allowed.png"]),"lazy image and network rule filtering");
+  const promo=snapshot.items.find(row=>row.src===location.origin+"/images/promo-banner.png");
+  check(promo?.promotion===true&&promo.secondary===true,"promotional logo is marked before OCR");
   check(!FerryWeb.address("http://127.0.0.1:1/private")&&!FerryWeb.address("https://10.0.0.1/a"),"same-origin loopback development boundary");
   const original=await capture(url,"unfiltered",false);
   check(original.snapshot.items.some(row=>row.text?.includes("Sponsor copy")),"ad opt-out");

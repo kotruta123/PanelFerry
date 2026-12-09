@@ -13,6 +13,12 @@
       return "";
     }
   }
+  function promotionalImage(src,className,alt,id) {
+    const value=[src,className,alt,id].join(" ");
+    return /\b(?:logo|banner|sponsor|advert(?:isement)?|promo(?:tion)?|avatar|watermark)\b/i.test(value)||
+      /\b(?:read|watch)\s+(?:manga|manhwa|webtoon|comics?)\s+online\b/i.test(value)||
+      /\b(?:manga|manhwa|webtoon|comics?)\s+online\s+(?:free|for\s+free)\b/i.test(value);
+  }
   function snapshot(extra) {
     const items = [], warnings = [...extra];
     let secondary=false,parts=[],previous=null;
@@ -28,7 +34,7 @@
       if(v)emit({type:"text",text:v,lang:lastLang,level,secondary},{parts});
       buffer="";parts=[];
     }
-    const story=document.querySelector(".reading-content, #chapter-images, #comic_view_area, #comic_view, #toonLayer, #sectionContWide, .wt_viewer, .viewer_img, .chapter-content, .reader-area, .comic-reader")||
+    const story=document.querySelector(".reading-content, .read-content, #chapter-images, #comic_view_area, #comic_view, #toonLayer, #sectionContWide, .wt_viewer, .viewer_img, .chapter-content, .reader-area, .comic-reader")||
       document.querySelector("article, main");
     const viewport=Math.max(1,document.documentElement.clientWidth);
     function visit(node, hint = "", heading = 0, peripheral = false) {
@@ -69,7 +75,8 @@
         const width=node.naturalWidth||Number(node.getAttribute("width"))||0;
         const artSize=width>=140&&height>=190||r.width>=120&&r.height>=190;
         const marked=/(?:^|[ _-])(?:logo|banner|sponsor|advert|advertisement|avatar)(?:$|[ _-])/i.test([node.className,node.alt,node.id].join(" "));
-        const bodyArt=!outside&&artSize&&!marked;
+        const promotion=promotionalImage(src,node.className,node.alt,node.id);
+        const bodyArt=!outside&&artSize&&!marked&&!promotion;
         const layout=bodyArt&&r.width>0&&r.height>0&&contentWidth>0?{
           width:Math.max(.1,Math.min(1,r.width/contentWidth)),
           offset:Math.max(0,Math.min(1-r.width/contentWidth,(r.left-(root?.left||0))/contentWidth)),
@@ -77,7 +84,7 @@
             Math.min(1,(r.top-previous.bottom)/contentWidth):0,
         }:null;
         if(bodyArt&&layout)previous=r;
-        emit({type:"image",src,width,height,layout,secondary:outside||marked,lang:node.lang||hint,alt:node.alt||""},{node});
+        emit({type:"image",src,width,height,layout,secondary:outside||marked||promotion,promotion,lang:node.lang||hint,alt:node.alt||""},{node});
         return;
       }
       if (block.has(t) || t === "BR")flush();
