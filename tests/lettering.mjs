@@ -11,6 +11,17 @@ for(const name of ["raster","panels","dialogue","lettering"]){
 }
 const art=vm.runInContext("FerryLettering",env);
 const dialog=vm.runInContext("FerryDialogue",env);
+vm.runInContext(fs.readFileSync(new URL("paddle.js",reader),"utf8"),env);
+const paddle=vm.runInContext("FerryPaddle",env);
+const shadedRows=paddle.regions([
+  {text:"없어",confidence:.95,box:[.18,.43,.17,.036]},
+  {text:"아무것도",confidence:.99,box:[.16,.46,.217,.036]},
+  {text:"o0000o",confidence:.51,box:[.20,.498,.11,.016]},
+  {text:"왜?",confidence:.99,box:[.73,.65,.08,.031]}
+],690,1600);
+assert.deepEqual(Array.from(shadedRows,r=>r.text),["없어 아무것도…","왜?"]);
+assert.equal(dialog.changesKoreanQuestion("왜?","И что?","ru"),true);
+assert.equal(dialog.changesKoreanQuestion("왜?","Почему?","ru"),false);
 const panels=vm.runInContext("FerryPanels",env);
 const W=150,H=80,pixels=new Uint8ClampedArray(W*H*4);
 for(let j=0;j<pixels.length;j+=4)pixels.set([255,248,237,255],j);
@@ -274,7 +285,8 @@ console.log("Bubble grouping, fragment rejection, lettering repair, outline pres
 
 if(chrome){
   const scripts=["vendor/tesseract.min.js","raster.js","panels.js","dialogue.js","hangul.js","linguistics.js","lettering.js"];
-  const assets=new Set([...scripts,"vendor/worker.min.js","vendor/tesseract-core-lstm.js",
+  const assets=new Set([...scripts,"paddle.js","paddle-worker.js","vendor/ort.wasm.min.js","vendor/ort-wasm-simd.wasm",
+    "vendor/pp-det.onnx","vendor/pp-ko.onnx","vendor/pp-ko.dict","vendor/worker.min.js","vendor/tesseract-core-lstm.js",
     "vendor/tesseract-core-lstm.wasm","vendor/kor.traineddata","vendor/hangul-raster.bin"]);
   const html='<meta charset="utf-8">'+scripts.map(name=>'<script src="'+name+'"></script>').join("");
   const server=createServer((req,res)=>{
@@ -353,6 +365,17 @@ if(chrome){
     assert.equal(gradient.ocrReview,false);
     assert.deepEqual(gradient.regions.map(region=>region.text.replace(/[^가-힣]/gu,"")),["스슬아왔어"]);
     console.log("Chromium and bundled Korean OCR recovered both printed lines in the original and gray-blue fixture.");
+    await browser.evaluate(`void(async()=>{
+      const script=document.createElement("script");script.src="paddle.js";
+      await new Promise(resolve=>{script.onload=resolve;document.head.append(script);});
+      const image=new Image();image.src="korean-panel-2.png";await image.decode();
+      const scanner=FerryPaddle.scanner();
+      const rows=await scanner.read(image,false);scanner.close();
+      const regions=FerryPaddle.regions(rows||[],image.naturalWidth,image.naturalHeight);
+      window.paddleResult=regions.map(r=>r.text).join(" ")||"no detections";
+    })()`);
+    const neural=await browser.until("window.paddleResult",45000);
+    assert.match(neural.replace(/[^가-힣]/gu,""),/마지막배가곧출발한대/u);
   }finally{
     await browser?.close();
     await new Promise(resolve=>server.close(resolve));

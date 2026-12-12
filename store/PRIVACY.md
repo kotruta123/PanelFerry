@@ -12,6 +12,10 @@ If you create an account, Firebase Authentication processes your email address a
 
 Use Settings to sign out or choose **Delete cloud account**. Deletion clears synced data and removes the Firebase Auth account. An empty record keyed by a Firebase ID prevents older sessions from restoring deleted content. Local files and reading data remain on the device until you remove them or clear app storage. App operators maintain a private account entitlement for the owner.
 
+## Optional AI Horde translation
+
+Selecting **AI Horde** and confirming the prompt sends recognized text, the chapter title, language choices, nearby dialogue and earlier translations directly to AI Horde. Volunteer server operators can read that text. Requests use anonymous access. The reader keeps artwork on the device for this mode. Change the engine under **Settings → Translation** to stop using this provider.
+
 ## Optional Context AI and web imports
 
 If you enable Context AI, Panel Ferry sends recognized text, nearby lines and language choices to Cloudflare Workers AI. The separate **Cloud image recognition** option also sends cropped comic artwork with nearby recognized dialogue and language choices. With that option off, Panel Ferry keeps artwork on your device during translation. The relay checks your Firebase sign-in and keeps daily quota counts keyed by a hash of your account ID. The relay does not store the submitted crops, OCR text, or translations, and the model request omits publisher URLs and account details. You can turn off either option in **Settings → Translation**.

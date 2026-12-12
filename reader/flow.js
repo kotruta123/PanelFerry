@@ -44,7 +44,9 @@ const FerryFlow=(()=>{
         const rows=await FerryData.read("session",keys);rows.forEach((v,i)=>{if(v)doc.items[i]=v;});
       }else await FerryData.write("session",keys.map(k=>[k,null]));
       doc.translatedTitle=saved.translatedTitle||"";doc.sourceRevision=saved.sourceRevision||"";
-      doc.engine=(saved.engines||[]).join(" · ");doc.target=target;doc.sourceOverride=override;
+      const providers=[...engines].flatMap(name=>name.split(" · "));
+      engines.clear();for(const name of providers)engines.add(name);
+      doc.engine=[...engines].join(" · ");doc.target=target;doc.sourceOverride=override;
       firstArtwork=doc.items.some(item=>item.type==="image"&&item.outputTarget===target&&item.regions?.length);
       for(const it of doc.items)if(it.type==="image"&&it.ocr==="ready")for(const r of it.regions){if(r.lang&&r.lang!=="und"&&!doc.languages.includes(r.lang))doc.languages.push(r.lang);}
       doc.items.forEach((it,i)=>{if(it.ocr==="pending")rememberCorrections(i);});
@@ -143,14 +145,14 @@ const FerryFlow=(()=>{
         while(valid(stamp)&&!error){
           const ids=ordered().filter(i=>state(i)==="translate");
           if(!ids.length&&recognizing)break;
-          const contextAI=options.engine==="ai"||options.contextAI;
+          const contextAI=options.engine==="horde"||options.engine==="ai"||options.contextAI;
           const imageAI=ids.find(needsVision);
           const openingPanel=doc.comic&&!firstArtwork?ids.find(i=>doc.items[i].type==="image"&&doc.items[i].regions?.length):undefined;
           if(doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined&&imageAI===undefined)break;
           const selected=imageAI!==undefined?[imageAI]:openingPanel!==undefined&&!contextAI?[openingPanel]:ids.slice(0,contextAI||titleDone?8:2)
             .filter(i=>i>=priority||ids[0]<priority);
           const first=selected[0]??0,last=selected.at(-1)??0;
-          const lookahead=doc.items.slice(last+1,last+3);
+          const lookahead=doc.items.slice(last+1,last+(contextAI?5:3));
           if(imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
             contextRows(selected.map(i=>doc.items[i])).length<8)break;
           const fallback=override||doc.lang;
@@ -167,12 +169,20 @@ const FerryFlow=(()=>{
             titleDone=true;doc.translatedTitle=doc.translatedTitle||doc.title;break;
           }
           const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
-          const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-2),first)),
+          const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-(contextAI?16:2)),first)),
             after:contextRows(lookahead)};
+          let chapter="";
+          if(options.engine==="horde"){
+            const previous=doc.items.slice(0,first).flatMap(it=>it.regions||[])
+              .filter(r=>r.translated&&!r.translationIssue&&!r.incomplete&&!r.edited)
+              .map(r=>r.text+" → "+r.translated);
+            const history=[...new Set([...previous.slice(0,3),...previous.slice(-10)])];
+            chapter=[doc.title.slice(0,160),...history].join("\n").slice(0,1050);
+          }
           phase="Translating text and dialogue";events.status?.();
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{
             if(valid(stamp)){phase=t&&d?p+" · "+d+" / "+t:p;events.status?.();}
-          },events.packs,()=>valid(stamp),{...options,neighbors});
+          },events.packs,()=>valid(stamp),{...options,neighbors,chapter});
           if(!valid(stamp))return;
           phase="";
           if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}

@@ -41,7 +41,7 @@
       return {};
     }
   }
-  const translationEngine=engine=>["ai","portable"].includes(engine)?engine:"device";
+  const translationEngine=engine=>["ai","horde","portable"].includes(engine)?engine:"device";
   const prefs = Object.assign({theme : "system", size : 20, mode : "translated", target:"en",quality:"best",engine:"device",scope:"auto",artLanguage:"",ocrDetail:"standard",autoNext:"off",websiteLayout:"on",adBlock:"on",hidePromotions:"on"}, loadPrefs());
   const migratePrefs=prefs.engine!==translationEngine(prefs.engine)||["deepLDefault","lettering","letteringRevision"].some(key=>Object.hasOwn(prefs,key));
   prefs.engine=translationEngine(prefs.engine);
@@ -329,7 +329,7 @@
       pref("Text size","Applies to the reading text.",picker("size",[[17,"Small"],[20,"Medium"],[24,"Large"]]))+
       '</div><div class="settings-group"><h2>Translation</h2>'+
       pref("Preferred language","Used when opening a chapter.",optionPref("target",Object.entries(FerryTargets).map(([k,v])=>[k,v.native])))+
-      pref("Translation engine","Context AI uses on-device translation for passages it can’t translate.",engineControls())+
+      pref("Translation engine","AI Horde offers free online translation through volunteer servers. Context AI shares a daily cloud allowance.",engineControls())+
       pref("Context AI in Automatic",contextReady()?"Use Context AI when available, with on-device fallback. A verified account is required.":"Cloud translation is awaiting deployment.",contextReady()?
         action(prefs.contextAI?"contextOff":"contextOn",prefs.contextAI?"Turn off":"Enable for Automatic"):"")+
       (contextReady()?pref("Cloud image recognition","Use Context AI to recheck panels that the local scan could not read.",
@@ -359,7 +359,7 @@
   function optionPref(key,values){
     return '<select aria-label="'+esc({artLanguage:"Artwork language",scope:"Page content",target:"Preferred reading language"}[key]||key)+'" data-setting="'+key+'">'+values.map(([code,name])=>'<option value="'+esc(code)+'" '+(prefs[key]===code?"selected":"")+'>'+esc(name)+'</option>').join("")+'</select>';
   }
-  function engineControls(){return picker("engine",[["device","Automatic"],...(contextReady()?[["ai","Context AI"]]:[]),["portable","Expanded offline"]]);}
+  function engineControls(){return picker("engine",[["device","Automatic"],["horde","AI Horde"],...(contextReady()?[["ai","Context AI"]]:[]),["portable","Expanded offline"]]);}
   const dialogueCount=value=>value+(value===1?" dialogue line":" dialogue lines");
   function chooseView(keepOptions=false){
     const counts=page.items.reduce((n,x)=>{x.type==="image"?n.images++:n.text++;n.lines+=x.regions?.length||0;return n;},{images:0,text:0,lines:0});
@@ -442,7 +442,7 @@
   async function choose(target) {
     const captured = page;
     if (!captured||!FerryTargets[target])return;
-    if(browser&&prefs.engine!=="portable"&&captured.id!==sample.id){
+    if(browser&&prefs.engine==="device"&&captured.id!==sample.id){
       const source=prefs.artLanguage||captured.artLanguages?.[0]||captured.items.find(it=>it.hint)?.hint||sourceOverride||captured.lang;
       FerryDevice.prepareBrowser(source,target);
     }
@@ -832,7 +832,7 @@
     try{
       if(!region.translated){
         const result=await FerryDevice.translate({lang:source,items:[{type:"image",regions:[region]}]},
-          rec.doc.target,"",()=>{},approvePacks,()=>current===rec&&form.isConnected,{engine:"device",quality:prefs.quality});
+          rec.doc.target,"",()=>{},approvePacks,()=>current===rec&&form.isConnected,translationOptions());
         const line=result.items[0].regions[0];
         if(line.translationIssue)throw Error("Enter the translation, or try again when the language model is available.");
         region.translated=line.translated;
@@ -879,7 +879,7 @@
   function translationOptions(){
     const options={engine:translationEngine(prefs.engine),quality:prefs.quality};
     if(options.engine==="device"&&prefs.contextAI)options.contextAI=true;
-    if(options.engine!=="portable"&&prefs.cloudVision===true)options.cloudVision=true;
+    if(!["portable","horde"].includes(options.engine)&&prefs.cloudVision===true)options.cloudVision=true;
     return options;
   }
   let live=null,liveRequest=0,backgroundLink=null,queuedNext=null,upNext=null,libraryContext=null;
@@ -1011,7 +1011,7 @@
       if(!FerryAccount.profile())authDialog("signIn");
       return;
     }
-    dialog("Use Context AI?",'<p>Cloudflare receives recognized text and nearby dialogue. If the cloud service is unavailable or reaches its free limit, translation uses models on this device.</p><div class="actions">'+
+    dialog("Use Context AI?",'<p>Cloudflare receives recognized text and nearby dialogue. If the daily allowance runs out, you can retry the remaining passages later.</p><div class="actions">'+
       action("useContextAI","Use Context AI","","btn primary")+action("close","Cancel")+'</div>');
   }
   async function showWebsiteLayout(){
@@ -1255,8 +1255,8 @@
     if(a==="cloudVisionOff"||a==="cloudVisionConfirm"){
       prefs.cloudVision=a==="cloudVisionConfirm";savePrefs(false);closeModal();settings();return;
     }
-    if(a==="useContextAI"){
-      prefs.engine="ai";savePrefs(false);closeModal();
+    if(a==="useContextAI"||a==="useHorde"){
+      prefs.engine=a==="useHorde"?"horde":"ai";savePrefs(false);closeModal();
       if(screen==="choose")chooseView(true);else settings();
       return;
     }
@@ -1374,6 +1374,11 @@
     if(a==="confirmPack"){try{await FerryDevice.remove(b.dataset.val);closeModal();settings();}catch{toast("Could not remove this pack.");}return;}
     if (a === "pref") {
       const k = b.dataset.pref;
+      if(k==="engine"&&b.dataset.val==="horde"&&prefs.engine!=="horde"){
+        return dialog("Use AI Horde?",'<p>Free online translation with no daily chapter cap in Panel Ferry. Processing time depends on the volunteer queue.</p>'+
+          '<p>Volunteer operators can read the chapter title, recognized text, nearby dialogue and earlier translations. Artwork stays on this device during translation.</p>'+
+          '<div class="actions">'+action("useHorde","Use AI Horde","","btn primary")+action("close","Cancel")+'</div>');
+      }
       if(k==="engine"&&b.dataset.val==="ai"&&prefs.engine!=="ai")return promptContextAI();
       prefs[k] = k === "size" ? Number(b.dataset.val) : k === "engine" ? translationEngine(b.dataset.val) : b.dataset.val;
       savePrefs();

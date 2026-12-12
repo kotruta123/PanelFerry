@@ -733,7 +733,7 @@ input::placeholder {
   box-shadow:none;
   text-align:center;
   text-wrap:balance;
-  overflow-wrap:anywhere;
+  overflow-wrap:normal;
   hyphens:none;
 }
 

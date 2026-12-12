@@ -197,15 +197,15 @@ const partialBatch=await run({lang:"ko",items:[{type:"image",regions:[
   {text:"밥 먹었어.",lang:"ko"},{text:"늦게 왔어요.",lang:"ko"}
 ]}]},"ai","en");
 assert.deepEqual(Array.from(partialBatch.items[0].regions,region=>[region.translated,region.translationProvider]),
-  [["I ate.","Context AI"],["The device translated this.","On-device translation"]]);
+  [["I ate.","Context AI"],["늦게 왔어요.",undefined]]);
+assert.equal(localRequests,0,"Cloud-only mode never invokes a device model for missing lines.");
 localRequests=0;
 const fallbackFixture={lang:"ko",items:[{type:"image",regions:[{text:"오늘 한도를 다 썼어.",lang:"ko"}]}]};
 const contextFallback=await run(fallbackFixture,"ai","en");
-assert.equal(contextFallback.items[0].regions[0].translated,"The device translated this.");
-assert.equal(contextFallback.items[0].regions[0].translationProvider,"On-device translation");
-assert.ok(!contextFallback.items[0].regions[0].translationIssue);
+assert.equal(contextFallback.items[0].regions[0].translated,"오늘 한도를 다 썼어.");
+assert.equal(contextFallback.items[0].regions[0].translationIssue,"Daily allowance reached.");
 assert.equal(contextFallback.aiIssue,"Daily allowance reached.");
-assert.equal(localRequests,1,"Explicit Context AI also finishes with the free local model when quota runs out.");
+assert.equal(localRequests,0,"Explicit Context AI keeps the source available for a later online retry.");
 const localEdition=await env.FerryDevice.translate(fallbackFixture,"en","",()=>{},()=>true,()=>true,{engine:"device",contextAI:true});
 assert.match(localEdition.engine,/On-device/u);
 assert.equal(localEdition.items[0].regions[0].translated,"The device translated this.");
@@ -215,7 +215,7 @@ assert.equal(aiRequests.length,6);
 signedIn=false;
 const guest=await run({lang:"ko",items:[{type:"text",lang:"ko",text:"손님 모드"}]},"ai","en");
 assert.match(guest.aiIssue,/verified account/u);
-assert.equal(guest.items[0].translated,"The device translated this.");
+assert.equal(guest.items[0].translated,"손님 모드");
 assert.equal(aiRequests.length,6,"A guest cannot submit text to Context AI.");
 console.log("Context AI passed authenticated opt-in, scoped neighboring context, EN/RU output, isolated caching and quota fallback with a mocked endpoint.");
 
@@ -354,7 +354,7 @@ await webContext.FerryDevice.prepareBrowser("ko","ru");
 webContext.navigator.userActivation.isActive=false;
 const webFallback=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
   {text:"이제 가셔야 합니다.",lang:"ko"},{text:"무당산 (武當山)",lang:"ko"}
-]}]},"ru","",()=>{},()=>false,()=>true,{engine:"ai"});
+]}]},"ru","",()=>{},()=>false,()=>true,{engine:"device",contextAI:true});
 assert.equal(webFallback.engine,"Browser translation");
 assert.deepEqual(Array.from(webFallback.items[0].regions,r=>r.translated),["Вам пора идти.","Гора Удан"]);
 webContext.Date=class extends Date {static now(){return Date.now()+6*60000;}};
@@ -364,3 +364,39 @@ const locationCard=await webContext.FerryDevice.translate({lang:"ko",items:[{typ
 ]}]},"ru","",()=>{},()=>false,()=>true,{engine:"ai"});
 assert.equal(locationCard.engine,"Context AI");
 assert.equal(locationCard.items[0].regions[0].translated,"Гора Удан");
+
+webContext.AbortController=AbortController;
+webContext.AbortSignal=AbortSignal;
+let callsToHorde=0;
+webContext.fetch=async(url,request)=>{
+  assert.equal(request.credentials,"omit");
+  assert.equal(request.headers.Authorization,undefined);
+  if(url.endsWith("/models"))return {ok:true,json:async()=>({data:[{
+    id:"Qwen/Qwen4-35B-A3B",context_length:8192,top_provider:{max_completion_tokens:512},
+    supported_parameters:["response_format","reasoning_effort"]
+  }]})};
+  assert.equal(url,"https://oai.aihorde.net/v1/chat/completions");
+  const body=JSON.parse(request.body);
+  assert.equal(body.max_tokens,512);
+  assert.equal(body.reasoning_effort,"none");
+  const {context,lines}=JSON.parse(body.messages[1].content);
+  assert.match(context,/Chapter one/);
+  assert.equal(lines[0],"왜?");
+  callsToHorde++;
+  if(callsToHorde>1)return {ok:false,status:429,headers:{get:()=>"5"}};
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:'{"0":"Почему?"}'}}]})};
+};
+vm.runInContext(fs.readFileSync(new URL("horde.js",root),"utf8"),webContext);
+const askHorde=chapter=>webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
+  {text:"왜?",lang:"ko"}
+]}]},"ru","",()=>{},()=>{throw Error("Unexpected model download");},()=>true,{engine:"horde",chapter});
+for(let i=0;i<2;i++){
+  const answer=await askHorde("Chapter one");
+  assert.equal(answer.engine,"AI Horde");
+  assert.equal(answer.items[0].regions[0].translated,"Почему?");
+}
+assert.equal(callsToHorde,1);
+const queued=await askHorde("Chapter one, another speaker");
+assert.equal(queued.items[0].regions[0].translated,"왜?");
+assert.match(queued.items[0].translationIssue||queued.items[0].regions[0].translationIssue,/busy/);
+console.log("Guest AI Horde translation uses chapter context, isolated caching and online-only retries.");

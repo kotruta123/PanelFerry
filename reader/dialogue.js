@@ -16,6 +16,7 @@ const FerryDialogue=(()=>{
       });
     }
     if(lang==="ko"){
+      result=result.replace(/^바로나(?=[,，])/u,"바로 나");
       result=result.replace(/\s*([(（]\p{Script=Han}+[)）])\s*(?=[가-힣])/gu,"$1")
         .replace(/^([가-힣 ]+)\s*[(（](\p{Script=Han}+)[)）]$/u,(all,reading,han)=>{
           const joined=reading.replaceAll(" ","");
@@ -106,6 +107,10 @@ const FerryDialogue=(()=>{
     if(!asksForDetail.test(question))return false;
     const output=(normalize(translated).match(/[^!?！？。]+[?？]/gu)||[]).at(0)?.replace(/^[\s"'‘“«]+/u,"");
     if(!output)return true;
+    if(/^왜[?!？！]+$/u.test(question.trim())){
+      if(target==="en")return !/\b(why|how come)\b/i.test(output);
+      if(target==="ru")return !/(?:почему|зачем|отчего|с чего|из-за чего)/iu.test(output);
+    }
     // Other forms can express the same question. Only flag recognizable yes/no constructions.
     if(target==="en"){
       return /^(?:am|is|are|was|were|do|does|did|can|could|will|would|have|has|had|may|should|must)\b/i.test(output)&&
@@ -123,7 +128,7 @@ const FerryDialogue=(()=>{
       const text=normalize(row.text);
       if(!validBox(row.box)||!text||text.length>900||row.box[2]*width<7||row.box[3]*height<6)continue;
       const lang=force||detect(text,row.lang||hint);
-      if(!sensible(text,row.confidence,!!row.cropped)&&(!(row.cropped||row.group!==undefined)||
+      if(!row.paddleFragment&&!sensible(text,row.confidence,!!row.cropped)&&(!(row.cropped||row.group!==undefined)||
           (text.match(/\p{L}/gu)||[]).length<2||row.confidence<.42)) continue;
       const prior=dedup.find(x=>coverage(x.box,row.box)>.62&&
         (similarity(x.text,text)||x.lang===lang&&coverage(x.box,row.box)>.84));

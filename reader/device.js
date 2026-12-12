@@ -44,7 +44,11 @@
     return browser?.open(url,token,blockAds)||false;
   }
   function stopWorker(){clearTimeout(idle);worker?.terminate();worker=null;}
-  function cancel(){if(workerTask){const task=workerTask;workerTask=null;stopWorker();task.reject(Error("Paused."));}}
+  let communityRequest;
+  function cancel(){
+    communityRequest?.abort();
+    if(workerTask){const task=workerTask;workerTask=null;stopWorker();task.reject(Error("Paused."));}
+  }
   function run(payload,progress,onPart){
     clearTimeout(idle);if(!worker)worker=new Worker("translator-worker.js");
     return new Promise((resolve,reject)=>{
@@ -88,6 +92,10 @@
   const scriptLetters=(text,target)=>(text.match(targetScripts[target.split("-")[0]]||/\p{Script=Latin}/gu)||[]).length;
   function translatedText(value,job,target){
     if(typeof value!=="string"||job.from!=="ko"||!["en","ru"].includes(target))return value;
+    // Korean confirmation questions often translate to declarative word order in Russian.
+    if(target==="ru"&&job.dialogue&&/잖아(?:요)?[?？]$/u.test(job.text)&&
+      /(?:^|\s)же\s/iu.test(value)&&!/[?？]/u.test(value))
+      value=value.trim().replace(/[.!]?$/u,"?");
     const text=value.replace(/\s*[(（](\p{Script=Han}+)[)）]/gu,(all,han)=>job.text.includes(han)?"":all).trim();
     // The alternate reading of a location may be romanized even in a Cyrillic translation.
     if(target==="ru"&&/^[가-힣 ]+[(（]\p{Script=Han}+[)）]$/u.test(job.text)&&/\p{Script=Cyrillic}/u.test(text))
@@ -120,11 +128,11 @@
     return usable(value,{text,from,dialogue:true},to)&&(!finalQuestion.test(text)||finalQuestion.test(value))&&
       scriptLetters(value,to)*2>=value.match(/\p{L}/gu).length;
   }
-  function* cloudBatches(jobs,ai){
+  function* cloudBatches(jobs,ai,community=false,limit=ai?8:12){
     let batch=[],characters=0;
     for(const job of jobs){
       const size=ai?job.text.length:Array.from(job.text).length;
-      if(batch.length&&(batch.length===(ai?8:12)||characters+size>(ai?1900:6000))){
+      if(batch.length&&(batch.length===limit||characters+size>(community?320:ai?1900:6000))){
         yield batch;batch=[];characters=0;
       }
       batch.push(job);characters+=size;
@@ -135,7 +143,8 @@
     const {from,lettering}=ordered[index];
     const matching=rows=>rows.filter(row=>row.from===from&&row.lettering===lettering).map(row=>row.rec.text);
     const adjacent=rows=>(rows||[]).filter(row=>row.lang===from&&row.lettering===lettering).map(row=>row.text);
-    const start=Math.floor(index/8)*8,end=start+8;
+    const offset=lettering?ordered.findIndex(row=>row.lettering):0;
+    const start=offset+Math.floor((index-offset)/8)*8,end=start+8;
     const before=[...adjacent(neighbors?.before),...matching(ordered.slice(Math.max(0,start-2),start))].join("\n");
     const batch=matching(ordered.slice(start,end)).join("\n");
     const after=[...matching(ordered.slice(end,end+2)),...adjacent(neighbors?.after)].join("\n");
@@ -149,7 +158,9 @@
   }
   async function translate(page,to,override,progress,confirm,active,options={}){
     const quality=options.quality==="quick"?"quick":"best",deepL=options.engine==="cloud",fallbackOnly=options.engine==="portable";
-    const ai=options.engine==="ai"||options.engine==="device"&&options.contextAI===true;
+    const community=options.engine==="horde",onlineOnly=community||options.engine==="ai";
+    const ai=onlineOnly||options.engine==="device"&&options.contextAI===true;
+    const aiName=community?"AI Horde":"Context AI";
     const cloud=deepL||ai,shared=deepL&&options.relay===true;
     const compact=typeof window.PanelHost?.compact==="function"&&!fallbackOnly;
     const check=()=>{if(!active())throw Error("Paused.");};
@@ -187,13 +198,14 @@
         if(!cloud){e.rec.translated=e.rec.text;e.rec.translationIssue="Source language uncertain.";continue;}
         e.from="";
       }
-      const context=cloud?cloudContext(ordered,i,options.neighbors,ai?1600:3500):"";
+      const nearby=cloud?cloudContext(ordered,i,options.neighbors,ai?1600:3500):"";
+      const context=community&&e.lettering?[options.chapter,nearby].filter(Boolean).join("\n"):nearby;
       const group=JSON.stringify([e.from,context,e.lettering]);
       if(!groups.has(group))groups.set(group,[]);
       const refs=e.parts.map(text=>{
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
-        const key=cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
+        const key=cloud?JSON.stringify(["pf29",community?"horde-v1":ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,dialogue};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
       });links.push([e.rec,refs]);
@@ -203,9 +215,9 @@
     hits.forEach((value,i)=>{
       const job=entries[i];
       const text=translatedText(value,job,to);
-      if(usable(text,job,to)){job.value=text;job.provider=ai?"Context AI":"Translation memory";done++;}
+      if(usable(text,job,to)){job.value=text;job.provider=ai?aiName:"Translation memory";done++;}
     });
-    if(done)engines.add(ai?"Context AI":"Translation memory");
+    if(done)engines.add(ai?aiName:"Translation memory");
     const update=()=>progress("Translating text and dialogue",done,entries.length);
     async function accept(batch,values,engine,cacheKey){
       if(!valid(values,batch.length))return 0;
@@ -227,9 +239,23 @@
       const {from,context}=group[0],pairId=from+":"+to;
       let reason="";
       try{
-        const providerName=ai?"Context AI":shared?"DeepL · shared":"DeepL · contextual";
+        const providerName=ai?aiName:shared?"DeepL · shared":"DeepL · contextual";
         const aiReady=ai&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
-        if(ai&&!aiReady)reason=typeof FerryCloudAI!=="undefined"&&FerryCloudAI.configured()?
+        if(community){
+          const controller=new AbortController();
+          communityRequest=controller;
+          try{
+            // A malformed or incomplete reply gets one smaller request just for the missing keys.
+            for(const revision of [false,true]){
+              for(const batch of cloudBatches(pendingJobs(),true,true,revision?3:8)){
+                check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);
+                const request={from,to,context,texts:batch.map(j=>j.text),revision};
+                const result=await FerryHorde.translate(request,controller.signal);
+                check();await accept(batch,result.texts,aiName,"key");
+              }
+            }
+          }finally{if(communityRequest===controller)communityRequest=null;}
+        }else if(ai&&!aiReady)reason=typeof FerryCloudAI!=="undefined"&&FerryCloudAI.configured()?
           "Sign in to a verified account to use Context AI.":"Context AI is unavailable.";
         else if(ai&&contextAIWait?.until>Date.now())reason=contextAIWait.reason;
         else if(cloud&&(ai||Date.now()>=(deeplWait.get(shared)||0))){
@@ -254,8 +280,9 @@
           }
         }
         if(ai&&pendingJobs().length){
-          reason||="Context AI could not produce a usable translation for this passage.";
+          reason||=aiName+" could not produce a usable translation for this passage.";
           for(const job of pendingJobs())job.aiIssue=reason;
+          if(onlineOnly)throw Error(reason);
           progress("Using on-device translation",done,entries.length);
         }
         if(cloud&&pendingJobs().length){
