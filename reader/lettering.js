@@ -160,17 +160,27 @@ const FerryLettering=(()=>{
     }
     if(repaint<Math.max(8,w*h*.0027)||repaint>w*h*.38)return null;
     // Include antialiasing and JPEG fringes immediately around the confirmed glyphs.
-    const halo=bg.rows?Math.max(2,Math.min(5,Math.round(median(inkBoxes.map(box=>box[3]))*.12))):w>900?3:2;
-    for(let y=halo;y<h-halo;y++)for(let x=halo,p=y*w+halo;x<w-halo;x++,p++){
+    // On dark shaded paper a colored glow can extend well past the bright letter core.
+    const glow=bg.rows&&bg.mean<90;
+    const lineHeight=median(inkBoxes.map(box=>box[3]));
+    const halo=glow?Math.max(4,Math.min(14,Math.round(lineHeight*.25))):
+      bg.rows?Math.max(2,Math.min(5,Math.round(lineHeight*.12))):w>900?3:2;
+    const pad=glow?halo:1;
+    for(let y=1;y<h-1;y++)for(let x=1,p=y*w+1;x<w-1;x++,p++){
       if(marked[p]!==2)continue;
+      if(marked[p-1]===2&&marked[p+1]===2&&marked[p-w]===2&&marked[p+w]===2)continue;
       for(let yy=-halo;yy<=halo;yy++)for(let xx=-halo;xx<=halo;xx++){
-        if(Math.abs(xx)+Math.abs(yy)>halo+1)continue;
+        if(x+xx<1||x+xx>=w-1||y+yy<1||y+yy>=h-1)continue;
+        const distance=Math.abs(xx)+Math.abs(yy);
+        if(distance>halo+1)continue;
         const at=p+yy*w+xx;
-        if(marked[at]||!slots.some(([l,t,r,b])=>x+xx>=l-1&&x+xx<r+1&&y+yy>=t-1&&y+yy<b+1))continue;
+        if(marked[at])continue;
+        if(!slots.some(([l,t,r,b])=>x+xx>=l-pad&&x+xx<r+pad&&y+yy>=t-pad&&y+yy<b+pad))continue;
         if(bg.rows){
           const k=at*3,j=at*4;
-          if(Math.max(Math.abs(data[j]-estimated[k]),Math.abs(data[j+1]-estimated[k+1]),
-            Math.abs(data[j+2]-estimated[k+2]))<12)continue;
+          const red=data[j]-estimated[k],green=data[j+1]-estimated[k+1],blue=data[j+2]-estimated[k+2];
+          if(glow&&distance>5&&Math.min(red,green,blue)<-5)continue;
+          if(!glow&&Math.max(Math.abs(red),Math.abs(green),Math.abs(blue))<12)continue;
         }
         marked[at]=1;
       }

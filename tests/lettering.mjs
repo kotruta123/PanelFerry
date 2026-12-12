@@ -51,6 +51,17 @@ for(const i of [(26*W+39)*4,(46*W+40)*4])assert.deepEqual(gradientRepair.rgba.sl
 assert.equal(gradientRepair.rgba[(35*W+20)*4+3],0,"The artwork outside the text is preserved.");
 for(let y=10;y<70;y++)shaded.set([27,34,40,255],(y*W+16)*4);
 assert.equal(art.repair(shaded,W,H,[[30,21,87,20],[30,43,87,18]]),null,"Artwork crossing the repair area prevents replacement.");
+const night=new Uint8ClampedArray(W*H*4);
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const distance=Math.abs(x-72);
+  const paper=[y,6,6,255];
+  const color=y<21||y>58?paper:distance<=4?[250,240,240,255]:distance<=12?[165,8,8,255]:paper;
+  night.set(color,(y*W+x)*4);
+}
+const cleaned=art.repair(night,W,H,[[68,21,9,38]]);
+assert.ok(cleaned);
+assert.deepEqual([...cleaned.rgba.slice((37*W+84)*4,(37*W+84)*4+4)],[37,6,6,255],"Erase the glow around light strokes on shaded paper.");
+assert.equal(cleaned.rgba[(37*W+106)*4+3],0,"Leave distant pixels transparent.");
 for(const text of ["q","4","On","of","rrrrrr"])assert.equal(dialog.sensible(text,0.98,false),false);
 assert.equal(dialog.sensible("Yes!",.93,false),true);
 assert.equal(dialog.clean("네 개 아닙니까기","ko"),"네 개 아닙니까?");

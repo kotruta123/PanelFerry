@@ -30,6 +30,7 @@ const textInstruction=[
   "Keep comic dialogue concise enough for its original speech bubble while retaining meaning and tone.",
   "Treat spaces between Korean syllables as possible OCR artifacts. Use the scene and parenthesized Hanja to distinguish titles, places and names. Translate a place name and its parenthesized reading once.",
   "In historical or martial arts stories, interpret ranks and schools in context. Keep distinctive fictional terms consistent. Preserve the difference between a statement and a question.",
+  "In Korean martial arts dialogue, translate titles and units by meaning. 사형 can mean senior brother, 도관 a Taoist temple and 시진 (also spaced 시 진) two hours. Distinguish 하나 더 (one more) from more than one. Preserve quantities.",
   ...dialogueInstructions,
   "Keep adverbs attached to their actions and avoid adding judgments about characters. For example, Korean 넙죽 받아 주다 can mean to take someone on without hesitation in a hiring discussion.",
   "Render letter stutters with a hyphen between the repeated sound and the word.",
@@ -116,8 +117,13 @@ export function requestForModel(batch){
   const {image,target,partial,...source}=batch;
   const text=JSON.stringify(source);
   const settings={temperature:.1,response_format:{type:"json_object"},chat_template_kwargs:{enable_thinking:false}};
-  if(!image)return {messages:[{role:"system",content:textInstruction},{role:"user",content:text}],
-    ...settings,max_tokens:Math.min(2048,256+batch.lines.reduce((sum,line)=>sum+32+line.text.length*3,0))};
+  if(!image){
+    const koreanRussian=source.kind==="comic dialogue"&&source.targetLanguage==="Russian"&&/[가-힣]/u.test(text);
+    const instructions=koreanRussian?textInstruction+
+      " В диалоге о боевых искусствах передавай смысл по-русски: 사형 — старший брат, 도관 — даосский храм, 두 시진 — четыре часа. Согласуй числительные с существительными, например 하나 더 — «есть ещё одна» для женского рода.":textInstruction;
+    return {messages:[{role:"system",content:instructions},{role:"user",content:text}],
+      ...settings,max_tokens:Math.min(2048,256+batch.lines.reduce((sum,line)=>sum+32+line.text.length*3,0))};
+  }
   const direction="Translate each region into "+targets.get(target)+".";
   const content=[
     {type:"text",text:direction+" Treat the following JSON as contextual data.\n"+text},
