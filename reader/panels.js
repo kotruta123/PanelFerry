@@ -127,7 +127,11 @@ const FerryPanels = (() => {
         const l = Math.max(0, g.l-pad), t = Math.max(0, g.t-pad);
         const r = Math.min(width, g.r+pad), b = Math.min(height, g.b+pad);
         const lines=g.lines.map(({l,t,r,b})=>[l,t,r-l,b-t]);
-        return {rect:[l,t,r-l,b-t],rows:lines.length,lines,letters:g.letters,inverted,soft:g.soft};
+        const surface=g.soft&&tinted?tinted:paper;
+        const surround=paperCount(surface,l,t,r,b)-paperCount(surface,g.l,g.t,g.r,g.b);
+        const border=(r-l)*(b-t)-(g.r-g.l)*(g.b-g.t);
+        return {rect:[l,t,r-l,b-t],rows:lines.length,lines,letters:g.letters,inverted,soft:g.soft,
+          clearMargin:surround>=border*.85};
       });
   }
 
@@ -149,12 +153,14 @@ const FerryPanels = (() => {
       const [x,y,cw,ch]=s.rect, sx=Math.floor((w-cw)/2);
       positions.push({x,y,sx,sy:cursor,cw,ch,group,region:s.rect});
       for (let yy=0;yy<ch;yy++) {
+        const shift=s.straighten?Math.round((yy-ch/2)*.16):0;
         for (let xx=0;xx<cw;xx++) {
           const i=((y+yy)*width+x+xx)*4;
           const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
           const paper=s.inverted?255-((77*r+150*g+29*b)>>8):Math.min(r,g,b);
           // Preserve red lettering and strengthen its contrast against flat paper.
-          bytes[header.length+(cursor+yy)*w+sx+xx]=s.soft?
+          if(xx+shift<0||xx+shift>=cw)continue;
+          bytes[header.length+(cursor+yy)*w+sx+xx+shift]=s.soft?
             Math.max(0,Math.min(255,3*((77*r+150*g+29*b)/256-80))):
             paper<175?Math.max(0,paper-38):paper>220?255:paper;
         }

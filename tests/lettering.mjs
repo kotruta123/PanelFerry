@@ -53,6 +53,8 @@ for(let y=10;y<70;y++)shaded.set([27,34,40,255],(y*W+16)*4);
 assert.equal(art.repair(shaded,W,H,[[30,21,87,20],[30,43,87,18]]),null,"Artwork crossing the repair area prevents replacement.");
 for(const text of ["q","4","On","of","rrrrrr"])assert.equal(dialog.sensible(text,0.98,false),false);
 assert.equal(dialog.sensible("Yes!",.93,false),true);
+assert.equal(dialog.clean("네 개 아닙니까기","ko"),"네 개 아닙니까?");
+assert.equal(dialog.clean("무 당 산 (武當山)","ko"),"무당산 (武當山)");
 const rows=[
   {text:"Me... vuelvo",confidence:.88,group:1,box:[.17,.15,.5,.11],cropped:true},
   {text:"loca.",confidence:.82,group:1,box:[.32,.27,.29,.10],cropped:true},

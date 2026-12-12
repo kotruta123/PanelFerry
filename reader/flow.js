@@ -176,7 +176,9 @@ const FerryFlow=(()=>{
           if(!valid(stamp))return;
           phase="";
           if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}
-          if(!result.engine.startsWith("Page is already")&&!result.engine.startsWith("Original where"))engines.add(result.engine);
+          if(!result.engine.startsWith("Page is already")&&!result.engine.startsWith("Original where")){
+            for(const provider of result.engine.split(" · "))engines.add(provider);
+          }
           doc.engine=[...engines].join(" · ")||"Original language";doc.target=target;
           selected.forEach((i,j)=>{
             const dest=doc.items[i],out=result.items[j];dest.outputTarget=target;

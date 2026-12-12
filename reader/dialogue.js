@@ -22,7 +22,8 @@ const FerryDialogue=(()=>{
           return joined.length===Array.from(han).length?joined+" ("+han+")":all;
         });
       // Italic question and exclamation marks are sometimes joined into a spurious final syllable.
-      result=result.replace(/(습니까|입니까)기$/u,"$1?");
+      result=result.replace(/([가-힣])니까기$/u,(all,stem)=>
+        (stem.charCodeAt(0)-0xac00)%28===17?stem+"니까?":all);
       // OCR may insert spaces into the common Korean past-tense ending.
       result=result.replace(/(\p{Script=Hangul})\s+(았|었|였)\s*(어(?:요)?|다|지|죠|습니다|나요)(?=$|[^\p{Script=Hangul}])/gu,"$1$2$3");
       result=result.replace(/([가-힣])\s+(어(?:요)?|다|지|죠|습니다|나요)(?=$|[^\p{Script=Hangul}])/gu,

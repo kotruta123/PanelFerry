@@ -357,3 +357,10 @@ const webFallback=await webContext.FerryDevice.translate({lang:"ko",items:[{type
 ]}]},"ru","",()=>{},()=>false,()=>true,{engine:"ai"});
 assert.equal(webFallback.engine,"Browser translation");
 assert.deepEqual(Array.from(webFallback.items[0].regions,r=>r.translated),["Вам пора идти.","Гора Удан"]);
+webContext.Date=class extends Date {static now(){return Date.now()+6*60000;}};
+webContext.FerryCloudAI.translate=async()=>({texts:["Гора Удан (Wudangshan)"]});
+const locationCard=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
+  {text:"무당산 (武當山)",lang:"ko"}
+]}]},"ru","",()=>{},()=>false,()=>true,{engine:"ai"});
+assert.equal(locationCard.engine,"Context AI");
+assert.equal(locationCard.items[0].regions[0].translated,"Гора Удан");

@@ -86,6 +86,14 @@
     ru:/\p{Script=Cyrillic}/gu,uk:/\p{Script=Cyrillic}/gu,th:/\p{Script=Thai}/gu,zh:/\p{Script=Han}/gu,
   };
   const scriptLetters=(text,target)=>(text.match(targetScripts[target.split("-")[0]]||/\p{Script=Latin}/gu)||[]).length;
+  function translatedText(value,job,target){
+    if(typeof value!=="string"||job.from!=="ko"||!["en","ru"].includes(target))return value;
+    const text=value.replace(/\s*[(（](\p{Script=Han}+)[)）]/gu,(all,han)=>job.text.includes(han)?"":all).trim();
+    // The alternate reading of a location may be romanized even in a Cyrillic translation.
+    if(target==="ru"&&/^[가-힣 ]+[(（]\p{Script=Han}+[)）]$/u.test(job.text)&&/\p{Script=Cyrillic}/u.test(text))
+      return text.replace(/\s*[(（][\p{Script=Latin}\p{M} ’'-]+[)）]$/u,"").trim();
+    return text;
+  }
   function droppedKoreanStutter(source,value){
     const original=/^([가-힣])\s*,\s*([가-힣]{1,4})[아야](?=…|\.{2,}|[!?？！])/u.exec(source);
     if(!original)return false;
@@ -194,7 +202,8 @@
     let done=0;
     hits.forEach((value,i)=>{
       const job=entries[i];
-      if(usable(value,job,to)){job.value=value;job.provider=ai?"Context AI":"Translation memory";done++;}
+      const text=translatedText(value,job,to);
+      if(usable(text,job,to)){job.value=text;job.provider=ai?"Context AI":"Translation memory";done++;}
     });
     if(done)engines.add(ai?"Context AI":"Translation memory");
     const update=()=>progress("Translating text and dialogue",done,entries.length);
@@ -202,10 +211,7 @@
       if(!valid(values,batch.length))return 0;
       const writes=[];
       batch.forEach((job,i)=>{
-        let value=values[i];
-        if(job.from==="ko"&&["en","ru"].includes(to)&&typeof value==="string"){
-          value=value.replace(/\s*[(（](\p{Script=Han}+)[)）]/gu,(all,han)=>job.text.includes(han)?"":all).trim();
-        }
+        const value=translatedText(values[i],job,to);
         if(usable(value,job,to)){job.value=value;job.provider=engine;writes.push([job[cacheKey],job.value]);}
       });
       if(writes.length){
