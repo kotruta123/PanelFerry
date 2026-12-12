@@ -5,10 +5,18 @@ const shell=new URL("index.html",self.registration.scope).href;
 const localAssets=new Set(assets.map(file=>new URL(file,self.registration.scope).href));
 
 self.addEventListener("install",event=>{
-  event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll([...localAssets].map(url=>new Request(url,{cache:"reload"})))));
+  event.waitUntil((async()=>{
+    const cache=await caches.open(cacheName);
+    await cache.addAll([...localAssets].map(url=>new Request(url,{cache:"reload"})));
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener("activate",event=>{
-  event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith(prefix)&&key!==cacheName).map(key=>caches.delete(key)))));
+  event.waitUntil((async()=>{
+    await self.clients.claim();
+    const keys=await caches.keys();
+    await Promise.all(keys.filter(key=>key.startsWith(prefix)&&key!==cacheName).map(key=>caches.delete(key)));
+  })());
 });
 self.addEventListener("fetch",event=>{
   const {request}=event;

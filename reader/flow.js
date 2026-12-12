@@ -61,7 +61,7 @@ const FerryFlow=(()=>{
       if(it.promotion)return "skipped";
       if(it.ocr==="pending")return "scan";
       if(!target||it.outputTarget!==target)return "translate";
-      return it.translationIssue||it.ocrReview?"partial":"ready";
+      return it.translationIssue||it.ocrReview||it.placementReview?"partial":"ready";
     };
     function getStatus(){
       let ready=0,scanned=0,failed=0,partial=0,panels=0,skipped=0,issue="",scanIssue="",aiIssue="";
@@ -69,7 +69,10 @@ const FerryFlow=(()=>{
         const status=state(i);
         if(status==="ready")ready++;
         if(status==="skipped")skipped++;
-        if(status==="partial"){partial++;issue||=it.translationIssue||(it.ocrReview?"Some speech bubbles need another scan.":"");}
+        if(status==="partial"){
+          partial++;
+          issue||=it.translationIssue||(it.placementReview?"Some translations could not fit safely inside the artwork.":"Some speech bubbles need another scan.");
+        }
         aiIssue||=it.aiIssue||"";
         if(it.type==="image"){
           panels++;if(it.ocr!=="pending")scanned++;
@@ -151,7 +154,6 @@ const FerryFlow=(()=>{
           if(imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
             contextRows(selected.map(i=>doc.items[i])).length<8)break;
           const fallback=override||doc.lang;
-          // Pass the title along so Context AI can retain it while focusing on dialogue.
           const includeTitle=imageAI===undefined&&(openingPanel===undefined||contextAI)&&!titleDone&&!!fallback&&fallback!=="und";
           if(imageAI!==undefined){
             await enhance(imageAI,stamp);
@@ -174,7 +176,7 @@ const FerryFlow=(()=>{
           if(!valid(stamp))return;
           phase="";
           if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}
-          if(!result.engine.startsWith("Page is already"))engines.add(result.engine);
+          if(!result.engine.startsWith("Page is already")&&!result.engine.startsWith("Original where"))engines.add(result.engine);
           doc.engine=[...engines].join(" · ")||"Original language";doc.target=target;
           selected.forEach((i,j)=>{
             const dest=doc.items[i],out=result.items[j];dest.outputTarget=target;
@@ -231,22 +233,32 @@ const FerryFlow=(()=>{
       const it=doc.items[i];
       rememberCorrections(i);
       visionAttempts.delete(i);
-      it.ocr="pending";delete it.outputTarget;delete it.ocrIssue;changed(i);
+      if(it.placementReview)it.ocrReview=true;
+      it.ocr="pending";delete it.outputTarget;delete it.ocrIssue;delete it.placementReview;changed(i);
+    }
+    function resetStrips(i){
+      let first=i,last=i;
+      while(first>0&&doc.items[first-1].regions?.some(r=>r.seam))first--;
+      while(last+1<doc.items.length&&doc.items[last].regions?.some(r=>r.seam))last++;
+      for(let index=first;index<=last;index++)if(doc.items[index].ocr!=="pending")resetPanel(index);
+      return first;
     }
     function retry(i){
       if(doc.items[i]?.type!=="image")return;
       pause();
       if(complete)doc.items.forEach((_,index)=>saveItem(index));
-      resetPanel(i);priority=i;complete=false;start();
+      priority=resetStrips(i);complete=false;start();
     }
     function retryRemaining(){
       if(disposed)return;
       pause();
       for(const [i,it] of doc.items.entries()){
-        if(it.ocr==="failed"||it.ocrReview)resetPanel(i);
-        else if(it.translationIssue||it.aiIssue){delete it.outputTarget;changed(i);}
+        if(it.ocr==="failed"||it.ocrReview||it.placementReview)resetStrips(i);
+        else if(it.translationIssue){delete it.outputTarget;changed(i);}
         else if(complete)saveItem(i);
       }
+      priority=doc.items.findIndex(it=>it.ocr==="pending");
+      if(priority<0)priority=0;
       complete=false;start();
     }
     function advance(i){if(Number.isInteger(i)&&i>=0&&i<doc.items.length){priority=i;events.status?.();pump(pass);}}

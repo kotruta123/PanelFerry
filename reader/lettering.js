@@ -87,7 +87,28 @@ const FerryLettering=(()=>{
     const layer=flat&&repairInk(data,w,h,inkBoxes,flat);
     if(layer)return layer;
     const shaded=shadedBackdrop(data,w,h);
-    return shaded&&(repairInk(data,w,h,inkBoxes,shaded)||repairInk(data,w,h,inkBoxes,shaded,72));
+    if(shaded)return repairInk(data,w,h,inkBoxes,shaded)||repairInk(data,w,h,inkBoxes,shaded,72);
+    // Glowing white type can sit on dark, textured paper. Keep the texture outside the glyphs.
+    if(inkBoxes.length<2||w<32||h<24)return null;
+    const rows=[];
+    let bright=0;
+    for(let y=0;y<h;y++){
+      const edges=[];
+      for(let x=0;x<w;x++){
+        const pixel=sample(data,(y*w+x)*4),light=luminance(pixel);
+        const side=x<5||x>=w-5;
+        if(side||y<4||y>=h-4){
+          if(light>100)return null;
+          if(side)edges.push(pixel);
+        }
+        if(light>175)bright++;
+      }
+      const sideColor=colors=>[0,1,2].map(c=>median(colors.map(pixel=>pixel[c])));
+      rows.push([sideColor(edges.slice(0,5)),sideColor(edges.slice(5))]);
+    }
+    if(bright<w*h*.035||bright>w*h*.32)return null;
+    const central=rows[Math.floor(h/2)][0];
+    return repairInk(data,w,h,inkBoxes,{central,rows,mean:luminance(central)},115);
   }
 
   function repairInk(data,w,h,inkBoxes,bg,contrast=55){
@@ -231,6 +252,16 @@ const FerryLettering=(()=>{
     return [l/W,t/H,(r-l)/W,(b-t)/H];
   }
 
+  function panelRegions(items,i){
+    const own=items[i]?.regions||[],previous=items[i-1]?.regions;
+    if(!previous?.some(r=>r.seam))return own;
+    const lower=previous.flatMap((r,index)=>{
+      if(!r.seam||items[i].width!==r.seam.width||items[i].height!==r.seam.nextHeight)return [];
+      return [{...r,box:r.seam.nextBox,continued:index}];
+    });
+    return own.concat(lower);
+  }
+
   function inspect(img,region,others){
     if(!img?.complete||!img.naturalWidth||region?.incomplete||!validBox(region?.box))return null;
     if(!cache.has(img))cache.set(img,new WeakMap());const values=cache.get(img);
@@ -297,9 +328,63 @@ const FerryLettering=(()=>{
     return lines;
   }
 
+  // Verify a continuous white margin around the lines, allowing the corners to follow an oval.
+  function seamFrame(data,width,height,lines){
+    const left=Math.min(...lines.map(r=>r[0]))-3,top=Math.min(...lines.map(r=>r[1]))-3;
+    const w=Math.max(...lines.map(r=>r[0]+r[2]))+3-left,h=Math.max(...lines.map(r=>r[1]+r[3]))+3-top;
+    if(left<1||top<1||left+w>=width||top+h>=height||w*h>600000)return null;
+    const inset=[];
+    for(let y=0;y<h;y++){
+      const light=x=>{
+        const i=((top+y)*width+left+x)*4;
+        return data[i+3]>=247&&Math.min(data[i],data[i+1],data[i+2])>=209;
+      };
+      let pad=0;
+      while(pad<w*.15&&(!light(pad)||!light(w-pad-1)||!light(pad+1)||!light(w-pad-2)))pad++;
+      if(pad>=w*.15)return null;
+      const intervals=lines.filter(([,b,,d])=>top+y>=b-2&&top+y<b+d+2);
+      for(let x=pad;x<w-pad;x++){
+        if(!light(x)&&!intervals.some(([a,,c])=>left+x>=a-2&&left+x<a+c+2))return null;
+      }
+      inset.push(pad);
+    }
+    return {left,top,w,h,inset};
+  }
+  function seamCanvas(img,region){
+    const {height,upper,width,nextHeight}=region.seam;
+    if(!img?.complete||img.naturalWidth!==width||!validBox(region.box)||!Number.isInteger(height)||
+      !Number.isInteger(upper)||upper<=0||upper>=height||height>880||width>1800)return null;
+    const lower=region.continued!==undefined;
+    const rows=lower?height-upper:upper;
+    if(lower&&img.naturalHeight!==nextHeight||Math.abs(region.box[3]*img.naturalHeight-rows)>1)return null;
+    const c=document.createElement("canvas");c.width=Math.round(width*region.box[2]);c.height=rows;
+    const ctx=c.getContext("2d");
+    ctx.textAlign="center";ctx.textBaseline="middle";
+    if(/[\u0590-\u08ff]/u.test(region.translated))ctx.direction="rtl";
+    for(let size=Math.min(100,Math.floor(width*.056),height);size>=5;size--){
+      ctx.font="650 "+size+"px system-ui, sans-serif";
+      const lines=wrap(ctx,region.translated,c.width-5-2*Math.max(...region.seam.inset)),step=size*1.12;
+      if(!lines.length||lines.length*step>height-4)continue;
+      ctx.fillStyle="#fff";
+      for(let y=0;y<rows;y++){
+        const pad=region.seam.inset[y+(lower?upper:0)];
+        ctx.fillRect(pad,y,c.width-2*pad,1);
+      }
+      ctx.fillStyle="#171717";
+      const center=height/2-(lower?upper:0);
+      lines.forEach((line,i)=>ctx.fillText(line,c.width/2,center+(i-(lines.length-1)/2)*step));
+      return c;
+    }
+    return null;
+  }
+
   function patch(img,region,others){
     const text=region.translated?.trim();
     if(!text||FerryDialogue.equivalent(text,region.text))return null;
+    if(region.seam){
+      const canvas=seamCanvas(img,region),data=canvas?.toDataURL("image/png").slice(22);
+      return data&&data.length<=148000?{box:region.box,data,width:img.naturalWidth,height:img.naturalHeight}:null;
+    }
     const layer=inspect(img,region,others);if(!layer)return null;
     const [x,y,w,h]=layer.frame,W=img.naturalWidth,H=img.naturalHeight;
     const c=document.createElement("canvas");c.width=Math.round(w*W);c.height=Math.round(h*H);
@@ -324,6 +409,7 @@ const FerryLettering=(()=>{
   }
 
   function overlay(img,region,others){
+    if(region.seam)return null;
     const layer=inspect(img,region,others);
     if(!layer?.flat)return null;
     const background="#"+layer.background.map(value=>value.toString(16).padStart(2,"0")).join("");
@@ -350,6 +436,19 @@ const FerryLettering=(()=>{
     if(!img?.complete||!img.naturalWidth||!region?.translated?.trim())return;
     const text=region.translated.trim();
     if(FerryDialogue.equivalent(text,region.text))return;
+    if(region.seam){
+      const saved=painted.get(mask);
+      if(saved?.text!==text||saved?.src!==img.src){
+        const canvas=seamCanvas(img,region);
+        if(!canvas)return;
+        mask.width=canvas.width;mask.height=canvas.height;
+        mask.getContext("2d").drawImage(canvas,0,0);
+        painted.set(mask,{text,src:img.src});
+      }
+      Object.assign(mask.style,position(region.box));mask.hidden=false;
+      Object.assign(el.style,position(region.box),{color:"transparent"});el.hidden=false;
+      return;
+    }
     const layer=inspect(img,region,regions);
     let fits=!!layer&&fitText(el,layer.frame,layer.foreground);
     if(fits&&painted.get(mask)!==layer){
@@ -362,5 +461,5 @@ const FerryLettering=(()=>{
     if(fits){Object.assign(mask.style,position(layer.box));mask.hidden=false;}
     else el.hidden=true;
   }
-  return {candidate,flatColor:fillColor,repair,inspect,fit,patch,overlay};
+  return {candidate,flatColor:fillColor,repair,inspect,fit,patch,overlay,panelRegions,seamFrame};
 })();

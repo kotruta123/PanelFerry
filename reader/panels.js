@@ -13,8 +13,9 @@ const FerryPanels = (() => {
         const raw = (77*r+150*g+29*b)>>8;
         const light=inverted?255-raw:raw;
         if(light<(tinted?132:168)&&pixels[i+3]>=248)dark[j]=1;
-        const neutral=inverted?Math.max(r,g,b)<=59:Math.min(r,g,b)>=201;
-        if(light>=(inverted?211:226)&&neutral&&pixels[i+3]>=248)inRow++;
+        // A red glow around white letters is dark in luminance even when its red channel is bright.
+        const paperPixel=inverted?raw<=62:light>=226&&Math.min(r,g,b)>=201;
+        if(paperPixel&&pixels[i+3]>=248)inRow++;
         const seen = (y + 1) * stride + x + 1;
         paper[seen] = paper[seen - stride] + inRow;
         if(tinted){
@@ -122,7 +123,7 @@ const FerryPanels = (() => {
       .filter(g => g.letters >= (short?2:4) && (g.lines.length > 1 || g.r - g.l >= g.unit * (short?1.3:2.4)))
       .sort((a,b) => b.letters - a.letters).slice(0,14)
       .sort((a,b) => a.t-b.t || a.l-b.l).map(g => {
-        const pad = Math.max(5, Math.round(g.unit * .24));
+        const pad = Math.max(5, Math.round(g.unit * (g.soft?.55:.24)));
         const l = Math.max(0, g.l-pad), t = Math.max(0, g.t-pad);
         const r = Math.min(width, g.r+pad), b = Math.min(height, g.b+pad);
         const lines=g.lines.map(({l,t,r,b})=>[l,t,r-l,b-t]);
@@ -151,10 +152,10 @@ const FerryPanels = (() => {
         for (let xx=0;xx<cw;xx++) {
           const i=((y+yy)*width+x+xx)*4;
           const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
-          const paper=s.inverted?255-Math.max(r,g,b):Math.min(r,g,b);
+          const paper=s.inverted?255-((77*r+150*g+29*b)>>8):Math.min(r,g,b);
           // Preserve red lettering and strengthen its contrast against flat paper.
           bytes[header.length+(cursor+yy)*w+sx+xx]=s.soft?
-            Math.max(0,Math.min(255,4*((77*r+150*g+29*b)/256-76))):
+            Math.max(0,Math.min(255,3*((77*r+150*g+29*b)/256-80))):
             paper<175?Math.max(0,paper-38):paper>220?255:paper;
         }
       }

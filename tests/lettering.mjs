@@ -260,7 +260,7 @@ assert.equal(cancelled.items[0].ocr,"pending","A cancelled recognition run canno
 console.log("Bubble grouping, fragment rejection, lettering repair, outline preservation, and atomic replacement passed.");
 
 if(chrome){
-  const scripts=["vendor/tesseract.min.js","raster.js","panels.js","dialogue.js","hangul.js","linguistics.js"];
+  const scripts=["vendor/tesseract.min.js","raster.js","panels.js","dialogue.js","hangul.js","linguistics.js","lettering.js"];
   const assets=new Set([...scripts,"vendor/worker.min.js","vendor/tesseract-core-lstm.js",
     "vendor/tesseract-core-lstm.wasm","vendor/kor.traineddata","vendor/hangul-raster.bin"]);
   const html='<meta charset="utf-8">'+scripts.map(name=>'<script src="'+name+'"></script>').join("");
@@ -297,17 +297,39 @@ if(chrome){
         }
         ctx.putImageData(pixels,0,0);
         files.push(await new Promise(resolve=>canvas.toBlob(resolve)));
+        const second=await createImageBitmap(files[1]);
+        const halves=[];
+        for(const offset of [848,-152]){
+          const strip=document.createElement("canvas");strip.width=720;strip.height=1000;
+          const draw=strip.getContext("2d");draw.fillStyle="black";draw.fillRect(0,0,720,1000);
+          draw.drawImage(second,0,offset);
+          files.push(await new Promise(resolve=>strip.toBlob(resolve)));
+          strip.naturalWidth=720;strip.naturalHeight=1000;strip.complete=true;halves.push(strip);
+        }
+        second.close();
         const snapshot={title:"Fixture",local:true,lang:"ko",url:location.origin+"/chapter/1",
           items:files.map((_,i)=>({type:"image",localImage:String(i)}))};
         const scanned=await FerryLanguage.analyze(snapshot,()=>{},()=>true,{}, {artLanguage:"ko"}, {
           localBlob:panel=>files[Number(panel.localImage)]
         });
-        window.fixtureResult=scanned.items;
+        const seam=scanned.items[3].regions.find(r=>r.seam);
+        if(seam)seam.translated="Hurry! The last boat is leaving soon!";
+        const pieces=halves.map((img,i)=>{
+          const rows=FerryLettering.panelRegions(scanned.items,i+3);
+          const row=rows.find(r=>r.seam);
+          return row&&FerryLettering.patch(img,row,rows)?.box;
+        });
+        window.fixtureResult={items:scanned.items,pieces};
       })().catch(error=>{window.fixtureResult={error:error.message};});
     }`);
     const result=await browser.until("window.fixtureResult",60000);
     assert.ok(!result.error,result.error);
-    const [first,second,gradient]=result;
+    const [first,second,gradient,top,bottom]=result.items;
+    assert.equal(top.regions.find(row=>row.seam)?.text.replace(/[^가-힣]/gu,""),"서둘러마지막배가곧출발한대");
+    assert.equal(bottom.regions.length,0,"The second strip must not retranslate a fragment of the joined balloon.");
+    assert.ok(result.pieces.every(Boolean),"Both strips receive their slice of a single translated balloon.");
+    assert.equal(result.pieces[0][1]+result.pieces[0][3],1);
+    assert.equal(result.pieces[1][1],0);
     assert.equal(first.ocr,"ready");
     assert.equal(first.ocrReview,false);
     assert.deepEqual(first.regions.map(region=>region.text),["스, 슬아… 왔어…?"]);

@@ -1,7 +1,7 @@
 import {createRemoteJWKSet,jwtVerify} from "jose";
 
-export const model="@cf/openai/gpt-oss-120b";
-export const visionModel="@cf/google/gemma-4-26b-a4b-it";
+export const model="@cf/google/gemma-4-26b-a4b-it";
+export const visionModel=model;
 const textBodyLimit=24*1024,encodedImageLimit=512*1024,maxImageDimension=1280,maxRegions=12;
 const languageCode=/^[a-z]{2,3}(?:-[A-Za-z]{4})?$/;
 const cyrillicTargets=new Set(["ru","uk"]);
@@ -28,6 +28,8 @@ const textInstruction=[
   "Translate only the entries in lines. Nearby text is context for speaker, relationship, register, and ambiguous references.",
   "Resolve references with nearby context only when the current line supports them. Use a short pronoun when the target language needs one. Never repeat details from a different utterance.",
   "Keep comic dialogue concise enough for its original speech bubble while retaining meaning and tone.",
+  "Treat spaces between Korean syllables as possible OCR artifacts. Use the scene and parenthesized Hanja to distinguish titles, places and names. Translate a place name and its parenthesized reading once.",
+  "In historical or martial arts stories, interpret ranks and schools in context. Keep distinctive fictional terms consistent. Preserve the difference between a statement and a question.",
   ...dialogueInstructions,
   "Keep adverbs attached to their actions and avoid adding judgments about characters. For example, Korean 넙죽 받아 주다 can mean to take someone on without hesitation in a hiring discussion.",
   "Render letter stutters with a hyphen between the repeated sound and the word.",
@@ -113,9 +115,9 @@ async function readBody(request){
 export function requestForModel(batch){
   const {image,target,partial,...source}=batch;
   const text=JSON.stringify(source);
-  const settings={temperature:.1,response_format:{type:"json_object"}};
+  const settings={temperature:.1,response_format:{type:"json_object"},chat_template_kwargs:{enable_thinking:false}};
   if(!image)return {messages:[{role:"system",content:textInstruction},{role:"user",content:text}],
-    ...settings,reasoning_effort:"low",max_tokens:1536};
+    ...settings,max_tokens:Math.min(2048,256+batch.lines.reduce((sum,line)=>sum+32+line.text.length*3,0))};
   const direction="Translate each region into "+targets.get(target)+".";
   const content=[
     {type:"text",text:direction+" Treat the following JSON as contextual data.\n"+text},
@@ -125,13 +127,13 @@ export function requestForModel(batch){
     {role:"system",content:direction+" Write every translated value in "+source.targetLanguage+
       " and keep each transcription in its original language. "+visionInstruction},
     {role:"user",content}
-  ],...settings,chat_template_kwargs:{enable_thinking:false},max_tokens:1600};
+  ],...settings,max_tokens:1600};
 }
 
 export function estimateNeurons(modelRequest){
   const [system,user]=modelRequest.messages.map(message=>message.content);
   const image=Array.isArray(user),text=image?user.find(part=>part.type==="text").text:user;
-  const [inputRate,outputRate]=image?[9091,27273]:[31818,68182];
+  const [inputRate,outputRate]=[9091,27273];
   // Count UTF-8 bytes as text tokens and allow extra tokens for the chat template and one image.
   const input=new TextEncoder().encode(system+text).byteLength+chatTokenAllowance+(image?imageTokenAllowance:0);
   return Math.ceil((input*inputRate+modelRequest.max_tokens*outputRate)/1_000_000);

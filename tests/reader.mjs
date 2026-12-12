@@ -333,3 +333,27 @@ assert.equal(f.candidate({...r,box:[0,.1,.5,.3]},[],800,1000),null);
 assert.equal(f.candidate({...r,uncertainBox:true},[],800,1000),null,"Model-only boxes cannot repaint artwork.");
 console.log("31 different inputs: two native batches on first read, zero additional calls on repeat. Translation memory separates languages, quality and cloud context.");
 console.log("Clean balloon eligibility passed for flat lettering, textured borders, overlapping regions, clipped boxes and uncertain OCR.");
+
+const webContext=vm.createContext({
+  URL,console,setTimeout,clearTimeout,setInterval,clearInterval,document:{hidden:false},
+  FerryWeb:{web:true},FerryLanguage:{detect:()=>"ko"},FerryData:env.FerryData,
+  navigator:{userActivation:{isActive:true}},
+  FerryCloudAI:{available:()=>true,translate:async()=>({status:429,error:"Daily allowance reached."})},
+  Translator:{
+    availability:async()=> "downloadable",
+    create:async({sourceLanguage,targetLanguage})=>{
+      assert.equal(sourceLanguage,"ko");assert.equal(targetLanguage,"ru");
+      return {translate:async text=>text==="이제 가셔야 합니다."?"Вам пора идти.":"Гора Удан (武當山)"};
+    }
+  }
+});
+webContext.window=webContext;
+for(const name of ["model-data","dialogue","device"])
+  vm.runInContext(fs.readFileSync(new URL(name+".js",root),"utf8"),webContext);
+await webContext.FerryDevice.prepareBrowser("ko","ru");
+webContext.navigator.userActivation.isActive=false;
+const webFallback=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
+  {text:"이제 가셔야 합니다.",lang:"ko"},{text:"무당산 (武當山)",lang:"ko"}
+]}]},"ru","",()=>{},()=>false,()=>true,{engine:"ai"});
+assert.equal(webFallback.engine,"Browser translation");
+assert.deepEqual(Array.from(webFallback.items[0].regions,r=>r.translated),["Вам пора идти.","Гора Удан"]);

@@ -30,3 +30,10 @@ assert.ok(result.box[0]<=11&&result.box[2]>=68);
 assert.equal(await engine.recover(canvas,width,height,[11,15,68,39],"뺐다~",null,.99),null);
 assert.equal(await engine.recover(canvas,width,height,[11,15,68,39],"of",null,.92),null);
 console.log("A short Hangul line can recover a missed syllable from the original pixels.");
+canvas.fill(255);
+glyph("떴",10,15);glyph("구",36,15);glyph("나",62,15);
+for(let p=0;p<canvas.length;p+=4){
+  const white=255-canvas[p];
+  canvas.set([Math.max(85,white),white,white,255],p);
+}
+assert.equal(await engine.readSyllables(canvas,width,height,[10,15,76,24],true),"떴구나");

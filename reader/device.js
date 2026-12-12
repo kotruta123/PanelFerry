@@ -4,6 +4,25 @@
   let serial=0,worker=null,workerTask=null,idle;const id=()=>String(++serial);
   window.panelDeviceReply=r=>{const p=pending.get(r.id);if(p){clearInterval(p.timer);pending.delete(r.id);p.resolve(r);}};
   const browser=typeof FerryWeb!=="undefined"&&FerryWeb.web?FerryWeb:null;
+  let browserPair;
+  function prepareBrowser(from,to){
+    if(!browser||!window.Translator||!from||from==="und"||from===to)return;
+    const key=from+":"+to;
+    if(browserPair?.key===key)return browserPair.ready;
+    const options={sourceLanguage:from,targetLanguage:to};
+    const previous=browserPair;
+    const ready=(async()=>{
+      try{
+        const status=await window.Translator.availability(options);
+        if(status==="unavailable"||status!=="available"&&!navigator.userActivation?.isActive)return null;
+        return await window.Translator.create(options);
+      }catch{return null;}
+    })();
+    browserPair={key,ready};
+    previous?.ready.then(model=>model?.destroy());
+    ready.then(model=>{if(!model&&browserPair?.ready===ready)browserPair=null;});
+    return ready;
+  }
   function call(kind,payload) {
     if(browser&&kind==="catalog")return browser.catalog(payload);
     if(browser&&kind==="account"&&typeof FerryWebAccount!=="undefined")return FerryWebAccount.handle(payload);
@@ -122,8 +141,7 @@
   }
   async function translate(page,to,override,progress,confirm,active,options={}){
     const quality=options.quality==="quick"?"quick":"best",deepL=options.engine==="cloud",fallbackOnly=options.engine==="portable";
-    const aiOnly=options.engine==="ai";
-    const ai=aiOnly||options.engine==="device"&&options.contextAI===true;
+    const ai=options.engine==="ai"||options.engine==="device"&&options.contextAI===true;
     const cloud=deepL||ai,shared=deepL&&options.relay===true;
     const compact=typeof window.PanelHost?.compact==="function"&&!fallbackOnly;
     const check=()=>{if(!active())throw Error("Paused.");};
@@ -131,7 +149,7 @@
     const title={text:doc.title||"",lang:FerryLanguage.detect(doc.title,doc.lang)};
     const speech=new Set(doc.items.flatMap(item=>item.type==="image"?item.regions||[]:[]));
     const engines=new Set();
-    const all=[...(ai?[]:[title]),...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
+    const all=[title,...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
     const ordered=all.filter(rec=>{
       if(options.cloudVision&&speech.has(rec)&&rec.visionTarget===to&&rec.translated?.trim()&&rec.translationProvider){
         engines.add(rec.translationProvider);return false;
@@ -167,7 +185,7 @@
       const refs=e.parts.map(text=>{
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
-        const key=cloud?JSON.stringify(["pf29",ai?"context-ai-v3":"cloud",dialogue,e.from,to,context,text]):localKey;
+        const key=cloud?JSON.stringify(["pf29",ai?"context-ai-v4":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,dialogue};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
       });links.push([e.rec,refs]);
@@ -184,7 +202,11 @@
       if(!valid(values,batch.length))return 0;
       const writes=[];
       batch.forEach((job,i)=>{
-        if(usable(values[i],job,to)){job.value=values[i];job.provider=engine;writes.push([job[cacheKey],job.value]);}
+        let value=values[i];
+        if(job.from==="ko"&&["en","ru"].includes(to)&&typeof value==="string"){
+          value=value.replace(/\s*[(（](\p{Script=Han}+)[)）]/gu,(all,han)=>job.text.includes(han)?"":all).trim();
+        }
+        if(usable(value,job,to)){job.value=value;job.provider=engine;writes.push([job[cacheKey],job.value]);}
       });
       if(writes.length){
         if(cacheKey)await FerryData.write("phrases",writes);
@@ -250,7 +272,18 @@
             }else break;
           }
         }
-        if(!fallbackOnly&&from&&(!compact||hasCompact)&&(unavailable.get(pairId)||0)<Date.now()){
+        if(browser&&!fallbackOnly&&from&&pendingJobs().length&&window.Translator){
+          progress("Preparing browser translation",done,entries.length);
+          const translator=await prepareBrowser(from,to);check();
+          if(translator){
+            for(const job of pendingJobs()){
+              check();
+              const value=await translator.translate(job.text).catch(()=>null);check();
+              await accept([job],[value],"Browser translation","localKey");
+            }
+          }
+        }
+        if(!browser&&!fallbackOnly&&from&&(!compact||hasCompact)&&(unavailable.get(pairId)||0)<Date.now()){
           const missing=pendingJobs();
           for(let n=0;n<missing.length;n+=24){
             check();const batch=missing.slice(n,n+24),r=await call("translate",{from,to,texts:batch.map(j=>j.text)});check();
@@ -309,6 +342,6 @@
     get nativeOCR(){return typeof window.PanelHost?.vision==="function";},
     get identify(){return !!ios||typeof window.PanelHost?.identify==="function";},
     get compact(){return typeof window.PanelHost?.compact==="function";},
-    call,open,translate,cancel,installed,usableDialogue,
+    call,open,translate,cancel,installed,usableDialogue,prepareBrowser,
     resetDeepL:()=>deeplWait.clear(),remove:async pair=>{cancel();stopWorker();await deletePack(pair);}};
 })();

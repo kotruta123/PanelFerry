@@ -58,6 +58,51 @@ const FerryHangul = (() => {
     return [...scores].sort((a,b)=>b[1]-a[1]).slice(0,2);
   }
 
+  // A low-confidence OCR line can still have evenly spaced, individually legible syllables.
+  async function readSyllables(data,width,height,line,inverted){
+    const [x,y,w,h]=line;
+    if(h<18||h>110||w<h*1.6||w>h*6||x<1||y<1||x+w>=width||y+h>=height)return null;
+    const columns=[];
+    for(let col=x;col<x+w;col++){
+      let top=y+h,bottom=y;
+      for(let row=y;row<y+h;row++)if(ink(data,width,col,row,inverted)>95){
+        top=Math.min(top,row);bottom=row+1;
+      }
+      if(bottom>top)columns.push({col,top,bottom});
+    }
+    if(!columns.length)return null;
+    const last=columns.at(-1),dot=columns.filter(c=>c.col>=last.col-h*.18);
+    const period=dot.every(c=>c.top>y+h*.69)&&dot.length>=2;
+    if(period)columns.splice(-dot.length);
+    if(!columns.length)return null;
+    const start=columns[0].col,end=columns.at(-1).col+1;
+    const count=Math.round((end-start)/h);
+    if(count<2||count>5)return null;
+    const pitch=(end-start)/count;
+    if(pitch<h*.81||pitch>h*1.12)return null;
+    const glyphs=[];
+    let left=start;
+    for(let i=1;i<=count;i++){
+      let right=end;
+      if(i<count){
+        const center=start+i*pitch;
+        const gap=columns.filter((c,k)=>k&&c.col>columns[k-1].col+1&&Math.abs(c.col-center)<pitch*.2)
+          .sort((a,b)=>Math.abs(a.col-center)-Math.abs(b.col-center))[0];
+        if(!gap)return null;
+        right=gap.col;
+      }
+      const part=columns.filter(c=>c.col>=left&&c.col<right);
+      if(!part.length)return null;
+      const top=Math.min(...part.map(c=>c.top)),bottom=Math.max(...part.map(c=>c.bottom));
+      if(bottom-top<h*.72||part.at(-1).col-left<h*.58)return null;
+      glyphs.push([left,top,part.at(-1).col+1,bottom]);left=right;
+    }
+    const font=await fonts();if(!font)return null;
+    const matches=glyphs.map(box=>closest(stretched(data,width,box,inverted),font));
+    if(matches.some(([a,b])=>!b||a[1]<.69||a[1]-b[1]<.016))return null;
+    return matches.map(([best])=>best[0]).join("")+(period?".":"");
+  }
+
   async function recover(data,width,height,box,text,spot,confidence){
     const raw=String(text).trim().replace(/\s+(?=[~～…!.?！？。:])/gu,"");
     const guess=raw.match(/^([가-힣]{1,2})([~～…!.?！？。:]*)$/u);
@@ -159,5 +204,5 @@ const FerryHangul = (() => {
     }
     return clean/total>=.85?[a,b,Math.max(c,r+1),d]:box;
   }
-  return {recover,sameLineInk,trailingInk,includePunctuation};
+  return {recover,readSyllables,sameLineInk,trailingInk,includePunctuation};
 })();

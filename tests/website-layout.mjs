@@ -20,7 +20,7 @@ const env=vm.createContext({setTimeout:(fn,ms)=>ms===12000?setTimeout(fn,ms).unr
     return {};
   }
 },FerryDialogue:{visible:()=>true,equivalent:(a,b)=>a===b},FerryLettering:{
-  patch:(_,region)=>region.box?{box:region.box,data:"cG5n"}:null,overlay:()=>null
+  panelRegions:(items,i)=>items[i].regions||[],patch:(_,region)=>region.box?{box:region.box,data:"cG5n"}:null,overlay:()=>null
 },Image:class {
   naturalWidth=420;naturalHeight=840;
   set src(value){queueMicrotask(this.onload);}

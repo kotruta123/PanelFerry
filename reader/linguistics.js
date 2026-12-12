@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=33;
+  const recognitionVersion=34;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -198,8 +198,10 @@
     function check(){if(stopped||!active())throw Error("Paused.");}
     if(hooks.onCancel)hooks.onCancel(()=>{stopped=true;abort.abort();if(worker){worker.terminate();worker=null;}});
     function pick(){const priority=hooks.priority?.();if(Number.isInteger(priority)){for(const n of pending)if(n>=priority)return n;}return pending.values().next().value;}
+    const appleVision=p=>device.apple&&!p.localImage&&!hooks.localBlob?.(p)&&
+      (forced||p.hint||p.siteHint||hint)!=="ko"&&options.ocrDetail!=="detailed";
     function fetchPanel(i){if(i==null||fetches.has(i))return;
-      const p=page.items[i];if(device.apple&&!p.localImage&&!hooks.localBlob?.(p))return;
+      const p=page.items[i];if(appleVision(p))return;
       const promise=(async()=>{
         const retained=hooks.localBlob?.(p);if(retained)return retained;
         if(p.localImage){const b=await FerryImports.blob(p.localImage);if(!b)throw Error("Image unavailable.");return b;}
@@ -211,7 +213,7 @@
     async function workerFor(language,vertical,detailed){
       const chosen=base(language);
       const latin=["en","es","ro","fr","pt","it","de","pl","id","tr","vi"].includes(chosen)||!chosen;
-      const codes=latin?(chosen==="es"?["spa","eng"]:["eng","spa"]):[ocrCodes[chosen]||"eng"];
+      const codes=language==="zh-Hant"?["chi_tra"]:latin?(chosen==="es"?["spa","eng"]:["eng","spa"]):[ocrCodes[chosen]||"eng"];
       if(vertical&&chosen==="ja")codes.unshift("jpn_vert");
       const key=[...new Set(codes)].join("+")+(detailed?":best":"");
       if(key===workerKey&&worker)return worker;
@@ -264,6 +266,39 @@
         const insideWord=/[가-힣]$/u.test(previous.text)&&/^[가-힣]/u.test(word.text)&&gap<=tight;
         return (insideWord?"":" ")+word.text;
       }).join("");
+    }
+
+    // Korean location cards and fantasy dialogue often give a second reading in Hanja.
+    // A Korean-only recognizer can mistake these characters for numbers or Hangul.
+    async function readAnnotations(raws,mapping,pixels,W,H){
+      for(const row of raws){
+        if(row.sourceRaster||row.cropMapping||!row.words?.length)continue;
+        const start=row.words.findIndex(w=>/^[（(]/u.test(w.text));
+        if(start<0)continue;
+        const end=row.words.findIndex((w,i)=>i>=start&&/[）)]$/u.test(w.text));
+        if(end<start||end-start>10)continue;
+        const group=row.words.slice(start,end+1);
+        if(group.every(w=>w.confidence>=.65))continue;
+        const bounds=[group[0].box[0],row.box[1],group.at(-1).box[2],row.box[3]];
+        const located=FerryPanels.locate(bounds,mapping);
+        if(!located)continue;
+        const [l,t,r,b]=located.box,pad=Math.round((b-t)*.18);
+        const gap=bounds[0]-(row.words[start-1]?.box[2]??0);
+        const padX=Math.min(pad,Math.max(1,Math.floor(gap/2)));
+        const x=Math.max(0,l-padX),y=Math.max(0,t-pad);
+        const rect=[x,y,Math.min(W,r+padX)-x,Math.min(H,b+pad)-y];
+        const crop=FerryPanels.sheet(pixels,W,H,[{rect}],true);
+        if(!crop.mapping)continue;
+        try{
+          const han=await workerFor("zh-Hant",false,false);check();
+          const result=await timed(han.recognize(crop.bytes,{tessedit_pageseg_mode:"7"},{text:true}),12000,"Annotation scan timed out.");
+          const text=result.data.text.replace(/\s/gu,"").match(/[(（]\p{Script=Han}{1,8}[)）]/u)?.[0];
+          if(!text||result.data.confidence<65)continue;
+          row.words.splice(start,group.length,{text,box:bounds,confidence:result.data.confidence/100});
+          row.text=row.words.map(w=>w.text).join(" ");
+          row.confidence=row.words.reduce((sum,w)=>sum+w.confidence,0)/row.words.length;
+        }catch{check();}
+      }
     }
     async function recognize(img,language,vertical=false,detailed=false,portable=false){
       const width=img.naturalWidth,height=img.naturalHeight;
@@ -376,14 +411,14 @@
                 .map(({box:[x,y,r,b]})=>[x,y,r-x,b-y]);
               const missing=FerryPanels.missingLines(spot.lines,recognized);
               const partial=missing.length<spot.lines.length;
-              if(missing.length&&spot.soft&&spot.rows===2&&spot.letters<=6){
+              if(missing.length&&spot.rows===2&&spot.letters<=9){
                 const [[a,b,w1,h1],[c,d,w2,h2]]=spot.lines;
                 const shared=Math.min(a+w1,c+w2)-Math.max(a,c);
-                if(d-b-h1<=.32*Math.max(h1,h2)&&shared>=.75*Math.min(w1,w2)){
+                if((spot.soft||d<b+h1)&&d-b-h1<=.32*Math.max(h1,h2)&&shared>=.75*Math.min(w1,w2)){
                   // A short syllable can have a separate lower row of disconnected strokes.
                   const left=Math.min(a,c);
                   retries.push({line:[left,b,Math.max(a+w1,c+w2)-left,d+h2-b],
-                    inverted:false,soft:true,i,partial:true,letters:spot.letters,join:true});
+                    inverted:spot.inverted,soft:spot.soft,i,partial:true,letters:spot.letters,join:true});
                 }
               }
               for(const line of missing)retries.push({line,inverted:spot.inverted,soft:spot.soft,i,partial,letters:spot.letters});
@@ -401,6 +436,18 @@
               const retry=await timed(candidate.recognize(cut.bytes,{tessedit_pageseg_mode:"7"},{text:true,blocks:true}),
                 12000,"Speech line recognition timed out.").catch(()=>null);check();
               const lines=readLines(retry).filter(row=>row.confidence>=.42&&hangul.test(row.text));
+              if(prospects[i].rows>1&&(join||!lines.some(credible))){
+                const text=await FerryHangul.readSyllables(pixels,W,H,[x,y,w,h],inverted);
+                if(text){
+                  if(join){
+                    joined.add(i);
+                    raws=raws.filter(row=>row.spot!==i&&FerryPanels.locate(row.box,mapping)?.group!==i);
+                  }
+                  const {sx,sy}=cut.mapping[0],l=sx+x-left,t=sy+y-top;
+                  raws.push({text,confidence:.85,box:[l,t,l+w,t+h],spot:i,cropMapping:cut.mapping});
+                  continue;
+                }
+              }
               if(join){
                 const full=lines.find(row=>{
                   const shape=FerryPanels.locate(row.box,cut.mapping);
@@ -426,6 +473,7 @@
               }
             }
           }
+          if(mapping&&script==="ko")await readAnnotations(raws,mapping,pixels,W,H);
           incoming="wasm";
         }
         const tile=++lastTile,decoded=[];
@@ -540,6 +588,59 @@
       return regions;
     }
 
+    async function joinBoundary(i,p,blob,detailed){
+      const next=page.items[i+1],width=p.width;
+      if(!page.comic||!blob||!pending.has(i+1)||next?.type!=="image"||next.promotion||p.promotion||
+        next.layout?.gap||next.layout?.width!==p.layout?.width||next.layout?.offset!==p.layout?.offset||
+        width<240||width>1800||p.height<width||typeof FerryLettering==="undefined")return;
+      const depth=Math.min(440,Math.round(width*.55));
+      const strip=document.createElement("canvas");
+      strip.width=strip.naturalWidth=width;strip.height=strip.naturalHeight=2*depth;strip.complete=true;
+      const ctx=strip.getContext("2d",{willReadFrequently:true});
+      const draw=async(data,top)=>{
+        const src=URL.createObjectURL(data);
+        try{
+          const img=await bitmap(src);check();
+          if(img.naturalWidth!==width||img.naturalHeight<depth)return 0;
+          ctx.drawImage(img,0,top?img.naturalHeight-depth:0,width,depth,0,top?0:depth,width,depth);
+          return img.naturalHeight;
+        }finally{URL.revokeObjectURL(src);}
+      };
+      if(!await draw(blob,true))return;
+      // Only fetch the continuation when a white balloon reaches the strip boundary.
+      const edge=ctx.getImageData(0,depth-1,width,1).data;
+      let paper=0;
+      for(let j=0;j<edge.length;j+=4)if(Math.min(edge[j],edge[j+1],edge[j+2])>235)paper++;
+      if(paper<width*.24)return;
+      fetchPanel(i+1);
+      const other=await fetches.get(i+1);
+      if(!other)return;
+      const nextHeight=await draw(other,false);
+      if(!nextHeight)return;
+      const data=ctx.getImageData(0,0,width,depth*2).data;
+      const crosses=(y,h)=>y<depth-3&&y+h>depth+3;
+      const spots=FerryPanels.spots(data,width,depth*2,false,true).filter(s=>s.lines.some(([,y,,h])=>crosses(y,h)));
+      if(!spots.length)return;
+      const joined=await recognize(strip,"ko",false,detailed,true);
+      for(const row of joined){
+        if(row.incomplete||row.confidence<.7||!row.ink.some(([,y,,h])=>crosses(y*depth*2,h*depth*2)))continue;
+        const ink=row.ink.map(([x,y,w,h])=>[x*width,y*depth*2,w*width,h*depth*2]);
+        const match=spots.find(spot=>
+          !FerryPanels.missingLines(spot.lines,ink).length&&!FerryPanels.missingLines(ink,spot.lines).length);
+        if(!match)continue;
+        const frame=FerryLettering.seamFrame(data,width,depth*2,match.lines)||
+          FerryLettering.seamFrame(data,width,depth*2,ink.map(line=>line.map(Math.round)));
+        if(!frame)continue;
+        const {left,top,w:frameWidth,h:frameHeight,inset}=frame;
+        const x=left/width,w=frameWidth/width,upper=depth-top,lower=frameHeight-upper;
+        if(upper<3||lower<3)continue;
+        const box=[x,1-upper/p.height,w,upper/p.height],nextBox=[x,0,w,lower/nextHeight];
+        const seam={height:frameHeight,upper,nextBox,nextHeight,width,inset};
+        p.regions=p.regions.filter(r=>FerryDialogue.coverage(r.box,box)<.5);
+        p.regions.push({...row,box,ink:[box],seam});
+      }
+    }
+
     try{
       while(pending.size){
         check();const i=pick(),original=page.items[i],p={...original},raw=p.originalURL;pending.delete(i);done++;
@@ -556,12 +657,13 @@
         try{
           fetchPanel(i);const bytes=fetches.get(i);fetches.delete(i);
           if(fetches.size<1)fetchPanel(pick());
-          const old=(await FerryData.read("recognition",[cacheKey]))[0];let digest="",cacheable=true;
+          const old=original.ocrReview?null:(await FerryData.read("recognition",[cacheKey]))[0];
+          let digest="",cacheable=true;
           const panelImage=async item=>{
             const response=await fetch(item.src,{signal:abort.signal});if(!response.ok)throw Error("Image unavailable.");
             return response.blob();
           };
-          if(device.apple&&!p.localImage&&!hooks.localBlob?.(p)){
+          if(appleVision(p)){
             const r=await device.call("ocr",{url:raw,page:page.url,hint:l,knownHash:old?.digest||""});check();digest=r.digest||"";
             ocrIssue="A panel could not be recognized.";
             if(r.cached&&old)Object.assign(p,old.panel);
@@ -633,9 +735,19 @@
               }finally{URL.revokeObjectURL(src);}
             }retainedBlob=blob;
           }
+          const visibleLines=p.regions.evidence,uncertainLines=p.regions.uncertain;
           if(p.regions.readings)p.regions=p.regions.slice();
           check();if(forced)p.regions=p.regions.map(r=>({...r,lang:forced}));
           if(cacheable&&digest&&digest!==old?.digest)await FerryData.write("recognition",[[cacheKey,{digest,panel:{width:p.width,height:p.height,regions:p.regions,ocrReview:!!p.ocrReview,promotion:!!p.promotion,promotionTop:p.promotionTop||0}}]]);
+          if(l==="ko"&&page.comic){
+            const previous=page.items[i-1]?.regions?.filter(r=>r.seam&&r.seam.nextHeight===p.height);
+            if(previous?.length)p.regions=p.regions.filter(r=>!previous.some(prior=>FerryDialogue.coverage(prior.seam.nextBox,r.box)>=.5));
+            try{await joinBoundary(i,p,retainedBlob,detailed);}catch{check();}
+            if(p.ocrReview&&visibleLines&&(previous?.length||p.regions.some(r=>r.seam))){
+              const extra=(previous||[]).map(r=>({ink:[r.seam.nextBox]}));
+              p.ocrReview=checkLineCoverage([...p.regions,...extra],visibleLines,uncertainLines);
+            }
+          }
           check();
           const {width,height,regions,ocrReview,promotion,promotionTop}=p;
           Object.assign(original,{width,height,regions,ocrReview,promotion,promotionTop,digest,ocr:"ready"});

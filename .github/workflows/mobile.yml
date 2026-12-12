@@ -77,10 +77,22 @@ jobs:
           cd Build/Build/Products/Release-iphonesimulator
           test -x PanelFerry.app/PanelFerry
           tar -czf "$RUNNER_TEMP/PanelFerry-iOS-simulator.app.tar.gz" PanelFerry.app
+      - name: Build unsigned iPhone and iPad app for signing
+        run: |
+          xcodebuild -project ios/PanelFerry.xcodeproj -scheme PanelFerry \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath Build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p "$RUNNER_TEMP/Payload"
+          ditto Build/Build/Products/Release-iphoneos/PanelFerry.app "$RUNNER_TEMP/Payload/PanelFerry.app"
+          cd "$RUNNER_TEMP"
+          test -x Payload/PanelFerry.app/PanelFerry
+          ditto -c -k --keepParent Payload PanelFerry-iOS-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: PanelFerry-ios-simulator-ci-${{ github.sha }}
-          path: ${{ runner.temp }}/PanelFerry-iOS-simulator.app.tar.gz
+          path: |
+            ${{ runner.temp }}/PanelFerry-iOS-simulator.app.tar.gz
+            ${{ runner.temp }}/PanelFerry-iOS-unsigned.ipa
           if-no-files-found: error
           compression-level: 0
           overwrite: true

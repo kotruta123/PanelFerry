@@ -336,7 +336,7 @@
         action(prefs.cloudVision?"cloudVisionOff":"cloudVisionOn",prefs.cloudVision?"Turn off":"Enable image recognition")):"")+
       (prefs.engine==="portable"?pref("Offline decoding","Choose the best available offline result or a faster response.",picker("quality",[["best","Best"],["quick","Quick"]])):"")+
       pref("Page content","Story only skips navigation and sidebars when the website identifies its story.",optionPref("scope",[["auto","Automatic"],["all","Whole page"],["story","Story only"]]))+
-      (FerryDevice.apple?"":pref("Recognition detail","Detailed uses larger lettering models for the identified script. Its first scan may take longer.",picker("ocrDetail",[["standard","Standard"],["detailed","Detailed"]])))+
+      pref("Recognition detail","Detailed uses larger lettering models for the identified script. Its first scan may take longer.",picker("ocrDetail",[["standard","Standard"],["detailed","Detailed"]]))+
       pref("Artwork language","Set a known language to focus recognition on lettering.",optionPref("artLanguage",[["","Detect automatically"],...Object.keys(languageNames).filter(k=>k!=="und").map(k=>[k,lang(k)])]))+
       '</div><div class="settings-group"><h2>Account</h2>'+cloudAccountControls()+
       '</div><div class="settings-group"><h2>Offline translation packs</h2><p class="small muted">The reader prepares the models it needs on the first translation and reuses them. Larger expanded offline packs appear here after installation.</p><div id="packs"></div></div><div class="settings-group"><h2>Reading data</h2><p class="small muted">Your shelf and reading position are saved on this device. Use Save offline to keep a chapter’s illustrations.</p>'+action("clearMemory","Clear translation & OCR cache")+'</div>'+msg(notice)+'</section>';
@@ -438,10 +438,14 @@
     }
     return d;
   }
-  const needsReview=doc=>doc.items.some(it=>it.ocr==="failed"||it.ocrReview||it.translationIssue||it.regions?.some(r=>r.translationIssue));
+  const needsReview=doc=>doc.items.some(it=>it.ocr==="failed"||it.ocrReview||it.placementReview||it.translationIssue||it.regions?.some(r=>r.translationIssue));
   async function choose(target) {
     const captured = page;
     if (!captured||!FerryTargets[target])return;
+    if(browser&&prefs.engine!=="portable"&&captured.id!==sample.id){
+      const source=prefs.artLanguage||captured.artLanguages?.[0]||captured.items.find(it=>it.hint)?.hint||sourceOverride||captured.lang;
+      FerryDevice.prepareBrowser(source,target);
+    }
     if(live&&captured===live.flow.doc)return edition(live,target);
     prefs.target=target;savePrefs();
     const options=translationOptions();
@@ -560,7 +564,7 @@
     if(!src&&!local)return '<p class="notice warn">'+esc(item.error||"Image unavailable.")+'</p>';
     const link=local?'data-import-src="'+esc(local)+'"':(browser&&!src.startsWith("blob:")?'crossorigin="anonymous" ':"")+'src="'+esc(src)+'"';
     const image='<img '+link+' width="'+Number(item.width)+'" height="'+Number(item.height)+'" alt="'+esc(item.alt||"Chapter artwork")+'" loading="lazy" referrerpolicy="no-referrer">';
-    const lines=(item.regions||[]).map((region,index)=>({region,index})).filter(row=>FerryDialogue.visible(row.region));
+    const lines=FerryLettering.panelRegions(current.doc.items,i).map((region,index)=>({region,index})).filter(row=>FerryDialogue.visible(row.region));
     const trim=mode==="translated"&&prefs.hidePromotions==="on"&&item.promotionTop>0&&item.promotionTop<=.47&&item.width>0&&item.height>0;
     const panel=translated=>{
       const art='<div class="art">'+image+(translated?
@@ -594,9 +598,22 @@
     fitPending = true;
     requestAnimationFrame(() => {
       fitPending = false;
+      const placements=new Map();
       for(const el of main.querySelectorAll(".overlay")){
-        const item=current?.doc.items[Number(el.dataset.item)];if(item)FerryLettering.fit(el,item.regions);
+        const i=Number(el.dataset.item);
+        if(!current?.doc.items[i])continue;
+        const art=el.parentElement,img=art.querySelector("img");
+        FerryLettering.fit(el,FerryLettering.panelRegions(current.doc.items,i));
+        if(img?.complete&&img.naturalWidth&&art.clientWidth&&renderedMode==="translated")
+          placements.set(i,placements.get(i)||el.hidden);
       }
+      let updated=false;
+      for(const [i,failed] of placements){
+        const item=current.doc.items[i];
+        if(!!item.placementReview===failed)continue;
+        item.placementReview=failed;updated=true;
+      }
+      if(updated&&live?.rec===current)liveStatus();
     });
   }
   function fullscreenTools(d,mode){
@@ -647,7 +664,7 @@
       const failed=doc.items.find(it=>it.ocr==="failed");
       if(failed)return '<div class="pending-piece"><div><strong>'+esc(failed.ocrIssue||"A panel could not be recognized.")+
         '</strong></div>'+action("repairChapter","Reprocess chapter","scan")+'</div>';
-      if(doc.items.some(it=>it.ocrReview))return '<div class="pending-piece"><div><strong>Some speech bubbles need another scan</strong></div>'+action("repairChapter","Reprocess chapter","scan")+'</div>';
+      if(doc.items.some(it=>it.ocrReview||it.placementReview))return '<div class="pending-piece"><div><strong>Some speech bubbles need another scan</strong></div>'+action("repairChapter","Reprocess chapter","scan")+'</div>';
       return '<div class="pending-piece"><div><strong>Some passages are in the original language</strong><small>Reopen the translation choices to try again.</small></div>'+action("language","Translation choices","swap")+'</div>';
     }
     if(!doc.items.some(it=>it.type==="image"&&(it.originalURL||it.localImage)))return "";
@@ -916,10 +933,11 @@
         const value=s.error||(heading+" · "+processed+" of "+s.total+" sections processed"+
           (remaining?" · "+remaining+" to review":""));
         const counter=el.querySelector("strong"),button=el.querySelector("button");if(counter.textContent!==value)counter.textContent=value;
-        button.hidden=s.complete&&!remaining&&!s.aiIssue;button.textContent=s.complete?"Retry remaining":s.error?"Retry translation":s.running?"Pause":"Resume";
+        button.hidden=s.complete&&!remaining;button.textContent=s.complete?"Retry remaining":s.error?"Retry translation":s.running?"Pause":"Resume";
         const meter=el.querySelector("progress");meter.max=Math.max(1,s.total);meter.value=processed;
         const scanning=s.scanned<s.panels?s.scanned+" of "+s.panels+" panels checked":"";
-        const phase=el.querySelector("small");phase.textContent=s.complete?s.scanIssue||s.visionIssue||s.aiIssue||s.issue:
+        const detail=[...new Set([s.scanIssue||s.issue,s.visionIssue||s.aiIssue].filter(Boolean))].join(" ");
+        const phase=el.querySelector("small");phase.textContent=s.complete?detail:
           s.running&&!s.error?s.phase||scanning||s.scanIssue||s.visionIssue||s.aiIssue:"";
       }
       const name=main.querySelector(".reader h1");if(name&&prefs.mode!=="original"){const title=ctx.flow.doc.translatedTitle||ctx.flow.doc.title;if(name.textContent!==title)name.textContent=title;}
@@ -932,7 +950,11 @@
   async function createLive(snapshot,scanOptions,saved,background=false,cached={}){
     stopLive();const request=liveRequest,stamp=epoch;
     const ctx={rec:null,background,queuedSave:false,numbers:[],restored:null};
-    const events={item:i=>{if(live===ctx)patchPiece(ctx,i);},status:()=>{if(live===ctx)liveStatus();},header:()=>remember(ctx),
+    const events={item:i=>{
+      if(live!==ctx)return;
+      patchPiece(ctx,i);
+      if(ctx.flow.doc.items[i].regions?.some(r=>r.seam))patchPiece(ctx,i+1);
+    },status:()=>{if(live===ctx)liveStatus();},header:()=>remember(ctx),
       image:(item,signal)=>item.localImage?FerryImports.blob(item.localImage):panelBlob(item.src,signal),
       packs:pairs=>live===ctx?approvePacks(pairs):Promise.resolve(false),
       finished:async()=>{
@@ -1014,7 +1036,7 @@
     const info=page.catalog,t=info&&FerryCatalog.title(info.titleId);
     if(t)FerryCatalog.mark(t,info.url,true);
     if(ctx.rec.progress||ctx.rec.anchor)requestAnimationFrame(()=>{if(viewing(ctx))restorePosition(ctx.rec);});
-    if(!page.local&&page.layoutVersion&&prefs.websiteLayout==="on"&&FerryLayout.available)
+    if(!page.local&&!page.comic&&page.layoutVersion&&prefs.websiteLayout==="on"&&FerryLayout.available)
       requestAnimationFrame(()=>{if(viewing(ctx))showWebsiteLayout();});
   }
   function showNext(){
@@ -1372,13 +1394,14 @@
     }
     if (a === "offline")return offline();
     if (a === "line") {
-      const r = current.doc.items[Number(b.dataset.item)]?.regions?.[Number(b.dataset.line)];
+      const i=Number(b.dataset.item),j=Number(b.dataset.line);
+      const r=FerryLettering.panelRegions(current.doc.items,i)[j];
       if (r)dialog("Dialogue", '<div class="stack" style="margin-top:16px"><div><div class="eyebrow">' + esc(lang(r.lang)) + '</div><p lang="' +
       esc(r.lang) + '">' + esc(r.text) + '</p></div><div><div class="eyebrow">' + esc(lang(current.doc.target)) + '</div><p lang="' + esc(current.doc.target) +
       '">' + esc(r.translated || r.text) + '</p></div>' + (r.translationProvider ? '<p class="small muted">'+esc(r.translationProvider)+'</p>' : '') +
       (r.aiIssue||r.translationIssue ? '<p class="small muted">'+esc(r.aiIssue||r.translationIssue)+'</p>' : '') +
       (r.confidence < .55 ? '<p class="small muted">Low OCR confidence. Compare with the original lettering.</p>' : '') +
-      '<button class="btn" data-do="editLine" data-item="'+b.dataset.item+'" data-line="'+b.dataset.line+'">Edit dialogue</button></div>');
+      '<button class="btn" data-do="editLine" data-item="'+(r.continued===undefined?i:i-1)+'" data-line="'+(r.continued??j)+'">Edit dialogue</button></div>');
       return;
     }
     if(a==="next"&&current?.doc.next){

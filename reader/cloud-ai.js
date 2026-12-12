@@ -128,7 +128,7 @@ const FerryCloudAI=(()=>{
       if(FerryLanguage.base(lang)!==FerryLanguage.base(to)&&FerryDialogue.equivalent(text,translated))continue;
       const matches=regions.filter(prior=>validBox(prior.box)&&FerryDialogue.coverage(prior.box,row.box)>=.65&&
         Math.min(area(prior.box),area(row.box))/Math.max(area(prior.box),area(row.box))>=.4);
-      if(matches.some(prior=>prior.edited||prior.visionTarget===to))continue;
+      if(matches.some(prior=>prior.edited||prior.seam||prior.visionTarget===to))continue;
       const exact=matches.filter(prior=>FerryDialogue.equivalent(prior.text,text));
       if(matches.length>1&&exact.length!==1)continue;
       const prior=exact[0]||matches[0];

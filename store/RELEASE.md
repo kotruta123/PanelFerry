@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.10.5 (build 19) is a free testing build. The GitHub Actions run prepares the Android test APK, unsigned Android App Bundle and iOS Simulator app from the same commit that deploys the web reader. Build and verify a release package with the original signing identity before installing over an existing store release or uploading to an app store.
+Panel Ferry 2.10.6 (build 20) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -25,6 +25,13 @@ Panel Ferry 2.10.5 (build 19) is a free testing build. The GitHub Actions run pr
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.10.6 release notes
+
+- Read Korean dialogue across adjacent comic strips and fit one translation across both halves of a verified white bubble.
+- Improve recognition of glowing type, short Korean lines and Hanja annotations. Report lettering that still needs review.
+- Use Gemma 4 for contextual translation and keep processing locally when the daily allowance runs out. Compatible browsers can use their built-in translator before downloading larger offline packs.
+- Activate the refreshed web cache on install. Reload the reader and choose **Reprocess chapter** on older saved chapters.
 
 ## 2.10.5 release notes
 
