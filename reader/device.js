@@ -93,9 +93,8 @@
   function translatedText(value,job,target){
     if(typeof value!=="string"||job.from!=="ko"||!["en","ru"].includes(target))return value;
     // Korean confirmation questions often translate to declarative word order in Russian.
-    if(target==="ru"&&job.dialogue&&/잖아(?:요)?[?？]$/u.test(job.text)&&
-      /(?:^|\s)же\s/iu.test(value)&&!/[?？]/u.test(value))
-      value=value.trim().replace(/[.!]?$/u,"?");
+    if(target==="ru"&&job.dialogue&&/잖아(?:요)?[?？]$/u.test(job.text)&&!/[?？]/u.test(value))
+      value=value.trim().replace(/[.!…]*([»”"']*)$/u,"?$1");
     const text=value.replace(/\s*[(（](\p{Script=Han}+)[)）]/gu,(all,han)=>job.text.includes(han)?"":all).trim();
     // The alternate reading of a location may be romanized even in a Cyrillic translation.
     if(target==="ru"&&/^[가-힣 ]+[(（]\p{Script=Han}+[)）]$/u.test(job.text)&&/\p{Script=Cyrillic}/u.test(text))
@@ -122,6 +121,12 @@
     const original=(job.text.match(/\p{Script=Hangul}/gu)||[]).length;
     if(!original)return true;
     const foreign=(value.match(/\p{Script=Hangul}/gu)||[]).length;
+    if(job.community&&job.dialogue){
+      // Recheck partially translated replies without retrying brands from the source.
+      if(foreign)return false;
+      const latin=value.match(/\b[A-Za-z][a-z]{3,}\b/g)||[];
+      if(target==="ru"&&latin.some(word=>!job.text.includes(word)))return false;
+    }
     return targetLetters>foreign&&foreign<original;
   }
   function usableDialogue(value,text,from,to){
@@ -206,7 +211,7 @@
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
         const key=cloud?JSON.stringify(["pf29",community?"horde-v1":ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
-        if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,dialogue};jobs.set(key,j);groups.get(group).push(j);}
+        if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
       });links.push([e.rec,refs]);
     }

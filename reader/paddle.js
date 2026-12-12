@@ -1,5 +1,6 @@
 /* One short-lived OCR worker per active reader scan. */
 const FerryPaddle=(()=>{
+  const brokenSyllable=/[ㄱ-ㅎㅏ-ㅣ][가-힣]|[가-힣][ㄱ-ㅎㅏ-ㅣ]/u;
   function scanner(){
     let worker,failed=false,rejectPending,timer;
     function close(){
@@ -30,9 +31,31 @@ const FerryPaddle=(()=>{
     }
     return {read,close};
   }
+  // A second scale can recover a clipped syllable but lose another line in the same panel.
+  function reconcile(rows,retry){
+    const merged=rows.slice();
+    for(const row of retry){
+      if(row.confidence<.60||!/[가-힣]/u.test(row.text))continue;
+      const match=merged.findIndex(other=>FerryDialogue.coverage(row.box,other.box)>.60);
+      if(match<0){
+        merged.push(row);
+        continue;
+      }
+      const prior=merged[match];
+      const before=prior.text.replace(/\s/gu,""),after=row.text.replace(/\s/gu,"");
+      const expands=after.length>before.length&&after.includes(before);
+      const shrinks=before.length>after.length&&before.includes(after);
+      const broken=brokenSyllable.test(before),stillBroken=brokenSyllable.test(after);
+      if(stillBroken&&!broken)continue;
+      const recovers=!/[가-힣]/u.test(before)||prior.confidence<.60||broken&&!stillBroken;
+      const gain=row.confidence-prior.confidence;
+      if(recovers||expands&&gain>=-.15||gain>(shrinks?.15:0))merged[match]=row;
+    }
+    return merged.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
+  }
   function regions(rows,width,height){
-    const accepted=[];
-    let uncertain=false;
+    const accepted=[],uncertain=[];
+    let rescan=false;
     for(const row of rows){
       const [x,y,w,h]=row.box;
       // A low row of dots is often decoded as a string of zeroes.
@@ -46,11 +69,15 @@ const FerryPaddle=(()=>{
         continue;
       }
       const letters=row.text.match(/[가-힣]/gu)?.length||0;
+      if(letters>=2&&brokenSyllable.test(row.text))rescan=true;
+      // Outlined, one-syllable reactions can initially look like a digit and punctuation.
+      if(letters<=1&&row.confidence<.90&&/[!?？！]/u.test(row.text)&&
+          h*height<=width*.13&&w*width<=h*height*3)rescan=true;
       if(!letters||h*height>width*.22||w*width<.72*h*height)continue;
       if(h*height>width*.13&&/^([가-힣])\1+$/u.test(row.text))continue;
       if(row.confidence<.60){
         // Isolated oversized effects next to a bubble are not another horizontal dialogue line.
-        if(letters>=2&&(h*height<width*.12||w*width>h*height*1.7))uncertain=true;
+        if(letters>=2&&(h*height<width*.12||w*width>h*height*1.7))uncertain.push(row.box);
         continue;
       }
       // Separate words on a baseline can arrive in detection order, right to left.
@@ -68,9 +95,20 @@ const FerryPaddle=(()=>{
         paddleFragment:letters===1&&row.confidence>=.85,group:"crop-paddle"});
     }
     const result=FerryDialogue.finish(accepted,width,height,()=>"ko","ko");
+    // Keep an artist's signature with the contact details immediately below it.
+    if(result.length===1&&/^[가-힣]{2,8}$/u.test(result[0].text)){
+      const [x,y,w,h]=result[0].box;
+      const below=rows.filter(({box:[l,t,a]})=>t>=y+h&&t<y+h*3&&l<x+w&&l+a>x);
+      if(below.some(r=>/^@\w/u.test(r.text))&&below.some(r=>/\S@\S+\.\w/u.test(r.text))){
+        result.pop();
+        result.signature=true;
+      }
+    }
     for(const r of result)r.paddle=true;
-    result.review=uncertain;
+    result.review=uncertain.length>0;
+    if(result.review)result.uncertain=uncertain;
+    result.rescan=rescan;
     return result;
   }
-  return {scanner,regions};
+  return {scanner,regions,reconcile};
 })();

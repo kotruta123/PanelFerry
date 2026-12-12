@@ -16,6 +16,13 @@ const FerryDialogue=(()=>{
       });
     }
     if(lang==="ko"){
+      // OCR sometimes preserves only the right edge of a circled age rating.
+      result=result.replace(/^(\d{1,2})\s*[)）]\s*세(?=\s*(?:이상|미만))/u,"$1세");
+      // Narrow balloons often break a Korean particle or ending across printed lines.
+      result=result.replace(/([가-힣])\s+에서(?=[가-힣\s]|$)/gu,"$1에서")
+        .replace(/([가-힣]니)\s+까(?=[.!?…]|$)/gu,"$1까")
+        .replace(/([있없])\s+는(?=[가-힣\s]|$)/gu,"$1는")
+        .replace(/([가-힣][.!?])(?=[가-힣])/gu,"$1 ");
       result=result.replace(/^바로나(?=[,，])/u,"바로 나");
       result=result.replace(/\s*([(（]\p{Script=Han}+[)）])\s*(?=[가-힣])/gu,"$1")
         .replace(/^([가-힣 ]+)\s*[(（](\p{Script=Han}+)[)）]$/u,(all,reading,han)=>{
@@ -187,7 +194,7 @@ const FerryDialogue=(()=>{
       if(lang==="en")text=text.replace(/\bi\b/g,"I");
     }
     function capitalize(part){
-      return part.trim().replace(/\p{Ll}/u,c=>c.toLocaleUpperCase(lang==="und"?"en":lang));
+      return part.trim().replace(/\p{L}/u,c=>c.toLocaleUpperCase(lang==="und"?"en":lang));
     }
     // Sentence punctuation helps the on-device model interpret a lengthened spoken ending.
     if(lang==="ko"&&contextual!=="ai")text=text.replace(/(\p{Script=Hangul})\s*[~～〜:]+(?=\s*$)/u,"$1.");

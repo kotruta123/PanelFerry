@@ -20,6 +20,14 @@ const shadedRows=paddle.regions([
   {text:"왜?",confidence:.99,box:[.73,.65,.08,.031]}
 ],690,1600);
 assert.deepEqual(Array.from(shadedRows,r=>r.text),["없어 아무것도…","왜?"]);
+assert.equal(dialog.clean("15)세 이상 감상을 권장합니다","ko"),"15세 이상 감상을 권장합니다");
+assert.equal(dialog.clean("15) 다음 장","ko"),"15) 다음 장");
+assert.equal(dialog.clean("집 에서 기다릴 테니 까.문 앞에 있 는 꽃","ko"),"집에서 기다릴 테니까. 문 앞에 있는 꽃");
+const credit={text:"견이",confidence:.99,box:[.70,.30,.18,.06]};
+const contact=[{text:"@artist",confidence:.94,box:[.69,.37,.15,.03]},
+  {text:"artist@example.org",confidence:.96,box:[.55,.41,.30,.03]}];
+assert.equal(paddle.regions([credit,...contact],690,1600).length,0,"A contact-card signature stays with the artist's details.");
+assert.equal(paddle.regions([credit],690,1600).length,1,"Ordinary short dialogue is retained.");
 assert.equal(dialog.changesKoreanQuestion("왜?","И что?","ru"),true);
 assert.equal(dialog.changesKoreanQuestion("왜?","Почему?","ru"),false);
 const panels=vm.runInContext("FerryPanels",env);
@@ -171,6 +179,33 @@ assert.equal(art.overlay(img,incomplete,[incomplete]),null,"A partial reading ca
 assert.equal(art.overlay(null,korean[0],korean),null,"A publisher fallback requires verified image pixels.");
 const updated=artwork.slice();artwork.fill(255);img.src="replacement.png";
 assert.equal(art.inspect(img,korean[0],korean),null,"Changing the decoded image invalidates the old repair.");
+// The wide middle line reaches close to the rim. Sampling the same columns above
+// and below it would copy the surrounding artwork over the two shorter lines.
+const ovalLines=[[263,192,74,28],[210,226,180,28],[263,260,74,28]];
+const relative=([x,y,w,h])=>[x/width,y/height,w/width,h/height];
+for(const paper of [238,42]){
+  const outside=255-paper;
+  for(let y=150;y<330;y++)for(let x=165;x<435;x++){
+    const inside=((x-300)/107)**2+((y-240)/73)**2<1;
+    const tone=inside?paper:outside;
+    artwork.set([tone,tone,tone,255],(y*width+x)*4);
+  }
+  for(const [x,y,w] of ovalLines)for(let col=x+4;col<x+w-6;col+=12){
+    for(let row=y+5;row<y+23;row++)for(let dx=0;dx<4;dx++){
+      artwork.set([outside,outside,outside,255],(row*width+col+dx)*4);
+    }
+  }
+  const region={...korean[0],paddle:true,box:relative([210,192,180,96]),ink:ovalLines.map(relative)};
+  const layer=art.inspect(img,region,[region]);
+  assert.ok(layer);
+  const left=Math.round(layer.box[0]*width),top=Math.round(layer.box[1]*height);
+  const offset=(x,y)=>((y-top)*layer.w+x-left)*4;
+  for(const [x,y] of ovalLines){
+    const at=offset(x+4,y+12);
+    assert.deepEqual(Array.from(layer.rgba.slice(at,at+4)),[paper,paper,paper,255]);
+  }
+  assert.equal(layer.rgba[offset(210,197)+3],0,"The repair stops before the curved border.");
+}
 artwork.set(updated);
 
 const sourceBlob=new Blob([artwork]);
@@ -221,6 +256,24 @@ assert.ok(tookPortable>0);
 assert.equal(scanned.items[0].regions.length,1);
 assert.equal(scanned.items[0].regions[0].text,"스, 슬아… 왔어…?");
 assert.ok(!scanned.items[0].ocrReview);
+
+const normalRows=[{text:"1?",confidence:.56,box:[.24,.14,.05,.06]},
+  {text:"왜?",confidence:.98,box:[.61,.70,.08,.07]}];
+const detailRows=[{text:"어?",confidence:.99,box:[.20,.13,.10,.08]},
+  {text:"왜?",confidence:.86,box:[.61,.70,.08,.07]}];
+for(const detailed of [false,true]){
+  const passes=[];
+  scanEnv.FerryPaddle={...paddle,scanner:()=>({
+    async read(_,detail){passes.push(detail);return detail?detailRows:normalRows;},
+    close(){}
+  })};
+  const recovered=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{},
+    {...settings,ocrDetail:detailed?"detailed":"standard"},{localBlob:()=>sourceBlob});
+  assert.deepEqual(passes,[detailed,!detailed]);
+  assert.deepEqual(Array.from(recovered.items[0].regions,r=>r.text),["어?","왜?"]);
+  assert.equal(recovered.items[0].ocrReview,false);
+}
+delete scanEnv.FerryPaddle;
 
 const missedBoth=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{nativeOCR:true,call:async()=>({lines:[]})},
   settings,{localBlob:()=>sourceBlob});
@@ -376,6 +429,38 @@ if(chrome){
     })()`);
     const neural=await browser.until("window.paddleResult",45000);
     assert.match(neural.replace(/[^가-힣]/gu,""),/마지막배가곧출발한대/u);
+    const joinPixels=await browser.evaluate(`(async()=>{
+      const sheet=document.createElement("canvas");sheet.width=240;sheet.height=160;
+      const ctx=sheet.getContext("2d");
+      const shade=ctx.createLinearGradient(0,0,240,0);
+      shade.addColorStop(0,"#aaa");shade.addColorStop(1,"#eee");
+      ctx.fillStyle=shade;ctx.fillRect(0,0,240,160);
+      ctx.fillStyle="#111";
+      for(let x=72;x<180;x+=18)ctx.fillRect(x,64,5,32);
+      const box=[.25,58/160,.5,44/160];
+      const {left,top,w,h,...style}=FerryLettering.printedSeam(ctx,240,160,{box,ink:[box]});
+      const upper=80-top,seam={...style,height:h,upper,width:240,nextHeight:80};
+      const pixels=[];
+      for(const lower of [false,true]){
+        const half=document.createElement("canvas");
+        half.width=half.naturalWidth=240;half.height=half.naturalHeight=80;half.complete=true;
+        const draw=half.getContext("2d");draw.drawImage(sheet,0,lower?-80:0);
+        const region={text:"어?",translated:"А?",seam,
+          box:[left/240,lower?0:top/80,w/240,(lower?h-upper:upper)/80]};
+        if(lower)region.continued=0;
+        const patch=FerryLettering.patch(half,region,[region]);
+        const img=new Image();img.src="data:image/png;base64,"+patch.data;await img.decode();
+        draw.clearRect(0,0,240,80);draw.drawImage(img,0,0);
+        const row=lower?0:upper-1;
+        pixels.push([...draw.getImageData(74-left,row,1,1).data,draw.getImageData(1,row,1,1).data[3]]);
+      }
+      return pixels;
+    })()`);
+    for(const [red,,,alpha,edge] of joinPixels){
+      assert.ok(red>170&&red<215,"The shading continues through both sides of the cut.");
+      assert.equal(alpha,255);
+      assert.equal(edge,0,"The untouched margin of a split balloon stays transparent.");
+    }
   }finally{
     await browser?.close();
     await new Promise(resolve=>server.close(resolve));

@@ -381,12 +381,30 @@ webContext.fetch=async(url,request)=>{
   assert.equal(body.reasoning_effort,"none");
   const {context,lines}=JSON.parse(body.messages[1].content);
   assert.match(context,/Chapter one/);
+  if(lines[0]==="기특하잖아?"){
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:'{"0":"Так ты молодец!"}'}}]})};
+  }
+  if(lines[0]==="이걸로 돌아갈게."){
+    const retry=body.messages[0].content.includes("failed validation");
+    const result=retry?["Вернусь с этим.","Я ещё здесь."]:["Вернусь, Using всё это.","Здесь ещё 있어.","Откройте приложение Panel Ferry."];
+    assert.equal(Object.keys(lines).length,result.length);
+    const content=JSON.stringify({...result});
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  }
   assert.equal(lines[0],"왜?");
   callsToHorde++;
   if(callsToHorde>1)return {ok:false,status:429,headers:{get:()=>"5"}};
   return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:'{"0":"Почему?"}'}}]})};
 };
 vm.runInContext(fs.readFileSync(new URL("horde.js",root),"utf8"),webContext);
+const corrected=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
+  {text:"이걸로 돌아갈게.",lang:"ko"},{text:"아직 여기 있어.",lang:"ko"},{text:"Panel Ferry를 열어.",lang:"ko"}
+]}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",chapter:"Chapter one"});
+assert.deepEqual(Array.from(corrected.items[0].regions,r=>r.translated),["Вернусь с этим.","Я ещё здесь.","Откройте приложение Panel Ferry."]);
+const rhetorical=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
+  {text:"기특하잖아?",lang:"ko"}
+]}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",chapter:"Chapter one"});
+assert.equal(rhetorical.items[0].regions[0].translated,"Так ты молодец?");
 const askHorde=chapter=>webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
   {text:"왜?",lang:"ko"}
 ]}]},"ru","",()=>{},()=>{throw Error("Unexpected model download");},()=>true,{engine:"horde",chapter});

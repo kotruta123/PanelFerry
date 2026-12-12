@@ -35,7 +35,7 @@ const FerryLayout=(()=>{
     const rows=item.promotion?[]:regions.flatMap((r,line)=>
       FerryDialogue.visible(r)&&r.translated?.trim()&&!FerryDialogue.equivalent(r.translated,r.text)?[{line,region:r}]:[]);
     const fingerprint=JSON.stringify([key,result,regions.map(r=>
-      [r.box,r.ink,r.confidence,r.text,r.translated,r.cropped,r.incomplete,r.edited,r.uncertainBox])]);
+      [r.box,r.ink,r.confidence,r.text,r.translated,r.cropped,r.incomplete,r.edited,r.uncertainBox,r.seam?.mask])]);
     const previous=view.planned.get(i);
     if(previous?.fingerprint===fingerprint||!previous&&!rows.length&&(!result||result===source))return;
     const job={item,source,result,regions,rows,fingerprint};

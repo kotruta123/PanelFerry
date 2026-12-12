@@ -83,13 +83,29 @@ self.onmessage=async({data:{image,detail}})=>{
     const map=await run(detector,tensor(ctx,canvas.width,canvas.height,true));
     const lines=boxes(map,width,height),rows=[];
     canvas.height=48;
-    for(const [x,y,w,h] of lines){
-      const resized=Math.min(960,Math.max(16,Math.round(w*48/h)));
+    async function readLine(x,y,w,h,stretch=1){
+      const resized=Math.min(960,Math.max(16,Math.round(w*48*stretch/h)));
       canvas.width=Math.ceil(resized/8)*8;
       ctx.fillStyle="#808080";ctx.fillRect(0,0,canvas.width,48);
       ctx.drawImage(image,x,y,w,h,0,0,resized,48);
-      const result=await run(reader,tensor(ctx,canvas.width,48,false));
-      rows.push({...decode(result,alphabet),box:[x/width,y/height,w/width,h/height]});
+      return decode(await run(reader,tensor(ctx,canvas.width,48,false)),alphabet);
+    }
+    for(const [x,y,w,h] of lines){
+      let reading=await readLine(x,y,w,h);
+      // Narrow type compresses adjacent Hangul strokes. Verify dense lines at a wider pitch.
+      const count=reading.text.match(/[가-힣]/gu)?.length||0;
+      if(count>=7&&w<count*h*.83){
+        const wider=await readLine(x,y,w,h,1.32);
+        const compact=text=>text.replace(/\s/gu,"");
+        const original=compact(reading.text),alternative=compact(wider.text);
+        if(original===alternative&&wider.text.length>reading.text.length){
+          reading.text=wider.text;
+        }else if(wider.confidence>reading.confidence+.015&&
+            alternative.replace(/[가-힣]/gu,"_")===original.replace(/[가-힣]/gu,"_")){
+          reading=wider;
+        }
+      }
+      rows.push({...reading,box:[x/width,y/height,w/width,h/height]});
     }
     self.postMessage({rows});
   }catch(error){self.postMessage({error:error.message});}
