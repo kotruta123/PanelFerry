@@ -82,6 +82,16 @@ const FerryHorde=(()=>{
     }
     texts.forEach((text,i)=>{
       const line=text.replace(/\s/gu,"");
+      const direction=text.match(/(?:^|\s)([가-힣]{2,3})\s*쪽으로/u);
+      if(direction)notes.push("Line "+i+": "+direction[1]+" precedes 쪽으로 and can be a person's name. Check who is nearby before translating the direction.");
+      const trapped=text.match(/(?:^|\s)([가-힣]{2,3})[이가]\s*깔[려렸]/u);
+      if(trapped&&/받쳐|들어올|구해/u.test(scene)){
+        notes.push("Line "+i+": in a rescue, "+trapped[1]+" is the subject pinned underneath. If this name recurs in a surprised question, transcribe it phonetically throughout.");
+      }
+      const opponent=text.match(/(?:^|\s)([가-힣]{1,4})[을를]\s*무찔/u);
+      if(opponent&&scene.includes(opponent[1]+"의목")){
+        notes.push("Line "+i+": preserve "+opponent[1]+" as the name of the living opponent whose neck was mentioned earlier. 무찌르다 = defeat / победить.");
+      }
       for(const {phrase,amount,hours} of quantities(text)){
         notes.push("Line "+i+": "+phrase+" expresses "+amount+(hours?" hours":"")+". Preserve this quantity explicitly.");
       }

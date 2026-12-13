@@ -365,7 +365,7 @@ const FerryLettering=(()=>{
       for(let c=0;c<3;c++)samples[c].push(data[(row*w+col)*4+c]);
     }
     const central=samples.map(median);
-    if(onPaper?luminance(central)<130:luminance(central)<50||luminance(central)>132)return null;
+    if(!onPaper&&(luminance(central)<50||luminance(central)>132))return null;
     const strokes=FerryPanels.outlinedStrokes(data,w,h,[x,y,width,height],onPaper);
     if(!strokes)return null;
     const whitePaper=onPaper&&luminance(central)>=240;
