@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.11.5 (build 28) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.11.6 (build 29) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -25,6 +25,11 @@ Panel Ferry 2.11.5 (build 28) is a free testing build. GitHub Actions prepares t
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.11.6 release notes
+
+- Small phone and native image overlays account for the width of long translated words.
+- Korean lifespan comparisons retain the direction of the comparison in the translation prompt. Spanish prompts clarify first-person verb forms.
 
 ## 2.11.5 release notes
 

@@ -729,10 +729,13 @@ const FerryLettering=(()=>{
       ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle=layer.foreground;
       if(/[\u0590-\u08ff]/u.test(text))ctx.direction="rtl";
       const max=Math.min(100,Math.floor(c.height*.80),Math.max(12,Math.round(W*.056)));
-      const min=Math.max(5,Math.min(Math.ceil(W*.013),Math.floor(textHeight*H*.52)));
+      // Narrow replies can contain a single long inflected word. Use the
+      // actual printable width as well as the page scale for the lower bound.
+      const available=c.width-5-2*layer.inset;
+      const min=Math.max(5,Math.min(Math.ceil(W*.013),Math.floor(textHeight*H*.52),Math.floor(available/9)));
       for(let size=max;size>=min;size--){
         ctx.font="650 "+size+"px system-ui, sans-serif";
-        const lines=wrap(ctx,text,c.width-5-2*layer.inset),lineHeight=size*1.12;
+        const lines=wrap(ctx,text,available),lineHeight=size*1.12;
         if(!lines.length||lines.length*lineHeight>Math.round(textHeight*H)-4)continue;
         image.data.set(layer.rgba);
         ctx.putImageData(image,Math.round((layer.box[0]-x)*W),Math.round((layer.box[1]-y)*H));

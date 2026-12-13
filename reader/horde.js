@@ -101,6 +101,11 @@ const FerryHorde=(()=>{
     }
     texts.forEach((text,i)=>{
       const line=text.replace(/\s/gu,"");
+      const comparison=text.match(/(?:^|\s)([가-힣]{1,6})[이가]\s*([가-힣]{1,6})보다\s*오래\s*살/u);
+      if(comparison){
+        const [,subject,other]=comparison;
+        notes.push("Line "+i+": "+subject+" lives LONGER than "+other+". Keep the comparison in this direction. 나 means the speaker.");
+      }
       const direction=text.match(/(?:^|\s)([가-힣]{2,3})\s*쪽으로/u);
       if(direction)notes.push("Line "+i+": "+direction[1]+" precedes 쪽으로 and can be a person's name. Check who is nearby before translating the direction.");
       const trapped=text.match(/(?:^|\s)([가-힣]{2,3})[이가]\s*깔[려렸]/u);
@@ -191,7 +196,7 @@ const FerryHorde=(()=>{
         "Resolve omitted subjects and pronouns from nearby lines. Make clear who acts, who receives the action and who possesses what. Avoid inventing details.",
         "Translate only the text under each requested key. Keep each fragment in its own bubble. Never repeat a previous fragment to complete a sentence. Preserve cries, stutters, negation, number, tense, ellipses and every question, including rhetorical ones.",
         from==="ko"?"Allow for OCR spacing and similar-looking syllables. Retain names with subject markers 이/가 and addresses ending in 아/야. Keep third person distinct from I. Treat lone groans and repeated sounds as vocalizations. Standalone 왜? asks why. Keep confirmations ending in 잖아? as questions.":"",
-        from==="es"?"Resolve Spanish clitics (se lo, le, la), omitted subjects, tú/usted and plural forms from context. Translate idioms by meaning. Distinguish the commands ven (come here, иди сюда) and ve (go, иди). Use natural target-language punctuation.":"",
+        from==="es"?"Resolve Spanish clitics (se lo, le, la), omitted subjects, tú/usted and plural forms from context. Preserve first person singular verb forms such as sé, quiero and voy. Translate idioms by meaning. Distinguish the commands ven (come here, иди сюда) and ve (go, иди). Use natural target-language punctuation.":"",
         to==="en"?"Use idiomatic spoken English. Use names to distinguish ambiguous pronouns when the scene identifies the people.":"",
         to==="ru"?"Пиши живым русским языком. Согласуй род, число, падежи и обращение на «ты» или «вы» по контексту. Если пол героя не указан, выбирай нейтральные обороты. Имена передавай кириллицей. Не добавляй титулы.":"",
         from==="ko"&&to==="ru"?"В конструкции «바로 나, [имя]의» с последующим существительным используй притяжательное «мой» и имя в нужном падеже. Для 왜? используй «Почему?».":"",
