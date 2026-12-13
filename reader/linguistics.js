@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=39;
+  const recognitionVersion=40;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -753,19 +753,25 @@
         const lines=await paddle.read(strip,detailed);check();
         let placed=false;
         for(const row of FerryPaddle.regions(lines||[],width,depth*2)){
-          if(!crosses(row.box[1]*depth*2,row.box[3]*depth*2)||row.confidence<.74)continue;
+          if(row.confidence<.74)continue;
           const lowerExtent=(row.box[1]+row.box[3]-.5)*depth*2;
-          if(lowerExtent<Math.min(14,row.ink.at(-1)[3]*depth*.34))continue;
+          // A complete last line can end right at the cut. In that case
+          // only its repair margin needs pixels from the next image.
+          const atCut=Math.abs(lowerExtent)<=3&&p.regions.find(r=>r.paddle&&
+            (1-r.box[1]-r.box[3])*p.height<1&&FerryDialogue.equivalent(r.text,row.text)&&
+            Math.abs(r.box[0]-row.box[0])<.025&&Math.abs(r.box[2]-row.box[2])<.05);
+          if(!atCut&&(!crosses(row.box[1]*depth*2,row.box[3]*depth*2)||
+            lowerExtent<Math.min(14,row.ink.at(-1)[3]*depth*.34)))continue;
           const frame=FerryLettering.printedSeam(ctx,width,depth*2,row);
           if(!frame)continue;
           const {left,top,w,h,inset,paper,foreground,mask}=frame;
           const upper=depth-top,lower=h-upper;
-          if(lower>nextHeight)continue;
+          if(lower<1||lower>nextHeight||upper<1)continue;
           const box=[left/width,1-upper/p.height,w/width,upper/p.height];
           const nextBox=[left/width,0,w/width,lower/nextHeight];
           const seam={height:h,upper,nextBox,nextHeight,width,inset,paper,foreground,mask};
           p.regions=p.regions.filter(r=>FerryDialogue.coverage(r.box,box)<.46);
-          const text=row.text.replace(/[(（][)）]/gu,"");
+          const text=(atCut?.text||row.text).replace(/[(（][)）]/gu,"");
           p.regions.push({...row,text,box,ink:[box],seam});
           placed=true;
         }

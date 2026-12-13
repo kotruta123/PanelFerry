@@ -260,7 +260,7 @@
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v5",dialogue,e.from,to,context,position,text]):
+        const key=community?JSON.stringify(["pf29","horde-v6",dialogue,e.from,to,context,position,text]):
           cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,position,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
@@ -309,10 +309,19 @@
               const revision=limit<8;
               for(const batch of cloudBatches(missing,true,true,limit)){
                 check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);
-                const request={from,to,context,texts:batch.map(j=>j.text),positions:batch.map(j=>j.position),revision,finalPass:limit===1};
+                const request={from,to,context,dialogue:batch[0].dialogue,texts:batch.map(j=>j.text),
+                  positions:batch.map(j=>j.position),revision,finalPass:limit===1};
                 const result=await FerryHorde.translate(request,controller.signal,seconds=>
                   progress("AI Horde is busy · retrying in "+seconds+"s",done,entries.length));
-                check();await accept(batch,result.texts,aiName,"key");
+                check();
+                // A failed half can change where the sentence is divided on
+                // retry. Cache both halves together or retry both original slots.
+                for(const [start,count] of result.groups||[]){
+                  const complete=batch.slice(start,start+count).every((job,i)=>
+                    usable(translatedText(result.texts[start+i],job,to),job,to));
+                  if(!complete)result.texts.fill(null,start,start+count);
+                }
+                await accept(batch,result.texts,aiName,"key");
               }
             }
           }finally{if(communityRequest===controller)communityRequest=null;}

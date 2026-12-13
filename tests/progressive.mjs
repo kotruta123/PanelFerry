@@ -168,6 +168,15 @@ await koreanPass;
 const laterScene=historyBatches.find(batch=>batch.lines.includes(koreanLines[16]));
 assert.ok(laterScene.settings.chapter.includes(koreanLines[2]+" → T "+koreanLines[2]));
 
+koreanLines[2]="저는 하늘입니다.";
+koreanLines[16]="하늘선생을 만났니?";
+const namePass=new Promise(resolve=>finishPass=resolve);
+const nameStory=await FerryFlow.create({}, {}, {finished:finishPass});
+nameStory.select("ru","",{engine:"horde"});
+await namePass;
+const namedScene=historyBatches.find(batch=>batch.lines.includes(koreanLines[16]));
+assert.ok(namedScene.settings.chapter.includes(koreanLines[2]+" → T "+koreanLines[2]));
+
 env.window=env;
 env.AbortController=AbortController;
 env.FerryLanguage.detect=()=>"es";
@@ -291,3 +300,38 @@ for(const [target,wrong,right,other] of [
   assert.deepEqual(Array.from(page.items[0].regions,r=>r.translated),[right,other]);
   assert.equal(calls,2);
 }
+
+// Keep a split question in reading order. An invalid reply should retry
+// the whole sentence in its original slots and leave the next person alone.
+for(const [lang,target,source,answers] of [
+  ["ko","ru",["왜 고양이처럼","걷고 있니?","몰라."],["Почему ты ходишь","как кошка?","Не знаю."]],
+  ["es","en",["No sé si","Puedo hacerlo.","¡Claro!"],["I don't know if","I can do it.","Of course!"]]
+]){
+  const scene={lang,items:[{type:"image",regions:source.map(text=>({lang,text}))}]};
+  const calls=[];
+  env.fetch=async(url,{body})=>{
+    const payload=JSON.parse(JSON.parse(body).messages[1].content);
+    calls.push(payload);
+    const joined=answers[0]+" | "+(target==="ru"?"있니?":answers[1]);
+    const content=JSON.stringify(calls.length===1?{0:joined,1:answers[2]}:{0:answers[0],1:answers[1]});
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  };
+  const result=await env.FerryDevice.translate(scene,target,"",()=>{},()=>false,()=>true,{engine:"horde"});
+  assert.deepEqual(Object.values(calls[0].lines),[source[0]+" | "+source[1],source[2]]);
+  assert.deepEqual(calls[0].positions,[0,2]);
+  assert.deepEqual(Array.from(result.items[0].regions,r=>r.translated),answers);
+  assert.equal(calls.length,target==="ru"?2:1);
+  if(target==="ru")assert.deepEqual(calls[1].positions,[0,1]);
+}
+
+const dozen={lang:"es",items:[{type:"image",regions:[{lang:"es",text:"Dos docenas, por favor."}]}]};
+let dozenRequests=0;
+env.fetch=async(url,{body})=>{
+  const {notes}=JSON.parse(JSON.parse(body).messages[1].content);
+  assert.match(notes,/24/);
+  const content=JSON.stringify({0:dozenRequests++?"Две дюжины, пожалуйста.":"Два десятка, пожалуйста."});
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const quantity=await env.FerryDevice.translate(dozen,"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.equal(quantity.items[0].regions[0].translated,"Две дюжины, пожалуйста.");
+assert.equal(dozenRequests,2);

@@ -55,7 +55,9 @@ const FerryPanels = (() => {
       const ringCount=plane=>paperCount(plane,l-margin,t-margin,r+margin,b+margin)-paperCount(plane,l,t,r,b);
       const clear = ringCount(paper) / ring;
       const soft = clear < .59;
-      if (!soft || tinted && ringCount(tinted) / ring >= .76) glyphs.push({l, r, t, b, h, soft});
+      const dot=short&&w>=h*.78&&w<=h*1.22&&end>=w*h*.63&&h<=width*.02&&
+        !paperCount(paper,Math.floor((l+r)/2)-1,Math.floor((t+b)/2)-1,Math.floor((l+r)/2)+1,Math.floor((t+b)/2)+1);
+      if (!soft || tinted && ringCount(tinted) / ring >= .76) glyphs.push({l, r, t, b, h, soft, dot});
     }
     // Break horizontal rows at larger gaps. Letters in different balloons should not share a row.
     const rows = [];
@@ -79,6 +81,7 @@ const FerryPanels = (() => {
           next.t = Math.min(next.t, g.t);
           next.b = Math.max(next.b, g.b);
           next.soft ||= g.soft;
+          next.dot &&= g.dot;
           next.letters++;
         }
       }
@@ -127,6 +130,9 @@ const FerryPanels = (() => {
     const outside = groups.filter(a => !groups.some(b => a !== b && b.letters > a.letters &&
       a.l >= b.l-2 && a.r <= b.r+2 && a.t >= b.t-2 && a.b <= b.b+b.unit*.2));
     return outside
+      // A line of solid dots is a silent pause. Keep it on the page
+      // without sending a row of punctuation back through OCR on retry.
+      .filter(g => !(g.lines.length===1 && g.dot && g.letters>=3 && g.b-g.t<=g.unit*1.25))
       .filter(g => g.letters >= (allowBrief?2:4) && (g.lines.length > 1 || g.r - g.l >= g.unit * (allowBrief?1.3:2.4)))
       .sort((a,b) => b.letters - a.letters).slice(0,14)
       .sort((a,b) => a.t-b.t || a.l-b.l).map(g => {

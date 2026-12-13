@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.11.6 (build 29) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.11.7 (build 30) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -25,6 +25,12 @@ Panel Ferry 2.11.6 (build 29) is a free testing build. GitHub Actions prepares t
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.11.7 release notes
+
+- The reader joins Korean and Spanish sentence fragments for online translation into English and Russian. It checks each part before placing the text back in the corresponding bubble.
+- Korean recognition handles large tilted shouts on white paper and text that ends at an image boundary. Silent pauses and identified staff credit blocks keep their original lettering.
+- Chapter context retains earlier introductions when a name appears inside a longer word.
 
 ## 2.11.6 release notes
 

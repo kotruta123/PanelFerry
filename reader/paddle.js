@@ -88,7 +88,10 @@ const FerryPaddle=(()=>{
           h*height<=width*.13&&w*width<=h*height*3)rescan=true;
       const emphasis=letters>=2&&/[!?？！]/u.test(row.text);
       if(emphasis&&row.confidence<.82)rescan=true;
-      const maxHeight=row.outlined?.30:emphasis?.26:.22;
+      // A slanted shout can fill a burst balloon. Require both a strong
+      // recognition and a light paper background at this size.
+      const shout=emphasis&&row.onPaper&&row.confidence>=.86&&w*width>h*height*1.35;
+      const maxHeight=shout?.42:row.outlined?.30:emphasis?.26:.22;
       if(!letters||h*height>width*maxHeight||w*width<.72*h*height)continue;
       if(h*height>width*.13&&row.confidence<.94&&/^([가-힣])\1+$/u.test(row.text))continue;
       if(row.confidence<.60){
@@ -114,6 +117,18 @@ const FerryPaddle=(()=>{
         paddleFragment:letters===1&&row.confidence>=(row.text.endsWith("…")?.78:.85),group:"crop-paddle"});
     }
     const result=FerryDialogue.finish(accepted,width,height,()=>"ko","ko");
+    // Staff credits use aligned columns. A partial OCR pass would translate
+    // the artists' names as dialogue and paint over the neighboring column.
+    const credits=result.find(r=>/채색\s*\/\s*배경/u.test(r.text)&&/명암|채색\s*보조/u.test(r.text));
+    if(credits||result.some(r=>/각색.*그림.*원작/u.test(r.text))){
+      for(let i=result.length-1;i>=0;i--){
+        const row=result[i];
+        const [x,y,w,h]=row.box;
+        const inColumn=credits&&x>.45&&w<.4&&h*height<width*.2&&Math.abs(y-credits.box[1])*height<width*.32;
+        if(inColumn||/각색.*그림.*원작/u.test(row.text))result.splice(i,1);
+      }
+      if(!result.length)result.signature=true;
+    }
     // Keep an artist's signature with the contact details immediately below it.
     if(result.length===1&&/^[가-힣]{2,8}$/u.test(result[0].text)){
       const [x,y,w,h]=result[0].box;

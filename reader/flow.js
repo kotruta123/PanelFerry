@@ -62,9 +62,20 @@ const FerryFlow=(()=>{
         phrases.delete(phrase);
       }
     }
+    // A name can recur inside a compound long after the introduction.
+    // Keep the original exchange even when OCR omitted spaces or a title
+    // or a school name now follows the name instead of a particle.
+    const current=dialogue.map(row=>row.text.replace(/\s/gu,"")).join("\n");
+    const introductions=[];
+    for(const row of previous){
+      const name=row.text.match(/(?:^|\s)(?:나는|저는|난|전)\s*([가-힣]{2,4})(?:이다|입니다|이네|이라네|올시다)\s*[.!…]*$/u)?.[1]||
+        row.text.match(/^([가-힣]{2,4})[.!…]*$/u)?.[1];
+      if(name&&current.includes(name))introductions.push(row);
+    }
     const history=new Set();
     let remaining=1050-heading.length;
-    for(const row of [...previous.slice(-10).reverse(),...earlier,...references.slice(-5).reverse(),...previous.slice(0,2).reverse()]){
+    for(const row of [...previous.slice(-4).reverse(),...introductions.slice(0,3),...previous.slice(-10,-4).reverse(),
+      ...earlier,...references.slice(-5).reverse(),...previous.slice(0,2).reverse()]){
       const pair=row.text+" → "+row.translated;
       if(history.has(pair)||pair.length+1>remaining)continue;
       history.add(pair);
@@ -205,6 +216,13 @@ const FerryFlow=(()=>{
             for(const [index,id] of selected.entries()){
               lines+=doc.items[id].regions?.length||0;
               if(index&&lines>8){selected.length=index;break;}
+            }
+            // Avoid cutting a sentence between requests when it spans panels.
+            // Only defer a trailing fragment if the next panel has dialogue.
+            const last=selected.at(-1),following=doc.items[last+1];
+            if(following?.regions?.length&&selected.length>1&&state(last+1)==="translate"){
+              const boundary=selected.findLastIndex(i=>/[.!?。！？…][”’»"]*$/u.test(doc.items[i].regions?.at(-1)?.text||""));
+              if(boundary>=0&&boundary<selected.length-1)selected.length=boundary+1;
             }
           }
           const first=selected[0]??0,last=selected.at(-1)??0;

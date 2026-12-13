@@ -70,6 +70,10 @@ const shadedRows=paddle.regions([
 ],690,1600);
 assert.deepEqual(Array.from(shadedRows,r=>r.text),["없어 아무것도…","왜?"]);
 const dotsOnly=[{text:"••",confidence:.31,box:[.34,.63,.08,.01]}];
+const shout={text:"하하하!",confidence:.90,box:[.07,.22,.63,.17],onPaper:true};
+assert.equal(paddle.regions([shout],690,1600)[0].text,shout.text);
+assert.equal(paddle.regions([{...shout,onPaper:false}],690,1600).length,0);
+assert.equal(paddle.regions([{...shout,confidence:.62}],690,1600).length,0);
 assert.ok(paddle.regions(dotsOnly,690,1600).rescan);
 const reaction={text:"으… 으으… 으…",confidence:.92,box:[.22,.62,.40,.03]};
 assert.equal(paddle.regions(paddle.reconcile(dotsOnly,[reaction]),690,1600)[0].text,reaction.text);
@@ -84,6 +88,13 @@ assert.equal(paddle.regions([credit],690,1600).length,1,"Ordinary short dialogue
 assert.equal(dialog.changesKoreanQuestion("왜?","И что?","ru"),true);
 assert.equal(dialog.changesKoreanQuestion("왜?","Почему?","ru"),false);
 const panels=vm.runInContext("FerryPanels",env);
+const pause=new Uint8ClampedArray(690*64*4).fill(255);
+for(let y=24;y<32;y++)for(let x=100;x<196;x++){
+  if((x-100)%16<8)pause.fill(0,(690*y+x)*4,(690*y+x)*4+3);
+}
+assert.equal(panels.spots(pause,690,64,false,true).length,0,"A silent pause needs no OCR retry.");
+for(let y=26;y<30;y++)for(let x=102;x<106;x++)pause.fill(255,(690*y+x)*4,(690*y+x)*4+3);
+assert.equal(panels.spots(pause,690,64,false,true).length,1,"Check a row containing a hollow letter.");
 const W=150,H=80,pixels=new Uint8ClampedArray(W*H*4);
 for(let j=0;j<pixels.length;j+=4)pixels.set([255,248,237,255],j);
 function paint(x,y,rgb){pixels.set([...rgb,255],(y*W+x)*4);}

@@ -454,10 +454,14 @@ const FerryLettering=(()=>{
       const pixels=ctx.getImageData(0,0,w,h).data;
       const bounds=region.box;
       const outlineBox=[bounds[0]*W-x,bounds[1]*H-y,bounds[2]*W,bounds[3]*H];
-      const layer=(region.outlined&&printedLayer(pixels,w,h,[outlineBox],{checkOutline:true,onPaper:true}))||
+      // Enlarged, tilted shouts have empty corners which can contain a
+      // pointed balloon rim. Never interpolate the picture across that rim.
+      const burst=region.paddle&&!region.outlined&&lines.length===1&&lines[0][3]>=W*.26;
+      const layer=burst?printedLayer(pixels,w,h,lines,{whiteBalloon:true}):
+        (region.outlined&&printedLayer(pixels,w,h,[outlineBox],{checkOutline:true,onPaper:true}))||
         (region.paddle&&printedLayer(pixels,w,h,lines,{checkOutline:true,glowing:region.glowing}))||
         (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{whiteBalloon:true}))||repair(pixels,w,h,lines);
-      return layer&&{box:[x/W,y/H,w/W,h/H],w,h,...layer};
+      return layer&&{box:[x/W,y/H,w/W,h/H],w,h,burst,...layer};
     }finally{canvas.width=canvas.height=1;}
   }
   function balloonSpace(img,layer,region,others){
@@ -728,7 +732,7 @@ const FerryLettering=(()=>{
       const ctx=c.getContext("2d"),image=ctx.createImageData(layer.w,layer.h);
       ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle=layer.foreground;
       if(/[\u0590-\u08ff]/u.test(text))ctx.direction="rtl";
-      const max=Math.min(100,Math.floor(c.height*.80),Math.max(12,Math.round(W*.056)));
+      const max=Math.min(100,Math.floor(c.height*.80),Math.max(12,Math.round(W*(layer.burst?.115:.056))));
       // Narrow replies can contain a single long inflected word. Use the
       // actual printable width as well as the page scale for the lower bound.
       const available=c.width-5-2*layer.inset;
@@ -761,7 +765,7 @@ const FerryLettering=(()=>{
     el.hidden=false;
     const W=el.clientWidth,H=el.clientHeight;
     let fits=false;
-    for(let px=Math.min(32,Math.floor(H/1.12),Math.floor(W));px>=5;px--){
+    for(let px=Math.min(layer.burst?80:32,Math.floor(H/1.12),Math.floor(W));px>=5;px--){
       el.style.fontSize=px+"px";
       if(el.scrollHeight<=H&&el.scrollWidth<=W){fits=true;break;}
     }

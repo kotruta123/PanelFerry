@@ -357,7 +357,17 @@ async function recognize(image,detail,allowGlow){
         }
       }
       reading.text=restorePauses(reading.text,print);
-      rows.push({...reading,outlined,box:[x/width,y/height,w/width,h/height]});
+      let onPaper=false;
+      if(h>=width*.26&&h<=width*.42&&/[!?？！]/u.test(reading.text)){
+        let white=0,samples=0;
+        for(let j=Math.floor(y);j<y+h;j+=3)for(let i=Math.floor(x);i<x+w;i+=3){
+          const pos=(j*width+i)*4;
+          if(Math.min(pixels[pos],pixels[pos+1],pixels[pos+2])>230)white++;
+          samples++;
+        }
+        onPaper=white>samples*.64;
+      }
+      rows.push({...reading,outlined,onPaper,box:[x/width,y/height,w/width,h/height]});
     }
     if(glowing.length<2)return rows;
     const clean=new OffscreenCanvas(width,height),cleanCtx=clean.getContext("2d");
