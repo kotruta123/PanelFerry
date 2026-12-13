@@ -229,6 +229,18 @@
       }
       delete rec.visionTarget;
       delete rec.aiIssue;
+      // Drawn sounds can sit between two halves of one sentence. Resolve
+      // known effects before numbering the actual dialogue for translation.
+      if(speech.has(rec)&&rec.effect&&!rec.incomplete&&!rec.edited&&typeof FerryHorde!=="undefined"){
+        const sound=FerryHorde.soundEffect(rec.text,to,true);
+        if(sound){
+          rec.translated=sound;
+          rec.translationProvider="Translation memory";
+          delete rec.translationIssue;
+          engines.add(rec.translationProvider);
+          return false;
+        }
+      }
       if(!speech.has(rec)||!rec.incomplete)return true;
       delete rec.translationProvider;
       rec.translated=rec.text;rec.translationIssue="Some lettering needs a clearer scan.";
@@ -266,7 +278,7 @@
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v9",dialogue,e.from,to,context,position,text]):
+        const key=community?JSON.stringify(["pf29","horde-v10",dialogue,e.from,to,context,position,text]):
           cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,position,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);

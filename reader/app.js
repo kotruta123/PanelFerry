@@ -688,13 +688,14 @@
     const rec=current,doc=rec.doc,opts={scope:"all",artLanguage:prefs.artLanguage,ocrDetail:prefs.ocrDetail};
     const items=doc.items.map(it=>it.type==="text"?{type:"text",lang:it.lang,level:it.level,text:it.text,ref:it.ref}:
       {type:"image",src:it.originalURL,localImage:it.localImage,artLang:it.hint,alt:it.alt,width:it.width,height:it.height,layout:it.layout,ref:it.ref});
-    const snapshot={url:doc.url,title:doc.title,lang:doc.lang,items,comic:doc.comic,local:doc.local,catalog:doc.catalog,next:doc.next,layoutVersion:doc.layoutVersion};
+    const snapshot={url:doc.url,title:doc.title,publisherTitle:doc.publisherTitle,lang:doc.lang,items,comic:doc.comic,local:doc.local,catalog:doc.catalog,next:doc.next,layoutVersion:doc.layoutVersion};
     const cached=rec.blobs||{};
     const stamp=change("loading");job={title:"Updating lettering",phase:"Checking the original dialogue…",host:doc.local?"Local artwork":slimUrl(doc.url)};loadingView();
     const ctx=await createLive(snapshot,opts,null,false,cached);
     if(!ctx||stamp!==epoch)return;
     sourceOverride=source??doc.sourceOverride??"";
     const use=target||(FerryTargets[doc.target]?doc.target:prefs.target);
+    if(use===doc.target)ctx.flow.restoreEdits(doc);
     await edition(ctx,use);
   }
   function openRecord(rec) {

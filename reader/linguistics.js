@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=43;
+  const recognitionVersion=44;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -171,7 +171,8 @@
     const languages=Object.keys(counts).sort((a,b)=>counts[b]-counts[a]);
     const lang=languages[0]||base(options.artLanguage)||hint||"und";
     const next=web?FerryWeb.address(snapshot.next):/^https:\/\//i.test(snapshot.next||"")?snapshot.next:"";
-    return {url,title,lang,recognition:recognitionVersion,layoutVersion:snapshot.layoutVersion||0,comic,story,catalog:snapshot.catalog||null,local:!!snapshot.local,languages:languages.length?languages:lang==="und"?[]:[lang],artLanguages:[],items,warnings,next,id:hash(url+JSON.stringify(raw)+JSON.stringify([options.scope,options.artLanguage,options.ocrDetail])),hint};
+    const publisherTitle=typeof snapshot.publisherTitle==="string"?snapshot.publisherTitle.slice(0,200):"";
+    return {url,title,publisherTitle,lang,recognition:recognitionVersion,layoutVersion:snapshot.layoutVersion||0,comic,story,catalog:snapshot.catalog||null,local:!!snapshot.local,languages:languages.length?languages:lang==="und"?[]:[lang],artLanguages:[],items,warnings,next,id:hash(url+JSON.stringify(raw)+JSON.stringify([options.scope,options.artLanguage,options.ocrDetail])),hint};
   }
   let parked=null,parkTimer;
   async function analyze(snapshot,progress,active,device,options={},hooks={}){
@@ -202,7 +203,16 @@
     function check(){if(stopped||!active())throw Error("Paused.");}
     const paddle=typeof FerryPaddle!=="undefined"?FerryPaddle.scanner():null;
     if(hooks.onCancel)hooks.onCancel(()=>{stopped=true;abort.abort();paddle?.close();if(worker){worker.terminate();worker=null;}});
-    function pick(){const priority=hooks.priority?.();if(Number.isInteger(priority)){for(const n of pending)if(n>=priority)return n;}return pending.values().next().value;}
+    function pick(){
+      const priority=hooks.priority?.();
+      if(Number.isInteger(priority)){
+        // A balloon entering the first visible strip belongs to its upper
+        // neighbor. Scan that edge first, before committing either half.
+        if(page.comic&&pending.has(priority-1)&&pending.has(priority))return priority-1;
+        for(const n of pending)if(n>=priority)return n;
+      }
+      return pending.values().next().value;
+    }
     // The page language on a comic host is often the navigation language.
     // Use bilingual recognition until the artwork establishes its own language.
     const bilingual=lang=>page.comic&&!forced&&(!lang||lang==="en"||lang==="und");
@@ -680,6 +690,49 @@
       return regions;
     }
 
+    // A logo may be recognized as unrelated fragments. Match the fragments
+    // to the publisher's series name, then measure the entire colored mark.
+    function illustratedTitle(img,rows){
+      const byline=rows.find(r=>r.box[1]>.8&&/그림.*각색.*원작|원작.*각색.*그림/u.test(r.text));
+      if(!byline)return;
+      const title=(page.publisherTitle||page.title).match(/^(.{2,80}?)\s+[-–|]\s*\d+\s*화/u)?.[1];
+      const before=rows.filter(r=>r.box[1]<byline.box[1]&&r.confidence>=.8&&/[가-힣]{2}/u.test(r.text));
+      if(!before.length)return;
+      const fragments=before.map(r=>r.text.replace(/\s/gu,""));
+      // Without a corroborated name keep an isolated logo intact rather
+      // than translating one corner as a speech bubble.
+      const keep=[];
+      keep.signature=true;
+      const top=Math.min(...before.map(r=>r.box[1]));
+      if(top<.25||before.some(r=>r.box[3]<byline.box[3]*1.4))return;
+      if(!title||!fragments.some(s=>s.length>=3&&title.replace(/\s/gu,"").includes(s)))return keep;
+      const w=img.naturalWidth,h=img.naturalHeight;
+      const end=Math.floor(byline.box[1]*h)-8,start=Math.max(0,Math.floor(top*h-w*.40));
+      if(end-start>w*1.6||end<=start||w*(end-start)>1700000)return keep;
+      const canvas=document.createElement("canvas");
+      canvas.width=w;canvas.height=end-start;
+      const ctx=canvas.getContext("2d");
+      ctx.drawImage(img,0,-start);
+      const data=ctx.getImageData(0,0,w,canvas.height).data;
+      canvas.width=canvas.height=1;
+      let paper=0,left=w,right=0,first=end,last=start;
+      for(let y=start;y<end;y++){
+        let l=w,r=0,count=0;
+        for(let x=0;x<w;x++){
+          const i=4*((y-start)*w+x),bright=Math.max(data[i],data[i+1],data[i+2]);
+          if(bright<25)paper++;
+          if(bright<125)continue;
+          l=Math.min(l,x);r=x;count++;
+        }
+        if(count<w*.018)continue;
+        left=Math.min(left,l);right=Math.max(right,r);first=Math.min(first,y);last=y;
+      }
+      if(paper<w*(end-start)*.68||right-left<w*.55||last-first<w*.25||first===start||last>=end-2)return keep;
+      const box=[left/w,first/h,(right-left+1)/w,(last-first+1)/h];
+      if(before.some(r=>FerryDialogue.coverage(r.box,box)<.64))return keep;
+      return [{text:title,box,ink:[box],lang:"ko",paddle:true,cropped:true,confidence:.95,effect:"title"}];
+    }
+
     // A brush-lettered title may yield just its final syllable. Confirm a
     // separate, broad mark on plain paper above the writer/artist credits,
     // and use the series name supplied by the chapter instead of that fragment.
@@ -730,6 +783,8 @@
               const skip=[];skip.promotion=true;return skip;
             }
           }
+          const cover=illustratedTitle(img,rows);
+          if(cover)return cover;
           let result=FerryPaddle.regions(rows,img.naturalWidth,img.naturalHeight);
           if(result.review||result.rescan){
             const retry=await paddle.read(img,!detailed);check();
@@ -799,12 +854,17 @@
       // Check the continuation even on shaded paper when a line ends at the cut.
       const nearEdge=paddle&&p.regions.some(r=>r.paddle&&(1-r.box[1]-r.box[3])*p.height<width*.09);
       const edge=ctx.getImageData(0,depth-1,width,1).data;
-      let paper=0,black=0;
+      let paper=0,black=0,highlights=0,bright=false;
       for(let j=0;j<edge.length;j+=4){
-        if(Math.min(edge[j],edge[j+1],edge[j+2])>235)paper++;
+        const shade=Math.min(edge[j],edge[j+1],edge[j+2]);
+        if(shade>235)paper++;
+        if(shade>180&&!bright)highlights++;
+        bright=shade>180;
         if(Math.max(edge[j],edge[j+1],edge[j+2])<20)black++;
       }
-      if(!nearEdge&&Math.max(paper,black)<width*.24)return;
+      // Outlined effects on dark art cross the cut in a few bright strokes.
+      const illustrated=highlights>=4&&paper<width*.24&&typeof FerryEffects!=="undefined";
+      if(!nearEdge&&!illustrated&&Math.max(paper,black)<width*.24)return;
       fetchPanel(i+1);
       const other=await fetches.get(i+1);
       if(!other)return;
@@ -812,14 +872,34 @@
       if(!nextHeight)return;
       const data=ctx.getImageData(0,0,width,depth*2).data;
       const crosses=(y,h)=>y<depth-3&&y+h>depth+3;
-      const spots=FerryPanels.spots(data,width,depth*2,false,true).filter(s=>s.lines.some(([,y,,h])=>crosses(y,h)));
+      if(illustrated){
+        const effects=await FerryEffects.detect(data,width,depth*2).catch(()=>[]);
+        check();
+        for(const row of effects){
+          if(!crosses(row.box[1]*depth*2,row.box[3]*depth*2))continue;
+          const frame=FerryLettering.effectSeam(ctx,width,depth*2,row);
+          if(!frame)continue;
+          const {left,top,w,h,strokes}=frame,upper=depth-top,lower=h-upper;
+          if(upper<1||lower<1||lower>nextHeight)continue;
+          const box=[left/width,1-upper/p.height,w/width,upper/p.height];
+          const nextBox=[left/width,0,w/width,lower/nextHeight];
+          const seam={height:h,upper,nextBox,nextHeight,width,strokes};
+          if(p.regions.some(r=>FerryDialogue.coverage(r.box,box)>.15&&r.confidence>.85))continue;
+          p.regions=p.regions.filter(r=>FerryDialogue.coverage(r.box,box)<.46);
+          p.regions.push({...row,lang:"ko",paddle:true,cropped:true,box,ink:[box],seam});
+        }
+      }
+      // A boundary can graze only the first two pixels of a letter.
+      // Use the detected ink as a proposal and verify it with a joined scan.
+      const boundaryLine=([,y,,h])=>y<=depth+2&&y+h>=depth-2;
+      const spots=FerryPanels.spots(data,width,depth*2,false,true).filter(s=>s.lines.some(boundaryLine));
       if(black>=width*.24)spots.push(...FerryPanels.spots(data,width,depth*2,true,true)
-        .filter(s=>s.clearMargin&&s.lines.some(([,y,,h])=>crosses(y,h))));
+        .filter(s=>s.clearMargin&&s.lines.some(boundaryLine)));
       if(paddle&&(nearEdge||spots.length)){
         const lines=await paddle.read(strip,detailed);check();
         let placed=false;
         for(const row of FerryPaddle.regions(lines||[],width,depth*2)){
-          if(row.confidence<.74)continue;
+          if(row.confidence<.74||row.effect)continue;
           const lowerExtent=(row.box[1]+row.box[3]-.5)*depth*2;
           // A complete last line can end right at the cut. In that case
           // only its repair margin needs pixels from the next image.
@@ -877,7 +957,7 @@
         const samplePanel=done<=3||done%4===0||possibleRaw;
         const spanishChapter=inferred==="es"&&!possibleRaw;
         const probe=!forced&&!spanishChapter&&alternative&&!["ko","ja","zh","hi"].includes(known||"")&&samplePanel;
-        const cacheKey=JSON.stringify([recognitionVersion,detailed,raw,forced||"",l,probe,device.apple?"vision":device.nativeOCR?"mlkit":"tesseract"]);
+        const cacheKey=JSON.stringify([recognitionVersion,detailed,raw,forced||"",l,probe,device.apple?"vision":device.nativeOCR?"mlkit":"tesseract",page.publisherTitle||page.title]);
         try{
           fetchPanel(i);const bytes=fetches.get(i);fetches.delete(i);
           if(fetches.size<1)fetchPanel(pick());

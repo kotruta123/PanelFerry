@@ -375,6 +375,7 @@ assert.equal(locationCard.items[0].regions[0].translated,"Гора Удан");
 webContext.AbortController=AbortController;
 webContext.AbortSignal=AbortSignal;
 let callsToHorde=0;
+const backoffs=[];
 webContext.fetch=async(url,request)=>{
   assert.equal(request.credentials,"omit");
   assert.equal(request.headers.Authorization,undefined);
@@ -406,7 +407,10 @@ webContext.fetch=async(url,request)=>{
   }
   assert.equal(lines[0],"왜?");
   callsToHorde++;
-  if(callsToHorde===2||callsToHorde>=4)return {ok:false,status:429,headers:{get:()=>"5"}};
+  if(backoffs.length){
+    const seconds=backoffs.shift();
+    return {ok:false,status:429,headers:{get:()=>String(seconds)}};
+  }
   return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:'{"0":"Почему?"}'}}]})};
 };
 vm.runInContext(fs.readFileSync(new URL("horde.js",root),"utf8"),webContext);
@@ -444,28 +448,43 @@ webContext.setTimeout=(callback,delay)=>{
   delays.push(delay);
   return setTimeout(()=>{clock+=delay;callback();},0);
 };
+backoffs.push(5);
 const afterThrottle=await askHorde("Chapter one, temporary queue");
 assert.equal(afterThrottle.items[0].regions[0].translated,"Почему?");
 assert.equal(callsToHorde,3);
-const queued=await askHorde("Chapter one, another speaker");
-assert.equal(queued.items[0].regions[0].translated,"왜?");
-assert.match(queued.items[0].translationIssue||queued.items[0].regions[0].translationIssue,/busy/);
-await askHorde("Chapter one, queue still busy");
-assert.equal(callsToHorde,5,"A second throttle must suppress further requests during the cooldown.");
-assert.deepEqual(delays,[5000,5000]);
+backoffs.push(5,7);
+const afterCooldown=await askHorde("Chapter one, another speaker");
+assert.equal(afterCooldown.items[0].regions[0].translated,"Почему?");
+assert.equal(callsToHorde,6);
+assert.deepEqual(delays,[5000,5000,7000],"A second busy response should defer the current scene until the new deadline.");
 const controller=new AbortController();
-clock+=5000;
+backoffs.push(5);
 const interrupted=vm.runInContext("FerryHorde",webContext).translate({from:"ko",to:"ru",texts:["왜?"],context:"Chapter one"},controller.signal,
   ()=>setTimeout(()=>controller.abort(),0));
 await assert.rejects(interrupted,/Paused/);
-assert.equal(callsToHorde,6,"Pause cancels the queued retry.");
+assert.equal(callsToHorde,7,"Pause cancels the queued retry.");
+clock+=2000;
+const continued=await askHorde("Chapter one, resume after pause");
+assert.equal(delays.at(-1),3000,"A resumed batch waits for the remaining provider cooldown.");
+assert.equal(continued.items[0].regions[0].translated,"Почему?");
+backoffs.push(5,5,5);
+const queued=await askHorde("Chapter one, extended outage");
+assert.equal(queued.items[0].regions[0].translated,"왜?");
+assert.match(queued.items[0].translationIssue||queued.items[0].regions[0].translationIssue,/busy/);
+await askHorde("Chapter one, queue still busy");
+assert.equal(callsToHorde,11,"A sustained outage must not queue a fresh retry for every scene.");
 clock+=5000;
+assert.equal((await askHorde("Chapter one, available again")).engine,"AI Horde");
+backoffs.push(120);
+const delayed=await askHorde("Chapter one, long cooldown");
+assert.match(delayed.items[0].regions[0].translationIssue,/busy/);
+clock+=119000;
 const signedOut=vm.runInContext("FerryHorde",webContext).translate({from:"ko",to:"ru",texts:["왜?"],context:"Chapter one"},
   new AbortController().signal,()=>accountSession.abort());
 await assert.rejects(signedOut,/Paused/);
-assert.equal(callsToHorde,7,"Sign-out cancels the queued retry.");
+assert.equal(callsToHorde,13,"Sign-out during an inherited cooldown prevents a request.");
 hasAccount=false;
 await assert.rejects(askHorde("Chapter one"),/Sign in/,"Guests cannot reuse the AI phrase cache.");
 await assert.rejects(vm.runInContext("FerryHorde",webContext).translate({from:"ko",to:"ru",texts:["왜?"]},controller.signal),/Sign in/);
-assert.equal(callsToHorde,7);
+assert.equal(callsToHorde,13);
 console.log("Signed-in AI Horde requests use chapter context and isolated caching. Guest requests are blocked.");

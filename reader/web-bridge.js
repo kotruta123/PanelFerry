@@ -194,6 +194,7 @@ const FerryWeb=(()=>{
     const template=document.createElement("template");
     template.innerHTML=source.body;
     const content=template.content;
+    const publisherTitle=content.querySelector('meta[property="og:title"]')?.content?.trim().slice(0,200);
     for(const element of content.querySelectorAll(skip))element.remove();
     let ads=0;
     if(blocks){
@@ -255,7 +256,7 @@ const FerryWeb=(()=>{
     const nextURL=targetURL(next?.getAttribute("href"),url),warnings=[];
     if(items.length>=500)warnings.push("Only the first 500 readable sections were imported.");
     if(ads)warnings.push("Filtered "+ads+" identified advertising elements.");
-    return {url,title,lang:rootLang,items,next:nextURL?.hostname===new URL(url).hostname?nextURL.href:"",warnings,blockedAds:ads,
+    return {url,title,publisherTitle,lang:rootLang,items,next:nextURL?.hostname===new URL(url).hostname?nextURL.href:"",warnings,blockedAds:ads,
       comic:!!story?.matches(storySelector)&&items.some(item=>item.type==="image")};
   }
   function open(raw,token,blockAds=true){

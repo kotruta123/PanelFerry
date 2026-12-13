@@ -1,5 +1,5 @@
 /* PP-OCRv5 mobile text detection and Korean CTC recognition, entirely on the device. */
-importScripts("vendor/ort.wasm.min.js","panels.js","handwriting.js");
+importScripts("vendor/ort.wasm.min.js","panels.js","handwriting.js","effects.js","tilt.js");
 ort.env.wasm.numThreads=1;
 ort.env.wasm.wasmPaths=new URL("vendor/",self.location.href).href;
 ort.env.logLevel="error";
@@ -105,6 +105,33 @@ function completeGroups(lines,pixels,width,height){
     }
   }
   return lines.sort((a,b)=>a[1]-b[1]||a[0]-b[0]).slice(0,100);
+}
+// A very large isolated question on white paper can be detected as a few
+// empty boxes inside the letters. Find the full band of ink between gutters.
+function displayBands(data,width,height){
+  const bands=[];
+  let start=0,top=-1,left=width,right=0,ink=0;
+  const gap=Math.ceil(width*.05);
+  for(let y=0;y<height;y+=2){
+    let l=width,r=0,dark=0,gray=0;
+    for(let x=0;x<width;x+=2){
+      const tone=data[(y*width+x)*4+1];
+      if(tone<45){l=Math.min(l,x);r=x;dark++;}
+      else if(tone<225)gray++;
+    }
+    if(gray>width*.03||dark>width*.44){
+      start=y+2;top=-1;
+    }else if(dark>=2){
+      if(top===-1){top=y;left=width;right=0;ink=0;}
+      left=Math.min(left,l);right=Math.max(right,r);ink+=dark*4;
+    }else{
+      const h=y-top,w=right-left;
+      if(top>=start+gap&&h>width*.225&&h<width*.37&&w>h*1.35&&left>gap&&right<width-gap&&
+        ink>w*h*.1&&ink<w*h*.5&&bands.length<3)bands.push([left,top,w,h]);
+      start=top>=0?y:start;top=-1;
+    }
+  }
+  return bands;
 }
 // Recover faintly connected letters and dots beside a detected line. Only
 // follow ink on solid black or white paper, stopping at an empty gutter.
@@ -284,6 +311,12 @@ async function recognize(image,detail,allowGlow){
         if(close){rows.push(close);continue;}
       }
       let reading=await readLine(...line);
+      // Tightening the crop can change a name's final vowel and drop
+      // its period. Verify readable punctuation at a wider pitch first.
+      if(reading.confidence>=.7&&reading.confidence<.92&&/[가-힣]{2}[.!?]$/u.test(reading.text)){
+        const wide=await readLine(...line,1.6);
+        if(wide.confidence>=.93&&compact(wide.text)===compact(reading.text))reading=wide;
+      }
       if(print){
         const [l,t,a,b]=print.box;
         const extendsInk=l<x-2||l+a>x+w+2;
@@ -386,6 +419,19 @@ async function recognize(image,detail,allowGlow){
       rows.push({...reading,outlined,onPaper,box:[x/width,y/height,w/width,h/height]});
     }
     if(allowGlow){
+      for(const [x,y,w,h] of displayBands(pixels,width,height)){
+        const inside=({box:[l,t,a,b]})=>(l+a/2)*width>=x&&(l+a/2)*width<=x+w&&
+          (t+b/2)*height>=y&&(t+b/2)*height<=y+h;
+        if(rows.some(row=>inside(row)&&row.confidence>=.8&&/[가-힣]/u.test(row.text)))continue;
+        const one=await readLine(x,y,w,h);
+        if(one.confidence<.94||!/[가-힣][?!]$/u.test(one.text))continue;
+        const two=await readLine(x,y,w,h,1.3);
+        if(two.confidence<.91||two.text!==one.text)continue;
+        rows.push({...one,onPaper:true,display:true,box:[x/width,y/height,w/width,h/height]});
+      }
+      // The standard pass remains usable on devices with limited canvas memory.
+      rows.push(...await FerryTilt.detect(pixels,width,height,lines,readLine).catch(()=>[]));
+      rows.push(...await FerryEffects.detect(pixels,width,height,readLine).catch(()=>[]));
       for(const kind of ["glow","rose"])rows.push(...colorProposals(pixels,width,height,kind));
     }
     if(glowing.length<2)return rows;

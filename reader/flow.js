@@ -23,10 +23,11 @@ const FerryFlow=(()=>{
     if(status.complete)return status.failed+status.partial>0?"Review needed":"Ready";
     return status.running?"Preparing chapter":"Paused";
   }
+  const knownSound=region=>region.effect&&typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(region.text,"en",true);
   function contextRows(items){
     return items.flatMap(it=>{
       const lettering=it.type==="image";
-      return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete&&r.text?.trim()).map(r=>({lang:r.lang,text:r.text,lettering}));
+      return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete&&r.text?.trim()&&!knownSound(r)).map(r=>({lang:r.lang,text:r.text,lettering}));
     });
   }
   function chapterContext(doc,first,target,scene){
@@ -34,7 +35,7 @@ const FerryFlow=(()=>{
     const heading=doc.translatedTitle&&doc.translatedTitle!==doc.title?
       title+" → "+doc.translatedTitle.slice(0,160):title;
     const previous=doc.items.slice(0,first).filter(it=>it.outputTarget===target).flatMap(it=>it.regions||[])
-      .filter(r=>r.translated&&!r.translationIssue&&!r.incomplete&&!r.edited&&r.text!==r.translated);
+      .filter(r=>r.translated&&!r.translationIssue&&!r.incomplete&&!r.edited&&r.text!==r.translated&&!knownSound(r));
     // Keep an earlier translation of a recurring name or term even when it
     // last appeared many panels ago. Korean particles vary with a name's role.
     const dialogue=contextRows(scene);
@@ -66,27 +67,40 @@ const FerryFlow=(()=>{
     // Keep the original exchange even when OCR omitted spaces or a title
     // or a school name now follows the name instead of a particle.
     const current=dialogue.map(row=>row.text.replace(/\s/gu,"")).join("\n");
+    const addressed=dialogue.flatMap(row=>Array.from(row.text.matchAll(/([가-힣]{2,5})\s+(?:[가-힣]{1,4})?님/gu),m=>m[1]));
     const introductions=[],namedReferences=new Map();
     for(const row of previous){
       const name=row.text.match(/(?:^|\s)(?:나는|저는|난|전)\s*([가-힣]{2,4})(?:이다|입니다|이네|이라네|올시다)\s*[.!…]*$/u)?.[1]||
+        row.text.match(/(?:^|[^가-힣])([가-힣]{2,5}?)이?라고\s*소개/u)?.[1]||
+        row.text.match(/(?:내|제)\s*이름은\s*([가-힣]{2,5}?)(?:이다|입니다)?[.!…]*$/u)?.[1]||
         row.text.match(/^([가-힣]{2,4})[.!…]*$/u)?.[1];
       if(name&&current.includes(name))introductions.push(row);
+      for(const person of addressed){
+        if(!namedReferences.has(person)&&row.text.includes(person))namedReferences.set(person,row);
+      }
+      // The title can disappear when a speaker switches from addressing
+      // a character to describing their possessions much later.
+      for(const [,name] of row.text.matchAll(/(?:^|[^가-힣])([가-힣]{2,5})\s*님/gu)){
+        if(terms.has(name))namedReferences.set(name,row);
+      }
       // Save one relevant example per matching stem. Otherwise several
       // common words in the recent scene can displace an earlier character.
       for(const match of row.text.matchAll(/(?:^|\s)([가-힣]{2,4})(?:와|과|야|아|에게|한테)(?![가-힣])/gu)){
         if(terms.has(match[1]))namedReferences.set(match[1],row);
       }
     }
-    const history=new Set();
+    const history=new Map();
     let remaining=1050-heading.length;
     for(const row of [...previous.slice(-4).reverse(),...introductions.slice(0,3),...namedReferences.values(),...previous.slice(-10,-4).reverse(),
       ...earlier,...references.slice(-5).reverse(),...previous.slice(0,2).reverse()]){
       const pair=row.text+" → "+row.translated;
       if(history.has(pair)||pair.length+1>remaining)continue;
-      history.add(pair);
+      history.set(pair,row);
       remaining-=pair.length+1;
     }
-    return [heading,...[...history].reverse()].filter(Boolean).join("\n");
+    // Choose by relevance but always replay previous turns in reading order.
+    const timeline=previous.filter(row=>history.get(row.text+" → "+row.translated)===row);
+    return [heading,...timeline.map(row=>row.text+" → "+row.translated)].filter(Boolean).join("\n");
   }
   async function create(snapshot,scanOptions,events,saved,initialBlobs={}){
     const doc=FerryLanguage.describe(snapshot,scanOptions),token=saved?.token||("chapter-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9));
@@ -99,9 +113,16 @@ const FerryFlow=(()=>{
     let firstArtwork=false,visionAbort,visionIssue="",visionPausedUntil=0,scanPhase="";
     let writes=Promise.resolve(),timer=null,revision=0,disposed=false;
     if(saved){
+      const rows=await FerryData.read("session",keys);
       if(saved.recognition===doc.recognition){
-        const rows=await FerryData.read("session",keys);rows.forEach((v,i)=>{if(v)doc.items[i]=v;});
-      }else await FerryData.write("session",keys.map(k=>[k,null]));
+        rows.forEach((v,i)=>{if(v)doc.items[i]=v;});
+      }else{
+        rows.forEach((row,i)=>rememberCorrections(i,row));
+        await FerryData.write("session",keys.map(k=>[k,null]));
+      }
+      for(const [i,row] of saved.pendingEdits||[]){
+        if(doc.items[i]?.ocr==="pending")rememberCorrections(i,row,row.target);
+      }
       doc.translatedTitle=saved.translatedTitle||"";doc.sourceRevision=saved.sourceRevision||"";
       const providers=[...engines].flatMap(name=>name.split(" · "));
       engines.clear();for(const name of providers)engines.add(name);
@@ -147,7 +168,8 @@ const FerryFlow=(()=>{
     }
     function saveItem(i){const it=doc.items[i];dirty.set(keys[i],{...it,regions:it.regions?.map(r=>({...r}))});if(!timer)timer=setTimeout(flush,100);}
     function changed(i){saveItem(i);events.item?.(i);events.status?.();}
-    function header(){return {stage:"live",token,snapshot,scanOptions,recognition:doc.recognition,target,options,override,priority,titleDone,translatedTitle:doc.translatedTitle||"",sourceRevision:doc.sourceRevision||"",engines:[...engines]};}
+    function header(){return {stage:"live",token,snapshot,scanOptions,recognition:doc.recognition,target,options,override,priority,titleDone,translatedTitle:doc.translatedTitle||"",sourceRevision:doc.sourceRevision||"",engines:[...engines],
+      pendingEdits:retryEdits.size?[...retryEdits]:undefined};}
     const valid=stamp=>!disposed&&running&&pass===stamp;
     function saveBlob(i,blob){if(blob.size>12*1048576)return;if(images.has(i)){bytes-=images.get(i).size;images.delete(i);}images.set(i,blob);bytes+=blob.size;while(bytes>18*1048576||images.size>6){const k=images.keys().next().value;bytes-=images.get(k).size;images.delete(k);}}
     async function recognize(stamp){
@@ -167,7 +189,7 @@ const FerryFlow=(()=>{
           const it=doc.items[i],previous=retryEdits.get(i);
           if(previous&&it.ocr==="ready"){
             retryEdits.delete(i);
-            if(it.digest&&it.digest===previous.digest)it.regions=preserveCorrections(it.regions,previous.regions);
+            if(target===previous.target&&it.digest===previous.digest)it.regions=preserveCorrections(it.regions,previous.regions);
           }
           changed(i);pump(stamp);
         }});
@@ -228,14 +250,19 @@ const FerryFlow=(()=>{
             // translated names are available, even when OCR runs far ahead.
             let lines=0;
             for(const [index,id] of selected.entries()){
-              lines+=doc.items[id].regions?.length||0;
+              lines+=doc.items[id].regions?.filter(r=>!knownSound(r)).length||0;
               if(index&&lines>8){selected.length=index;break;}
             }
             // Avoid cutting a sentence between requests when it spans panels.
             // Only defer a trailing fragment if the next panel has dialogue.
-            const last=selected.at(-1),following=doc.items[last+1];
-            if(following?.regions?.length&&selected.length>1&&state(last+1)==="translate"){
-              const boundary=selected.findLastIndex(i=>/[.!?。！？…][”’»"]*$/u.test(doc.items[i].regions?.at(-1)?.text||""));
+            const following=ids[selected.length];
+            if(following!==undefined&&selected.length>1&&doc.items[following].regions?.length){
+              const boundary=selected.findLastIndex(i=>{
+                const text=doc.items[i].regions?.findLast(r=>!knownSound(r))?.text||"";
+                // A period after a Korean topic can mark a dramatic pause.
+                // Keep its following action in the same request.
+                return /[.!?。！？…][”’»"']*$/u.test(text)&&!/[가-힣][은는]\.$/u.test(text);
+              });
               if(boundary>=0&&boundary<selected.length-1)selected.length=boundary+1;
             }
           }
@@ -319,9 +346,16 @@ const FerryFlow=(()=>{
       }
       target=to;doc.target=to;doc.sourceOverride=source;options=settings;override=source;complete=false;start();
     }
-    function rememberCorrections(i){
-      const it=doc.items[i];
-      if(it.digest&&it.regions?.some(r=>r.edited)&&!retryEdits.has(i))retryEdits.set(i,{digest:it.digest,regions:it.regions});
+    // A repair rebuilds the snapshot, which can change its chapter ID even
+    // for the same artwork. Keep edits aside until OCR verifies the bytes.
+    function restoreEdits(previous){
+      if(previous.url===doc.url)previous.items.forEach((it,i)=>rememberCorrections(i,it,previous.target));
+    }
+    function rememberCorrections(i,it=doc.items[i],language=target){
+      if(!it?.digest||!language||retryEdits.has(i))return;
+      if(it!==doc.items[i]&&(!it.originalURL||it.originalURL!==doc.items[i]?.originalURL))return;
+      const regions=it.regions?.filter(r=>r.edited);
+      if(regions?.length)retryEdits.set(i,{digest:it.digest,originalURL:it.originalURL,target:language,regions});
     }
     function resetPanel(i){
       const it=doc.items[i];
@@ -356,7 +390,7 @@ const FerryFlow=(()=>{
       complete=false;start();
     }
     function advance(i){if(Number.isInteger(i)&&i>=0&&i<doc.items.length){priority=i;events.status?.();pump(pass);}}
-    return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,start,pause,retry,retryRemaining,advance,flush,saveItem,getBlob:i=>images.get(i),
+    return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,start,pause,retry,retryRemaining,advance,flush,restoreEdits,saveItem,getBlob:i=>images.get(i),
       dispose(){pause();disposed=true;images.clear();}, async forget(){await flush();await FerryData.write("session",[...keys,token+"/position"].map(k=>[k,null]));}};
   }
   return {create,preserveCorrections,statusLabel};

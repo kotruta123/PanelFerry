@@ -50,6 +50,36 @@ console.log("Rescanning preserves edits at matching positions and keeps newly di
 
 const scan=env.FerryLanguage.analyze;
 const translate=env.FerryDevice.translate;
+// Reprocessing an edition rebuilds the snapshot under a different chapter
+// ID. Only edits for the same source, bytes and destination can be restored.
+const savedEdition={url:"https://example.test/1",id:"original",target:"ru",items:["a","b","c"].map(originalURL=>
+  ({type:"image",originalURL,digest:"same",regions:[edited,previous]}))};
+env.FerryLanguage.describe=()=>({...doc,url:savedEdition.url,id:"rescan",recognition:44,
+  items:["a","b","other"].map(originalURL=>({type:"image",originalURL,ocr:"pending",regions:[]}))});
+env.FerryLanguage.analyze=async(s,p,r,d,o,h)=>{
+  for(const [i,item] of h.page.items.entries()){
+    Object.assign(item,{ocr:"ready",digest:i===1?"changed":"same",regions:[{box:edited.box,text:"Fresh OCR",lang:"en"}]});
+    h.ready(i);
+  }
+};
+const repair=await FerryFlow.create({}, {}, {});
+repair.restoreEdits(savedEdition);
+assert.equal(repair.doc.items[0].regions.length,0,"Old lettering must stay hidden until the source digest is verified.");
+const resumeRepair=structuredClone(repair.header());
+const upgrade={token:"old",target:"ru",recognition:43};
+savedEdition.items.forEach((item,i)=>rows.set("old/"+i,item));
+for(const [saved,to] of [[resumeRepair,"ru"],[resumeRepair,"en"],[upgrade,"ru"]]){
+  let done;
+  const completed=new Promise(resolve=>done=resolve);
+  const restored=await FerryFlow.create({}, {}, {finished:done},saved);
+  restored.select(to,"",{});
+  await completed;
+  const result=restored.doc.items.map(item=>Array.from(item.regions,region=>region.translated));
+  assert.deepEqual(result,[to==="ru"?[edited.translated,previous.translated]:["T Fresh OCR"],["T Fresh OCR"],["T Fresh OCR"]]);
+  assert.equal(restored.header().pendingEdits,undefined);
+  await restored.forget();
+}
+
 let releaseContext,readyForContext,finishContext;
 const waitForContext=new Promise(resolve=>releaseContext=resolve);
 const contextPending=new Promise(resolve=>readyForContext=resolve);
@@ -169,13 +199,32 @@ const laterScene=historyBatches.find(batch=>batch.lines.includes(koreanLines[16]
 assert.ok(laterScene.settings.chapter.includes(koreanLines[2]+" → T "+koreanLines[2]));
 
 koreanLines[2]="저는 하늘입니다.";
+koreanLines[3]="자신을 제온이라고 소개했던 남자.";
+koreanLines[4]="카르단님께서 오십니다.";
+koreanLines[15]="카르단의 계약자!";
 koreanLines[16]="하늘선생을 만났니?";
+koreanLines[17]="제온 신부님.";
 const namePass=new Promise(resolve=>finishPass=resolve);
 const nameStory=await FerryFlow.create({}, {}, {finished:finishPass});
 nameStory.select("ru","",{engine:"horde"});
 await namePass;
 const namedScene=historyBatches.find(batch=>batch.lines.includes(koreanLines[16]));
+const referenced=historyBatches.find(batch=>batch.lines.includes(koreanLines[15]));
+assert.ok(referenced.settings.chapter.includes(koreanLines[4]+" → T "+koreanLines[4]),
+  "An honorific with no preceding space can be dropped on a later possessive name.");
 assert.ok(namedScene.settings.chapter.includes(koreanLines[2]+" → T "+koreanLines[2]));
+assert.ok(namedScene.settings.chapter.includes(koreanLines[3]+" → T "+koreanLines[3]),
+  "An introduction should follow the character even when addressed by a new title.");
+assert.ok(namedScene.settings.chapter.indexOf(koreanLines[2])<namedScene.settings.chapter.indexOf(koreanLines[10]),
+  "An older name reference must precede the recent exchange in the prompt.");
+
+koreanLines.splice(0,9,"하나","둘","셋","넷","시작했다.","결단을 내린 레이는.","영혼을 '찢었다.'","그 후","몇 년이 흘렀다.");
+const splitPass=new Promise(resolve=>finishPass=resolve);
+const splitStory=await FerryFlow.create({}, {}, {finished:finishPass});
+splitStory.select("ru","",{engine:"horde"});
+await splitPass;
+const namedAction=historyBatches.find(batch=>batch.lines.includes(koreanLines[5]));
+assert.ok(namedAction.lines.includes(koreanLines[6]),"A period on a topic and a closing quote must not separate an action from its subject.");
 
 env.window=env;
 env.AbortController=AbortController;
@@ -407,6 +456,34 @@ const fixedShift=await env.FerryDevice.translate({lang:"es",items:[{type:"image"
 assert.deepEqual(Array.from(fixedShift.items[0].regions,r=>r.translated),expected);
 assert.equal(shiftCalls,2);
 
+// A reply copied consecutive rows from a different conversation. Only the
+// stale rows should be retried, keeping the genuine repeat in the first slot.
+const memory="비가 온다. → It's raining.\n문을 닫아야 해. → We should close the door.\n그래. → Sure.";
+const newLines=["비가 온다.","강이 넘쳤어.","도망쳐!"];
+let replayCalls=0;
+env.fetch=async(url,{body})=>{
+  const {positions}=JSON.parse(JSON.parse(body).messages[1].content);
+  const first=replayCalls++===0;
+  assert.deepEqual(positions,first?[0,1,2]:[1,2]);
+  const content=JSON.stringify(first?["It's raining.","We should close the door.","Sure."]:["The river flooded.","Run!"]);
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const replay=await env.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:newLines.map(text=>({text,lang:"ko"}))}]},
+  "en","",()=>{},()=>false,()=>true,{engine:"horde",chapter:memory});
+assert.deepEqual(Array.from(replay.items[0].regions,r=>r.translated),["It's raining.","The river flooded.","Run!"]);
+
+let copies=0;
+env.fetch=async()=>{
+  const sentence="I was about to leave when I heard a noise.";
+  const content=JSON.stringify(copies++===0?[sentence+" | "+sentence]:["I was about to leave","when I heard a noise."]);
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const sceneParts=["나가려던 순간,","소리가 들렸다."].map(text=>({text,lang:"ko"}));
+const distinct=await env.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:sceneParts}]},
+  "en","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.deepEqual(Array.from(distinct.items[0].regions,r=>r.translated),["I was about to leave","when I heard a noise."]);
+assert.equal(copies,2);
+
 let perspectiveCalls=0;
 env.fetch=async()=>{
   const content=JSON.stringify([perspectiveCalls++?"Я пойду с тобой.":"Ты пойдёшь со мной."]);
@@ -416,3 +493,30 @@ const perspective=await env.FerryDevice.translate({lang:"es",items:[{type:"image
   "ru","",()=>{},()=>false,()=>true,{engine:"horde"});
 assert.equal(perspective.items[0].regions[0].translated,"Я пойду с тобой.");
 assert.equal(perspectiveCalls,2);
+
+// Two drawn sounds interrupt a single sentence. The first draft changes
+// the measurement, so only the split sentence is sent for revision.
+for(const target of ["en","ru"]){
+  const scene=[
+    {text:"죽음의 순간,"},{text:"스멀",effect:"glow"},{text:"스멀",effect:"glow"},
+    {text:"사람의 시신은 21그램 줄어든다고 한다"},
+    {text:"눈이 왔을 때나,"},{text:"비가 왔을 때,"}
+  ].map(row=>({...row,lang:"ko"}));
+  const [opening,sound,weight,snow,rain]=target==="ru"?
+    ["В момент смерти","Шорох","тело, говорят, теряет 21 грамм.","Когда шёл снег,","когда шёл дождь,"]:
+    ["At the moment of death,","Creep","a body is said to lose 21 grams.","When it snowed,","when it rained,"];
+  const requests=[];
+  env.fetch=async(url,{body})=>{
+    const request=JSON.parse(JSON.parse(body).messages[1].content);
+    requests.push(request);
+    const wrong=target==="ru"?"тело теряет 12 граммов.":"a body gains 21 grams.";
+    const content=JSON.stringify(requests.length===1?[opening+" | "+wrong,snow,rain]:[opening,weight]);
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  };
+  const chapter=await env.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:scene}]},
+    target,"",()=>{},()=>false,()=>true,{engine:"horde"});
+  assert.deepEqual(Object.values(requests[0].lines),[scene[0].text+" | "+scene[3].text,scene[4].text,scene[5].text]);
+  assert.doesNotMatch(requests[0].context,/스멀/u);
+  assert.deepEqual(requests.map(r=>r.positions),[[0,2,3],[0,1]]);
+  assert.deepEqual(Array.from(chapter.items[0].regions,r=>r.translated),[opening,sound,sound,weight,snow,rain]);
+}

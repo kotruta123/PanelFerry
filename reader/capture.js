@@ -104,8 +104,9 @@
     }
     if (items.length > 4000 || JSON.stringify(items).length > 1200000)throw Error("The page is too large. Open a single chapter.");
     if(window.__panelFerryLayout)window.__panelFerryLayout.register(targets);
+    const publisherTitle=document.querySelector('meta[property="og:title"]')?.content?.trim();
     return {
-      url:location.href,title:document.title,lang:document.documentElement.lang||"",items,next:next?.href||"",warnings,layoutVersion:1
+      url:location.href,title:document.title,publisherTitle:publisherTitle?.slice(0,200),lang:document.documentElement.lang||"",items,next:next?.href||"",warnings,layoutVersion:1
     };
   }
   (async() => {

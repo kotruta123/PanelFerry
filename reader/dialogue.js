@@ -27,6 +27,23 @@ const FerryDialogue=(()=>{
       });
     }
     if(lang==="ko"){
+      // Check similar-looking syllables only where the following inflection
+      // or the preceding expression rules out the alternate reading.
+      result=result.replace(/꽃아(?=왔|와서|오[는며던])/gu,"쫓아")
+        .replace(/쾌찜(?=하|한|해|했)/gu,"괘씸")
+        .replace(/하는지박령/gu,"하는 지박령")
+        .replace(/^(마법사|성기사|용병|대공|마왕)([가-힣]{2,5})([.!])$/u,(all,role,rest,mark)=>
+          /^(?:라고|였|인|이|가|는|를|들|의|님|에게|로|도|라|다|야)/u.test(rest)?all:role+" "+rest+mark)
+        .replace(/속아낼(?=\s*수)/gu,"솎아낼")
+        .replace(/(\s)'([가-힣]+[.?!])$/u,"$1'$2'")
+        .replace(/튀어나온귀신/gu,"튀어나온 귀신")
+        .replace(/(만질)\s*\(?[펄펠]\)\s*수/gu,"$1(팰) 수")
+        .replace(/(영혼을)\s*팔(?=\s*수\s*있다\s*해도\s*영혼\s*자체를\s*소멸)/gu,"$1 팰")
+        .replace(/높들(?=을\s*죽)/gu,"놈들")
+        .replace(/(남아있는|살아있는|죽을것같은)\s*높들/gu,"$1 놈들")
+        .replace(/(같지)\s+니까(?=[.?!])/gu,"$1 뭡니까")
+        .replace(/살려\s*뒤야(?=\s*[한할해하])/gu,"살려둬야")
+        .replace(/누군출\s*알고/gu,"누군 줄 알고");
       result=result.replace(/아저씨[~잉]*\s*\/(?=\s|$)/gu,word=>word.slice(0,-1).trimEnd())
         .replace(/재었게(?=\s*놀)/gu,"재밌게").replace(/놀께(?=[.!~…]|$)/gu,"놀게")
         .replace(/월(?=\s*하(?:건|든|는지))/gu,"뭘")
@@ -85,6 +102,7 @@ const FerryDialogue=(()=>{
     }
     if(cropped&&confidence>=.68&&/^[aeiou]{2,}…\s*[aeiou]{2,}h[.…!]*$/iu.test(value))return true;
     if(cropped&&/^(?:헉|꾹|흠|흥|헐|앗|악|헛|윽|읍|헴|츄|츕)[.·…!?]*$/u.test(value)&&confidence>=.85)return true;
+    if(cropped&&confidence>=.94&&/^[가-힣][!?]$/u.test(value))return true;
     if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
       (/[!?？！]/u.test(value)||cropped&&/\p{Script=Hangul}/u.test(value));
     // Lengthened cries can be the entire text of a speech balloon.
@@ -129,6 +147,10 @@ const FerryDialogue=(()=>{
     const overlap=dx/Math.min(A[2],B[2]);
     if(overlap<(sameCrop?.28:.58)||Math.min(A[3],B[3])<Math.max(A[3],B[3])*.45)return -1;
     const center=Math.abs(A[0]+A[2]/2-B[0]-B[2]/2)/Math.max(A[2],B[2]);
+    // A tilted aside outside a balloon can overlap its rim. Its baseline
+    // and stroke style differ from the aligned, unoutlined dialogue.
+    if(sameCrop&&a.group==="crop-paddle"&&!a.outlined&&b.outlined&&
+       gap>letterHeight*.18&&center>.28&&B[3]>A[3]*1.45)return -1;
     return Number(sameCrop)*2+overlap-center-Math.abs(gap)/letterHeight;
   }
 
@@ -273,7 +295,8 @@ const FerryDialogue=(()=>{
   }
 
   function visible(region){
-    return !!region&&!!normalize(region.text)&&(region.edited||sensible(region.text,region.confidence,!!region.cropped));
+    return !!region&&!!normalize(region.text)&&(region.edited||
+      region.effect==="illustrated"&&region.confidence>=.75||sensible(region.text,region.confidence,!!region.cropped));
   }
   return {coverage,normalize,clean,sensible,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion};
 })();

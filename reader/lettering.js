@@ -3,17 +3,23 @@ const FerryLettering=(()=>{
   const cache=new WeakMap(),painted=new WeakMap();
   const validBox=box=>Array.isArray(box)&&box.length===4&&box.every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&
     box[2]>0&&box[3]>0&&box[0]+box[2]<=1.000001&&box[1]+box[3]<=1.000001;
-  function candidate(region,others,width,height,scale=1){
+  function candidate(region,others,width,height,scale=1,extraWidth=0){
     if(!region||region.incomplete||region.uncertainBox||!Number.isFinite(region.confidence)||
       region.confidence<(region.cropped?.56:.73)||!region.text?.trim()||!(width>0&&height>0))return null;
     if(!validBox(region.box))return null;
     const [x,y,w,h]=region.box;
     const glyph=region.ink?.length?Math.min(85,Math.max(5,h*height/region.ink.length)):h*height;
     const margin=(region.effect==="red"?Math.max(30,width*.05):Math.min(30,Math.max(3,glyph*.27)))*scale;
-    const px=region.paddle?Math.min(margin/width,x*.9,(1-x-w)*.9):margin/width;
+    const px=region.paddle?Math.min((margin+extraWidth)/width,x*.9,(1-x-w)*.9):margin/width;
     const py=region.paddle?Math.min(margin/height,y*.99,(1-y-h)*.99):margin/height;
-    const box=[x-px,y-py,w+2*px,h+2*py];
-    if(box[0]<=0||box[1]<=0||box[0]+box[2]>=1||box[1]+box[3]>=1)return null;
+    let box=[x-px,y-py,w+2*px,h+2*py];
+    if(region.effect==="illustrated"){
+      // Extend the free end of the effect even if the other end is clipped.
+      const left=Math.min(margin/width,x*.9),top=Math.min(margin/height,y*.99);
+      box=[x-left,y-top,w+left+Math.min(margin/width,(1-x-w)*.9),h+top+Math.min(margin/height,(1-y-h)*.99)];
+    }
+    if(box[0]<=0||box[1]<0||box[0]+box[2]>=1||box[1]+box[3]>1)return null;
+    if(!region.paddle&&(box[1]===0||box[1]+box[3]===1))return null;
     for(const r of others){
       if(r===region||!validBox(r.box))continue;
       const [a,b,c,d]=r.box;
@@ -28,6 +34,7 @@ const FerryLettering=(()=>{
   }
 
   const sample=(p,i)=>[p[i],p[i+1],p[i+2]];
+  const hexColor=rgb=>"#"+rgb.map(v=>v.toString(16).padStart(2,"0")).join("");
   const luminance=color=>(77*color[0]+150*color[1]+29*color[2])/256;
   const median=list=>list.sort((a,b)=>a-b)[Math.floor(list.length/2)];
   const deviation=(a,b)=>Math.max(Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1]),Math.abs(a[2]-b[2]));
@@ -306,12 +313,13 @@ const FerryLettering=(()=>{
     // A clipped ellipsis or a pointed rim can touch one sample. On uniform paper
     // trust the side that matches the balloon instead of spreading a gray stripe.
     if(uniform)for(const {y,left,right} of disputed){
-      const clean=deviation(left,central)<deviation(right,central)?left:right;
-      if(deviation(clean,central)<=9)rows[y]=clean;
+      const local=y&&deviation(rows[y-1],central)<36?rows[y-1]:central;
+      const clean=deviation(left,local)<deviation(right,local)?left:right;
+      if(deviation(clean,local)<=9||deviation(clean,central)<=9)rows[y]=clean;
     }
     return {rows,central,uniform,uneven:uneven>h*.16};
   }
-  function printedInk(data,w,h,lines,rows){
+  function printedInk(data,w,h,lines,rows,glowEdge=-Infinity){
     const light=[],dark=[];
     const mask=new Uint8Array(w*h);
     for(const [x,y,width,height] of lines){
@@ -321,17 +329,63 @@ const FerryLettering=(()=>{
           const pos=yy*w+xx;
           if(mask[pos])continue;
           mask[pos]=1;
-          const value=luminance(sample(data,pos*4));
-          if(value>bg+52&&value>180)light.push(pos);
+          const color=sample(data,pos*4),value=luminance(color);
+          // A white stroke can stop on one strip while its coloured glow
+          // continues across the cut, with no white core in the next strip.
+          const halo=Math.abs(yy-glowEdge)<16&&value>bg+12&&deviation(color,rows[yy])>42;
+          if(value>bg+52&&value>180||halo)light.push(pos);
           if(value<bg-52&&value<160)dark.push(pos);
         }
       }
     }
     return {light,dark,mask};
   }
+  // Distinguish tinted lettering from isolated colored decorations such as
+  // hearts. Sample only dark cores, avoiding the antialiased edge.
+  function inkColor(data,ink){
+    const colored=[];
+    let count=0;
+    for(let i=0;i<ink.length;i+=Math.max(1,Math.floor(ink.length/600))){
+      const rgb=sample(data,ink[i]*4);
+      count++;
+      if(Math.max(...rgb)-Math.min(...rgb)>35)colored.push(rgb);
+    }
+    if(colored.length<count*.50)return null;
+    return hexColor([0,1,2].map(c=>median(colored.map(pixel=>pixel[c]))));
+  }
+  // Detection boxes can end inside the last character, especially where a
+  // thin vertical stem and an ellipsis are separated from the rest of a line.
+  // Follow ink columns across short gaps before sampling the blank margins.
+  function captionLines(data,w,h,lines){
+    const adjusted=[];
+    for(const [x,y,a,b] of lines){
+      const top=Math.max(0,Math.floor(y+b*.05)),bottom=Math.min(h,Math.ceil(y+b*.95));
+      const gap=Math.min(16,Math.max(5,Math.round(b*.28)));
+      function extend(start,step){
+        let edge=start-(gap+1)*step;
+        const reach=Math.min(gap*5,step>0?w-start-2:start-1);
+        for(let shift=-gap;shift<reach;shift++){
+          const col=start+shift*step;
+          if(col<0||col>=w)continue;
+          let dark=0;
+          for(let row=top;row<bottom;row++)if(data[(row*w+col)*4+1]<155)dark++;
+          if(dark>=(bottom-top)*.91&&data[(Math.max(0,top-gap)*w+col)*4+1]<155&&
+            data[(Math.min(h-1,bottom+gap)*w+col)*4+1]<155)break;
+          if(dark>=2)edge=col;
+          else if((col-edge)*step>gap)break;
+        }
+        // A run that never ends in clear paper may be the balloon rim.
+        const growth=(edge-start)*step;
+        return growth>0&&growth<gap*5-1?edge:start;
+      }
+      const left=extend(Math.floor(x),-1),right=extend(Math.ceil(x+a)-1,1);
+      adjusted.push([left,y,right-left+1,b]);
+    }
+    return adjusted;
+  }
   // A pointed balloon rim can enter a padded OCR box. Keep any stroke
   // connected to the outside of the frame, including its antialiased edge.
-  function preserveRim(data,w,h,rows,white,mask,seam,lettering){
+  function preserveRim(data,w,h,rows,white,mask,seam,lettering,openTop,openBottom){
     const queue=[];
     function visit(i){
       if(mask[i]===255)return;
@@ -356,8 +410,8 @@ const FerryLettering=(()=>{
     }
     // A letter can cross the internal edge of a strip.
     for(let x=0;x<w;x++){
-      if(!seam?.lower)visit(x);
-      if(!seam||seam.lower)visit((h-1)*w+x);
+      if(!openTop&&!seam?.lower)visit(x);
+      if(!openBottom&&(!seam||seam.lower))visit((h-1)*w+x);
     }
     let inset=0;
     for(let i=0;i<queue.length;i++){
@@ -410,9 +464,9 @@ const FerryLettering=(()=>{
     }
     return {central,rows,uniform:false,light:strokes.light,dark:[],mask:strokes.mask};
   }
-  function printedLayer(data,w,h,lines,{seam,checkOutline=false,onPaper=false,glowing=false,whiteBalloon=false,lightBalloon=false}={}){
+  function printedLayer(data,w,h,lines,{seam,checkOutline=false,onPaper=false,glowing=false,whiteBalloon=false,lightBalloon=false,bright=false,openTop=false,openBottom=false}={}){
     let sampled=seam||printedPaper(data,w,h,lines);
-    if(lightBalloon){
+    if(lightBalloon||bright&&!sampled?.uniform){
       if(!sampled||sampled.rows.filter(row=>deviation(row,sampled.central)<=15).length<h*.75){
         // A decoration can cover a side sample. Verify a dominant neutral
         // paper color across the crop before using it as a replacement.
@@ -425,6 +479,17 @@ const FerryLettering=(()=>{
       if(sampled.uneven||luminance(sampled.central)<184)return null;
       const {central,rows}=sampled;
       rows.fill(central);
+      if(bright)for(let y=0;y<h;y++){
+        const row=[];
+        for(let x=Math.floor(w*.20);x<w*.80;x+=4){
+          const color=sample(data,(y*w+x)*4);
+          if(Math.min(...color)>=180)row.push(color);
+        }
+        if(row.length>w*.04){
+          const color=[0,1,2].map(c=>row.map(rgb=>rgb[c]).sort((a,b)=>a-b)[Math.floor(row.length*.8)]);
+          if(deviation(central,color)>18)rows[y]=color;
+        }
+      }
       sampled.uniform=true;
     }
     if(whiteBalloon){
@@ -437,20 +502,26 @@ const FerryLettering=(()=>{
     const paper=outline||sampled;
     if(!paper)return null;
     const {rows,central,uniform}=paper;
-    const {light,dark,mask}=outline||printedInk(data,w,h,lines,rows);
-    const white=seam?seam.white:!whiteBalloon&&!lightBalloon&&light.length>dark.length*(luminance(central)<133?.3:.65);
+    const glowEdge=glowing&&seam?.white?(seam.lower?0:h-1):undefined;
+    const {light,dark,mask}=outline||printedInk(data,w,h,lines,rows,glowEdge);
+    const white=seam?seam.white:!whiteBalloon&&!lightBalloon&&!bright&&light.length>dark.length*(luminance(central)<133?.3:.65);
     // A dark corner can make the pale paper itself look like white ink.
     // Retry a tighter crop instead of masking the paper above the letters.
     if(white&&!seam&&!outline&&luminance(central)>210)return null;
     const ink=white?light:dark;
     if(!seam&&(paper.uneven&&!white||ink.length<Math.max(14,w*h*.018)||ink.length>w*h*.35))return null;
+    const tint=!white&&!seam&&inkColor(data,ink);
     // Measure distance from the strokes in two passes. Cover their outlines fully,
     // then feather the repair into the original texture instead of stamping rectangles.
-    const radius=outline?6:Math.min(10,Math.max(4,Math.round(median(lines.map(line=>line[3]))*.13)));
+    const paleArtwork=!seam&&!uniform&&!white&&luminance(central)>224;
+    const radius=outline?6:Math.min(paleArtwork||glowing?18:10,Math.max(4,Math.round(median(lines.map(line=>line[3]))*.13)));
     const limit=radius*2;
-    mask.fill(limit);
+    // Speed shadows on bright balloons can extend several stroke widths
+    // beyond the glyph. Trace farther for low-contrast shadows alone.
+    const shadow=uniform&&!white&&!seam&&luminance(central)>245;
+    mask.fill(shadow?radius*5:limit);
     for(const pos of ink)mask[pos]=0;
-    const inset=uniform?preserveRim(data,w,h,rows,white,mask,seam,lightBalloon&&lines):0;
+    const inset=uniform?preserveRim(data,w,h,rows,white,mask,seam,lightBalloon&&lines,openTop,openBottom):0;
     // If letters touch the outline, painting only the detached part would
     // leave source text underneath the translation. Try another margin.
     if(!seam&&inset){
@@ -469,12 +540,13 @@ const FerryLettering=(()=>{
     let flat=uniform&&rows.every(row=>deviation(row,central)<=10);
     for(let i=0;i<mask.length;i++){
       const x=i%w,y=Math.floor(i/w);
-      if(lightBalloon){
+      if((lightBalloon||bright)&&!tint){
         // Keep colored decorations beside black ink, including hearts that touch punctuation.
         const [r,g,b]=sample(data,i*4);
         if(Math.max(r,g,b)-Math.min(r,g,b)>52){flat=false;continue;}
       }
-      if(mask[i]<limit&&x&&x<w-1&&(seam||y&&y<h-1)){
+      if(shadow&&mask[i]>radius&&mask[i]<radius*5&&luminance(rows[y])>245&&deviation(sample(data,i*4),rows[y])<=31)mask[i]=radius;
+      if(mask[i]<limit&&x&&x<w-1&&(seam||(openTop||y)&&(openBottom||y<h-1))){
         if(uniform||boundary&&luminance(rows[y])>242)rgba.set(rows[y],i*4);
         else if(boundary){
           for(let c=0;c<3;c++){
@@ -482,11 +554,13 @@ const FerryLettering=(()=>{
             rgba[index]=Math.min(level+34,Math.max(level-34,rgba[index]));
           }
         }
-        rgba[i*4+3]=255*(limit-mask[i])/radius;
+        const opacity=(limit-mask[i])/radius;
+        const border=Math.min(x,w-1-x,openTop?h:y,openBottom?h:h-1-y);
+        rgba[i*4+3]=255*(paleArtwork?Math.min(opacity,border/radius):opacity);
       }
       if(flat&&rgba[i*4+3]<255&&deviation(sample(data,i*4),central)>10)flat=false;
     }
-    return {rgba,rows,inset,foreground:luminance(central)<133?"#fff":"#171717",background:central,flat,white,uniform,boundary};
+    return {rgba,rows,inset,foreground:tint||(luminance(central)<133?"#fff":"#171717"),background:central,flat,white,uniform,boundary};
   }
   function spread(mask,w){
     for(let i=0;i<mask.length;i++){
@@ -499,6 +573,71 @@ const FerryLettering=(()=>{
       if((i+1)%w)mask[i]=Math.min(mask[i],mask[i+1]+1);
       if(i+w<mask.length)mask[i]=Math.min(mask[i],mask[i+w]+1);
     }
+  }
+  // Colored narration over an illustration has no shared paper color. Use
+  // the repeated white outline and a consistent hue on each baseline to find
+  // its strokes, then blend across just those strokes and their halo.
+  function illustratedCaption(data,w,h,lines){
+    const height=median(lines.map(line=>line[3]));
+    if(height<30||w*h>600000)return null;
+    const radius=Math.min(16,Math.max(5,Math.round(height*.115)));
+    const distance=new Uint8Array(w*h);
+    distance.fill(254);
+    let bright=0,dark=0;
+    for(let i=0;i<distance.length;i++){
+      if(Math.max(data[i*4],data[i*4+1],data[i*4+2])<16)dark++;
+      if(Math.min(data[i*4],data[i*4+1],data[i*4+2])<226)continue;
+      distance[i]=0;bright++;
+    }
+    if(bright<w*h*.04||bright>w*h*.53||dark>w*h*.50)return null;
+    spread(distance,w);
+    const bins=Array.from({length:3},()=>[]);
+    const outlined=(i,step,offset,length)=>{
+      for(let d=-1;d<=1;d+=2){
+        const reach=Math.min(d>0?length-1-offset:offset,radius*2);
+        let n=1;
+        while(n<=reach&&distance[i+n*step*d]){
+          // A black boundary around a white letter separates it from
+          // coloured artwork, which must not be sampled as the glyph.
+          if(Math.max(...sample(data,(i+n*step*d)*4))<24)return false;
+          n++;
+        }
+        if(n>reach)return false;
+      }
+      return true;
+    };
+    let area=0;
+    for(const [x,y,a,b] of lines){
+      area+=a*b;
+      for(let row=Math.max(0,Math.floor(y));row<Math.min(h,y+b);row++){
+        for(let col=Math.max(0,Math.floor(x));col<Math.min(w,x+a);col++){
+          const i=row*w+col;
+          if(distance[i]===0||distance[i]>radius)continue;
+          const color=sample(data,i*4);
+          const high=Math.max(...color),low=Math.min(...color);
+          if(high-low<28||luminance(color)>170)continue;
+          if(outlined(i,1,col,w)||outlined(i,w,row,h))bins[color.indexOf(high)].push(i);
+        }
+      }
+    }
+    const core=bins.sort((a,b)=>b.length-a.length)[0];
+    if(core.length<area*.05||core.length>area*.38)return null;
+    const mask=new Uint8Array(w*h),limit=2*radius;
+    mask.fill(limit);
+    for(const i of core)mask[i]=0;
+    for(const [x,y,a,b] of lines){
+      let n=0;
+      for(const i of core)if(i%w>=x&&i%w<x+a&&i>=y*w&&i<(y+b)*w)n++;
+      if(n<a*b*.04)return null;
+    }
+    spread(mask,w);
+    const rows=Array.from({length:h},(_,y)=>sample(data,y*w*4));
+    const rgba=restorePaper(data,w,h,mask,radius,rows,true,true);
+    for(let i=0;i<mask.length;i++)rgba[i*4+3]=255*(limit-mask[i])/radius;
+    const color=part=>"rgb("+[0,1,2].map(c=>median(part.map(i=>data[i*4+c]))).join(",")+")";
+    const third=Math.floor(core.length/3);
+    const tint=[color(core.slice(0,third)),color(core.slice(-third))];
+    return {rgba,inset:0,foreground:tint[0],tint};
   }
   // A sound can cross a straight panel edge. Follow the unoccluded part of
   // that edge through the mask so the white gutter never bleeds into the art.
@@ -551,7 +690,22 @@ const FerryLettering=(()=>{
     const color=p=>"rgb("+ink[Math.floor((ink.length-1)*p)].join(",")+")";
     return {rgba,inset:0,foreground:glow?"#fff":color(.5),gradient:glow?null:[color(.8),color(.18)]};
   }
-  function sampleRepair(img,region,box){
+  function darkTitle(data,w,h){
+    const colors=[];
+    let black=0;
+    for(let i=0;i<w*h;i+=4){
+      const rgb=sample(data,i*4);
+      if(Math.max(...rgb)<16)black++;
+      else if(Math.max(...rgb)>165&&Math.max(...rgb)-Math.min(...rgb)>50)colors.push(rgb);
+    }
+    if(black<w*h*.16||colors.length<w*h*.01)return null;
+    colors.sort((a,b)=>luminance(a)-luminance(b));
+    const color=p=>"rgb("+colors[Math.floor((colors.length-1)*p)].join(",")+")";
+    const rgba=new Uint8ClampedArray(data.length);
+    for(let i=3;i<rgba.length;i+=4)rgba[i]=255;
+    return {rgba,inset:4,foreground:color(.5),tint:[color(.18),color(.88)],darkTitle:true};
+  }
+  function sampleRepair(img,region,box,wide=false){
     const W=img.naturalWidth,H=img.naturalHeight;
     const x=Math.floor(box[0]*W),y=Math.floor(box[1]*H),w=Math.ceil((box[0]+box[2])*W)-x,h=Math.ceil((box[1]+box[3])*H)-y;
     if(w*h>870000||w<12||h<10)return null;
@@ -560,6 +714,15 @@ const FerryLettering=(()=>{
       const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,x,y,w,h,0,0,w,h);
       const lines=(region.ink?.length?region.ink:[region.box]).map(([l,t,a,b])=>[l*W-x,t*H-y,a*W,b*H]);
       const pixels=ctx.getImageData(0,0,w,h).data;
+      if(region.effect==="title"){
+        const layer=darkTitle(pixels,w,h);
+        if(layer)return {box:[x/W,y/H,w/W,h/H],w,h,...layer};
+      }
+      if(region.effect==="illustrated"||region.effect==="tilted"){
+        const painter=region.effect==="tilted"?FerryTilt:FerryEffects;
+        const layer=painter.layer(pixels,w,h,region.graphic,lines[0],restorePaper,spread);
+        return layer&&{box:[x/W,y/H,w/W,h/H],w,h,...layer};
+      }
       if(region.effect&&["glow","pink","red","rose"].includes(region.effect)){
         const layer=effectLayer(pixels,w,h,region.effect);
         return layer&&{box:[x/W,y/H,w/W,h/H],w,h,...layer};
@@ -573,11 +736,39 @@ const FerryLettering=(()=>{
       // Detect the interior paper before treating bright strokes as an outline.
       const pale=region.paddle&&!region.outlined&&!region.glowing&&lines.length===1&&
         luminance(sample(pixels,4*(Math.floor(h/2)*w+Math.floor(w/2))))>=184;
+      const captions=region.paddle&&!region.effect&&!region.glowing&&!burst;
+      const refined=captions&&captionLines(pixels,w,h,lines);
+      const expanded=refined&&refined.some(([l,,a],i)=>l<Math.floor(lines[i][0])||a>lines[i][2]+2);
+      if(wide){
+        if(!expanded)return null;
+        const left=Math.min(...refined.map(line=>line[0])),right=Math.max(...refined.map(line=>line[0]+line[2]));
+        if(left>=outlineBox[0]-4&&right<=outlineBox[0]+outlineBox[2]+4)return null;
+        // The extra search area may include a rim. Center the actual repair
+        // and its text on the recovered ink with the usual narrow margin.
+        const margin=Math.min(23,Math.round(h*.21/lines.length));
+        const start=Math.max(0,left-margin),end=Math.min(w,right+margin);
+        return sampleRepair(img,region,[(x+start)/W,box[1],(end-start)/W,box[3]]);
+      }
+      const edges={openTop:y===0,openBottom:y+h===H};
+      // When both side samples touch a burst rim, use the paper filling
+      // the interior instead. A colored decoration can cover a side too.
+      const step=Math.max(1,Math.floor(w*h/600));
+      let paper=0,accent=false;
+      if(captions)for(let i=0;i<w*h;i+=step){
+        const [r,g,b]=sample(pixels,i*4);
+        if(Math.min(r,g,b)>249)paper++;
+        if(r>g+55&&r>b+45)accent=true;
+      }
+      const bright=paper*step>w*h*.53;
       const layer=burst?printedLayer(pixels,w,h,lines,{whiteBalloon:true}):
-        (pale&&printedLayer(pixels,w,h,lines,{lightBalloon:true}))||
+        (captions&&!region.outlined&&illustratedCaption(pixels,w,h,lines))||
+        (bright&&printedLayer(pixels,w,h,refined,{bright:true,...edges}))||
+        (expanded&&printedLayer(pixels,w,h,refined,edges))||
         (region.outlined&&printedLayer(pixels,w,h,[outlineBox],{checkOutline:true,onPaper:true}))||
-        (region.paddle&&printedLayer(pixels,w,h,lines,{checkOutline:true,glowing:region.glowing}))||
-        (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{lightBalloon:true}))||repair(pixels,w,h,lines);
+        (pale&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||
+        (region.paddle&&printedLayer(pixels,w,h,lines,{checkOutline:true,glowing:region.glowing,...edges}))||
+        (accent&&lines.length>1&&printedLayer(pixels,w,h,refined,{lightBalloon:true,...edges}))||
+        (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||repair(pixels,w,h,lines);
       return layer&&{box:[x/W,y/H,w/W,h/H],w,h,burst,...layer};
     }finally{canvas.width=canvas.height=1;}
   }
@@ -656,7 +847,7 @@ const FerryLettering=(()=>{
       }
     }
     const frame=[l/W,t/H,(r-l)/W,(b-t)/H];
-    if(region.lang==="es"&&layer.uniform&&layer.rows&&region.ink?.length>1){
+    if((region.lang==="es"||region.paddle)&&layer.uniform&&layer.rows&&region.ink?.length>1){
       // Only the text needs to move below a tail. Keep the repair at the
       // original coordinates and use the same safe area for DOM and canvas.
       let first=0,last=layer.h;
@@ -706,13 +897,18 @@ const FerryLettering=(()=>{
     try{
       const source=region.uncertainBox?confirmBox(img,region):region;
       const nearby=source===region?others:others.filter(row=>row!==region);
+      const attempts=(source?.paddle?[1,.66,.46,.18,0,-.28]:[1,.66,.46]).map(scale=>({scale}));
+      if(source?.paddle&&!source.effect&&!source.glowing){
+        const height=source.box[3]*img.naturalHeight/(source.ink?.length||1);
+        attempts.unshift({scale:1,extra:Math.min(96,height)});
+      }
       // The detector already pads its boxes. Trim that padding when it hits a sloping border.
-      if(source)for(const scale of (source.paddle?[1,.66,.46,.18,0,-.28]:[1,.66,.46])){
-        const box=candidate(source,nearby,img.naturalWidth,img.naturalHeight,scale);
+      if(source)for(const {scale,extra} of attempts){
+        const box=candidate(source,nearby,img.naturalWidth,img.naturalHeight,scale,extra);
         if(!box)continue;
-        const layer=sampleRepair(img,source,box);
-        if(!layer)continue;
-        if(source.effect){
+        const layer=sampleRepair(img,source,box,!!extra);
+        if(!layer||extra&&!layer.uniform)continue;
+        if(source.effect||layer.tint){
           result={...layer,frame:layer.box,effect:source.effect};
           break;
         }
@@ -787,12 +983,41 @@ const FerryLettering=(()=>{
     const left=Math.floor(x*width)-4,top=Math.floor(y*height)-4;
     const w=Math.ceil((x+a)*width)+4-left,h=Math.ceil((y+b)*height)+4-top;
     if(left<1||top<1||left+w>=width||top+h>=height||w*h>600000)return null;
-    const lines=row.ink.map(([l,t,r,d])=>[l*width-left,t*height-top,r*width,d*height]);
-    const layer=printedLayer(ctx.getImageData(left,top,w,h).data,w,h,lines);
+    const ink=row.ink.map(([l,t,r,d])=>[l*width-left,t*height-top,r*width,d*height]);
+    const data=ctx.getImageData(left,top,w,h).data;
+    let lines=captionLines(data,w,h,ink);
+    let layer=printedLayer(data,w,h,lines);
+    if(!layer){
+      lines=ink;
+      layer=printedLayer(data,w,h,lines);
+    }
     if(!layer)return null;
     const {rows,background,foreground,white,uniform}=layer;
     if(rows.some(rgb=>deviation(rgb,background)>90))return null;
     return {left,top,w,h,inset:Array(h).fill(layer.inset),paper:rows,foreground,mask:{lines,white,uniform,central:background}};
+  }
+  // Classify once across the cut. Only retain runs of stroke positions,
+  // so each strip can rebuild its own background from the original pixels.
+  function effectSeam(ctx,width,height,row){
+    const [x,y,a,b]=row.box;
+    const pad=Math.ceil(width*.035);
+    const left=Math.max(0,Math.round(x*width)-pad),top=Math.max(0,Math.round(y*height)-pad);
+    const w=Math.min(width,Math.round((x+a)*width)+pad)-left;
+    const h=Math.min(height,Math.round((y+b)*height)+pad)-top;
+    if(w*h>600000||!row.graphic)return null;
+    const data=ctx.getImageData(left,top,w,h).data;
+    const ink=[x*width-left,y*height-top,a*width,b*height];
+    const mask=FerryEffects.contour(data,w,h,row.graphic,ink,spread);
+    if(!mask)return null;
+    const strokes=[];
+    for(let i=0;i<mask.length;i++){
+      if(!mask[i])continue;
+      const start=i;
+      while(mask[i+1])i++;
+      strokes.push(start,i+1);
+      if(strokes.length>12000)return null;
+    }
+    return strokes.length?{left,top,w,h,strokes}:null;
   }
   function seamCanvas(img,region,maxSize=100){
     const {height,upper,width,nextHeight}=region.seam;
@@ -805,6 +1030,25 @@ const FerryLettering=(()=>{
     const ctx=c.getContext("2d");
     ctx.textAlign="center";ctx.textBaseline="middle";
     if(/[\u0590-\u08ff]/u.test(region.translated))ctx.direction="rtl";
+    if(region.effect==="illustrated"){
+      const {strokes}=region.seam,offset=lower?upper:0;
+      if(!Array.isArray(strokes)||!region.graphic||strokes.length>12000||c.width*height>600000)return null;
+      const mask=new Uint8Array(c.width*rows);
+      for(let i=0;i<strokes.length;i+=2){
+        const start=Math.max(0,strokes[i]-offset*c.width),end=Math.min(mask.length,strokes[i+1]-offset*c.width);
+        if(start<end)mask.fill(1,start,end);
+      }
+      const x=Math.round(region.box[0]*width),y=Math.round(region.box[1]*img.naturalHeight);
+      ctx.drawImage(img,x,y,c.width,rows,0,0,c.width,rows);
+      const data=ctx.getImageData(0,0,c.width,rows).data;
+      ctx.clearRect(0,0,c.width,rows);
+      const layer=FerryEffects.layer(data,c.width,rows,region.graphic,region.box,restorePaper,spread,mask);
+      if(!layer)return null;
+      // putImageData paints this strip's pixels at the origin. Text uses
+      // the full display bounds so the baseline meets at the cut.
+      ctx.translate(0,-offset);
+      return FerryEffects.paint(c,ctx,{...layer,w:c.width,h:height},region.translated);
+    }
     for(let size=Math.min(maxSize,Math.floor(width*.056),height);size>=5;size--){
       ctx.font="650 "+size+"px system-ui, sans-serif";
       const lines=wrap(ctx,region.translated,c.width-5-2*Math.max(...region.seam.inset)),step=size*1.12;
@@ -822,7 +1066,7 @@ const FerryLettering=(()=>{
         }catch{return null;}
         const ink=mask.lines.map(([a,b,w,h])=>[a,b-offset,w,h]);
         const paper=region.seam.paper.slice(offset,offset+rows);
-        const layer=printedLayer(image.data,c.width,rows,ink,{seam:{...mask,lower,rows:paper}});
+        const layer=printedLayer(image.data,c.width,rows,ink,{seam:{...mask,lower,rows:paper},glowing:region.glowing});
         image.data.set(layer.rgba);ctx.putImageData(image,0,0);
       }else{
         for(let y=0;y<rows;y++){
@@ -873,7 +1117,9 @@ const FerryLettering=(()=>{
       const ctx=c.getContext("2d"),image=ctx.createImageData(layer.w,layer.h);
       ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle=layer.foreground;
       if(/[\u0590-\u08ff]/u.test(text))ctx.direction="rtl";
-      if(layer.effect){
+      if(layer.effect&&!layer.darkTitle){
+        if(layer.effect==="illustrated")return FerryEffects.paint(c,ctx,layer,text);
+        if(layer.effect==="tilted")return FerryTilt.paint(c,ctx,layer,text);
         const glow=layer.effect==="glow",title=layer.effect==="title";
         const tilt=glow?-.26:layer.effect==="pink"?-.16:layer.effect==="rose"?.28:title?-.08:-.045;
         const width=c.width*.90,height=c.height*.86;
@@ -900,18 +1146,29 @@ const FerryLettering=(()=>{
         if(glow)ctx.fillText(text,0,0);
         return c;
       }
-      const max=Math.min(100,Math.floor(c.height*.80),Math.max(12,Math.round(W*(layer.burst?.115:.056))));
+      const scale=layer.darkTitle?.13:(layer.burst||layer.tint)?.115:.056;
+      const max=Math.min(100,Math.floor(c.height*.80),Math.max(12,Math.round(W*scale)));
       // Narrow replies can contain a single long inflected word. Use the
       // actual printable width as well as the page scale for the lower bound.
       const available=c.width-5-2*layer.inset;
       const min=Math.max(5,Math.min(Math.ceil(W*.013),Math.floor(textHeight*H*.52),Math.floor(available/9)));
       for(let size=max;size>=min;size--){
-        ctx.font="650 "+size+"px system-ui, sans-serif";
+        ctx.font=layer.darkTitle?"900 "+size+"px Georgia, serif":"650 "+size+"px system-ui, sans-serif";
         const lines=wrap(ctx,text,available),lineHeight=size*1.12;
-        if(!lines.length||lines.length*lineHeight>Math.round(textHeight*H)-4)continue;
+        if(!lines.length||lines.length*lineHeight>Math.round(textHeight*H)-4||layer.darkTitle&&lines.length>3)continue;
         image.data.set(layer.rgba);
         ctx.putImageData(image,Math.round((layer.box[0]-x)*W),Math.round((layer.box[1]-y)*H));
-        lines.forEach((line,i)=>ctx.fillText(line,c.width/2,center+(i-(lines.length-1)/2)*lineHeight));
+        if(layer.tint){
+          const gradient=ctx.createLinearGradient(0,0,0,c.height);
+          gradient.addColorStop(0,layer.tint[0]);gradient.addColorStop(1,layer.tint[1]);
+          ctx.fillStyle=gradient;
+          ctx.lineWidth=Math.max(2,size*.12);ctx.lineJoin="round";ctx.strokeStyle="#fff";
+        }
+        lines.forEach((line,i)=>{
+          const y=center+(i-(lines.length-1)/2)*lineHeight;
+          if(layer.tint&&!layer.darkTitle)ctx.strokeText(line,c.width/2,y);
+          ctx.fillText(line,c.width/2,y);
+        });
         return c;
       }
     }catch{return null;}
@@ -922,8 +1179,9 @@ const FerryLettering=(()=>{
     if(region.seam)return null;
     const layer=inspect(img,region,others);
     if(!layer?.flat||layer.effect)return null;
-    const background="#"+layer.background.map(value=>value.toString(16).padStart(2,"0")).join("");
-    return {box:layer.box,background,foreground:luminance(layer.background)>=143?"#171717":"#fff"};
+    const background=hexColor(layer.background);
+    const foreground=layer.foreground.startsWith("#")?layer.foreground:luminance(layer.background)>=143?"#171717":"#fff";
+    return {box:layer.box,background,foreground};
   }
   const position=([x,y,w,h])=>({left:x*100+"%",top:y*100+"%",width:w*100+"%",height:h*100+"%"});
   function fitText(el,layer,width){
@@ -952,7 +1210,7 @@ const FerryLettering=(()=>{
     if(!region.seam&&!layer)return;
     // At phone widths browser rounding can cost a complete line. Typeset
     // the same patch as the native reader at the original image resolution.
-    if(region.seam||layer.effect||!fitText(el,layer,img.naturalWidth)){
+    if(region.seam||layer.effect||layer.tint||!fitText(el,layer,img.naturalWidth)){
       const saved=painted.get(mask);
       // Both strips must use the same font cap as adjacent single-panel
       // dialogue even when a desktop reader enlarges the source image.
@@ -978,5 +1236,5 @@ const FerryLettering=(()=>{
     }
     Object.assign(mask.style,position(layer.box));mask.hidden=false;
   }
-  return {candidate,flatColor:fillColor,repair,inspect,fit,patch,overlay,panelRegions,seamFrame,printedSeam};
+  return {candidate,flatColor:fillColor,repair,inspect,fit,patch,overlay,panelRegions,seamFrame,printedSeam,effectSeam};
 })();

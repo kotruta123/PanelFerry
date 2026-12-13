@@ -65,7 +65,20 @@ const FerryPaddle=(()=>{
   function regions(rows,width,height){
     const accepted=[],uncertain=[];
     let rescan=false;
-    const lettering=rows.filter(r=>r.effect);
+    // Narrow end cards can contain only a right-aligned credit column.
+    // Keep those names out of the story and its translation history.
+    if(height<width&&rows.length>=4&&rows.every(r=>r.box[0]>.5)){
+      const credits=rows.map(r=>r.text).join(" ");
+      if(/원작/u.test(credits)&&/각색/u.test(credits)&&/그림|작화/u.test(credits)&&/제작/u.test(credits)){
+        accepted.signature=true;
+        return accepted;
+      }
+    }
+    // A colored outline inside a complete caption can also decode as a
+    // shorter sound. Prefer the whole line when it contains that fragment.
+    const lettering=rows.filter(r=>r.effect&&!rows.some(line=>!line.effect&&line.confidence>=.8&&
+      line.box[2]>r.box[2]*1.6&&line.text.replace(/\s/gu,"").length>=r.text.length+2&&
+      FerryDialogue.coverage(line.box,r.box)>.8));
     for(const row of rows){
       if(row.effect||lettering.some(word=>FerryDialogue.coverage(word.box,row.box)>.4))continue;
       const [x,y,w,h]=row.box;
@@ -94,12 +107,16 @@ const FerryPaddle=(()=>{
       // Outlined, one-syllable reactions can initially look like a digit and punctuation.
       if(letters<=1&&row.confidence<.90&&/[!?？！]/u.test(row.text)&&
           h*height<=width*.13&&w*width<=h*height*3)rescan=true;
-      const emphasis=letters>=2&&/[!?？！]/u.test(row.text);
+      const emphasis=(letters>=2||row.display)&&/[!?？！]/u.test(row.text);
       if(emphasis&&row.confidence<.82)rescan=true;
       // A slanted shout can fill a burst balloon. Require both a strong
       // recognition and a light paper background at this size.
       const shout=emphasis&&row.onPaper&&row.confidence>=.86&&w*width>h*height*1.35;
-      const maxHeight=shout?.42:row.outlined?.30:emphasis?.26:.22;
+      const largeLine=letters>=2&&row.confidence>=.76&&h*height>width*.22&&h*height<width*.31&&
+        rows.some(other=>other!==row&&other.confidence>=.86&&/[가-힣]{2}/u.test(other.text)&&
+          Math.abs(other.box[0]+other.box[2]/2-x-w/2)<.10&&
+          other.box[3]>=h*.46&&Math.abs(other.box[1]-y)<1.35*h);
+      const maxHeight=shout?.42:largeLine?.31:row.outlined?.30:emphasis?.26:.22;
       if(!letters||h*height>width*maxHeight||w*width<.72*h*height)continue;
       if(h*height>width*.13&&row.confidence<.94&&/^([가-힣])\1+$/u.test(row.text))continue;
       if(row.confidence<.60){
