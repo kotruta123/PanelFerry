@@ -272,3 +272,22 @@ for(const [target,wrong,right,time] of [
   assert.deepEqual(batches.map(batch=>batch.length),[2,1]);
   assert.deepEqual(Array.from(page.items[0].regions,r=>r.translated),[right,time]);
 }
+
+const address={lang:"ko",items:[{type:"image",regions:[{lang:"ko",text:"사부님!"},{lang:"ko",text:"여기요!"}]}]};
+for(const [target,wrong,right,other] of [
+  ["en","Sabu!","Master!","Over here!"],
+  ["ru","Сучабу!","Учитель!","Сюда!"]
+]){
+  let calls=0;
+  env.fetch=async(url,{body})=>{
+    const {lines,notes}=JSON.parse(JSON.parse(body).messages[1].content);
+    assert.match(notes,/Master/);
+    if(calls)assert.deepEqual(Object.values(lines),["사부님!"]);
+    const content=JSON.stringify(calls++?{0:right}:{0:wrong,1:other});
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  };
+  const page=await env.FerryDevice.translate(address,target,"",()=>{},()=>false,()=>true,
+    {engine:"horde",chapter:"사부 왔어? → "+wrong});
+  assert.deepEqual(Array.from(page.items[0].regions,r=>r.translated),[right,other]);
+  assert.equal(calls,2);
+}

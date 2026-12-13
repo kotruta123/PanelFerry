@@ -46,6 +46,19 @@ const FerryHorde=(()=>{
     });
   }
   const counts={한:1,두:2,세:3,네:4,다섯:5,여섯:6,일곱:7,여덟:8,아홉:9,열:10};
+  const teacher=/(?:^|[^가-힣])사부(?:님)?(?=$|[^가-힣]|[는가도께와를의다])/u;
+  const teacherAddress=/(?:^|[^가-힣])사부(?:님)?(?:[!?,.…]|\s*다[!?.])/u;
+  const translatedTeacher={
+    en:/\b(?:master|teacher|mentor|instructor|coach|sensei|tutor|sir)\b/iu,
+    ru:/(?:^|[^а-яё])(?:учител|мастер|наставни|преподавател|тренер|сэнсэй|сенсей|мэтр)/iu
+  };
+  function lostTitle(text,value,to){
+    if(!teacher.test(text))return false;
+    // A bad transcription in the first exchange can otherwise become the
+    // spelling used throughout the chapter. Allow implied titles in replies.
+    if(/(?:^|[^\p{L}])(?:sabu|sachabu|сабу|сачабу|сучабу)(?!\p{L})/iu.test(value))return true;
+    return teacherAddress.test(text)&&!translatedTeacher[to].test(value);
+  }
   function quantities(text){
     return Array.from(text.matchAll(/(?:^|\s)(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(시진|개|명|마리|번째)(?=$|\s|[.,?!…은는을이가를의도와만씩])/gu),
       ([phrase,number,unit])=>({phrase:phrase.trim(),amount:counts[number]*(unit==="시진"?2:1),hours:unit==="시진"}));
@@ -65,6 +78,12 @@ const FerryHorde=(()=>{
   function koreanContext(context,texts){
     const scene=[context,...texts].join("\n").replace(/[ \t]/gu,"");
     const notes=[];
+    if(texts.some(text=>teacher.test(text))){
+      notes.push("사부 or 사부님 is the speaker's martial arts teacher. Use Master / Учитель, inflected as needed, including in addresses. Correct any phonetic spelling or wrong title in the history.");
+    }
+    if(/사부|도관|사숙|무당산/u.test(scene)&&texts.some(text=>/(?:^|\s)사형(?:님)?[!?.,…]/u.test(text))){
+      notes.push("When addressing a fellow disciple, 사형 means senior martial brother / старший брат по школе.");
+    }
     // Similar short names can differ by one syllable. A previous model
     // response may already have confused them, so compare the original stems.
     const stems=new Set();
@@ -197,7 +216,7 @@ const FerryHorde=(()=>{
       if(reply?.finish_reason!=="stop")return {texts:[]};
       const values=parse(reply.message?.content,texts);
       if(from==="ko"&&["en","ru"].includes(to))values.forEach((value,i)=>{
-        if(value&&changedCount(texts[i],value))values[i]=null;
+        if(value&&(changedCount(texts[i],value)||lostTitle(texts[i],value,to)))values[i]=null;
       });
       return {texts:values};
     }catch(error){
