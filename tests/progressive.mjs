@@ -239,3 +239,16 @@ const question={lang:"ko",items:[{type:"image",regions:[{lang:"ko",text:"정말 
 const result=await env.FerryDevice.translate(question,"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
 assert.deepEqual(attempts,["Qwen/Qwen4-35B-A3B","Qwen/Qwen4-35B-A3B","Qwen/Qwen3.8-Flash-Next"]);
 assert.equal(result.items[0].regions[0].translated,"Правда?");
+
+const followUp={lang:"ko",items:[{type:"image",regions:[{lang:"ko",text:"그래요? 벌써 떠났네?"}]}]};
+for(const [target,reply] of [["en","Really? She's already gone."],["ru","Правда? Она уже ушла."]]){
+  let calls=0;
+  env.fetch=async()=>{
+    calls++;
+    const content=JSON.stringify({"0":reply});
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  };
+  const page=await env.FerryDevice.translate(followUp,target,"",()=>{},()=>false,()=>true,{engine:"horde"});
+  assert.equal(page.items[0].regions[0].translated,reply.slice(0,-1)+"?");
+  assert.equal(calls,1,"Keep the translated second question when the model dropped only its final question mark.");
+}

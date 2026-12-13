@@ -97,6 +97,12 @@
     // Korean confirmation questions often translate to declarative word order in Russian.
     if(target==="ru"&&job.dialogue&&/잖아(?:요)?[?？]$/u.test(job.text)&&!/[?？]/u.test(value))
       value=value.trim().replace(/[.!…]*([»”"']*)$/u,"?$1");
+    // A surprised follow-up with 네? can keep declarative word order in
+    // either language. Restore its intonation only when both clauses arrived.
+    if(job.dialogue&&/[?？][^?？.!]*[가-힣]네(?:요)?[?？]$/u.test(job.text)&&
+        /[?？]\s*\p{L}[^?？.!]*\p{L}\.?[»”"']*\s*$/u.test(value)){
+      value=value.trim().replace(/\.?([»”"']*)$/u,"?$1");
+    }
     const text=value.replace(/\s*[(（](\p{Script=Han}+)[)）]/gu,(all,han)=>job.text.includes(han)?"":all).trim();
     // The alternate reading of a location may be romanized even in a Cyrillic translation.
     if(target==="ru"&&/^[가-힣 ]+[(（]\p{Script=Han}+[)）]$/u.test(job.text)&&/\p{Script=Cyrillic}/u.test(text))
