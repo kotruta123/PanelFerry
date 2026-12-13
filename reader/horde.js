@@ -45,6 +45,21 @@ const FerryHorde=(()=>{
       return value.trim()||null;
     });
   }
+  const counts={한:1,두:2,세:3,네:4,다섯:5,여섯:6,일곱:7,여덟:8,아홉:9,열:10};
+  function quantities(text){
+    return Array.from(text.matchAll(/(?:^|\s)(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(시진|개|명|마리|번째)(?=$|\s|[.,?!…은는을이가를의도와만씩])/gu),
+      ([phrase,number,unit])=>({phrase:phrase.trim(),amount:counts[number]*(unit==="시진"?2:1),hours:unit==="시진"}));
+  }
+  // Reject a conflicting explicit count without penalizing a paraphrase or a name.
+  const numerals=[/^(?:one|один|одна|одно|одну|одного)$/iu,/^(?:two|двое|два|две|двух)$/iu,
+    /^(?:three|три|трое|тр[её]х)$/iu,/^(?:four|четыре|четверо|четыр[её]х)$/iu];
+  function changedCount(text,value){
+    const source=quantities(text);
+    if(source.length!==1||source[0].hours||source[0].amount>4||/\d/u.test(text))return false;
+    const found=(value.match(/[\p{L}\d]+/gu)||[]).map(word=>/^\d+$/.test(word)?Number(word):
+      numerals.findIndex(pattern=>pattern.test(word))+1).filter(Boolean);
+    return found.length===1&&found[0]!==source[0].amount;
+  }
   // Match ambiguous comic vocabulary to the local scene. OCR of parenthetical
   // Hanja may leave only the Hangul spelling, which can have several readings.
   function koreanContext(context,texts){
@@ -67,6 +82,9 @@ const FerryHorde=(()=>{
     }
     texts.forEach((text,i)=>{
       const line=text.replace(/\s/gu,"");
+      for(const {phrase,amount,hours} of quantities(text)){
+        notes.push("Line "+i+": "+phrase+" expresses "+amount+(hours?" hours":"")+". Preserve this quantity explicitly.");
+      }
       if(/^(?:그…)?[으흐]+(?:[…~.]*[으흐])*[…~.]*$/u.test(line)){
         notes.push("Line "+i+" is entirely a groan. Render the sound, e.g. Ghh… Ugh… / Гх… Ух… . Initial 그 is a guttural sound here.");
       }
@@ -78,6 +96,9 @@ const FerryHorde=(()=>{
         notes.push("Line "+i+" is an incomplete question: A가 B의 X을? = A… B's X? B owns X (Russian genitive). Keep this fragment without supplying a verb.");
       }
     });
+    if(/흉성/u.test(scene)&&/별|성[이들]|星/u.test(scene)){
+      notes.push("In astronomy 흉성 means an ominous star (зловещая звезда). Keep this term consistent. 사성 denotes four stars in a count.");
+    }
     if(/목숨|생명|부활|죽음|명[을만]나[누눌]/u.test(scene)&&/명(?:[을만이도]|[（(]命)/u.test(scene)){
       notes.push("For 명(命) shared or given to someone, use life force / жизненная сила. In an unfinished question about someone's 명 preserve the object and leave the missing verb implicit.");
       const owner=scene.match(/(?:^|\n)(?:\[\d\])?([가-힣]{1,6})의(?:목숨|생명)(?:으로|을)/u)?.[1];
@@ -165,6 +186,9 @@ const FerryHorde=(()=>{
       const reply=answer.choices?.[0];
       if(reply?.finish_reason!=="stop")return {texts:[]};
       const values=parse(reply.message?.content,texts);
+      if(from==="ko"&&["en","ru"].includes(to))values.forEach((value,i)=>{
+        if(value&&changedCount(texts[i],value))values[i]=null;
+      });
       return {texts:values};
     }catch(error){
       if(combined.aborted)throw Error("AI Horde took too long. Retry remaining.");

@@ -13,6 +13,13 @@ const art=vm.runInContext("FerryLettering",env);
 const dialog=vm.runInContext("FerryDialogue",env);
 vm.runInContext(fs.readFileSync(new URL("paddle.js",reader),"utf8"),env);
 const paddle=vm.runInContext("FerryPaddle",env);
+const angled=[
+  {box:[.1,.10,.55,.10],text:"첫 번째",confidence:.95},
+  {box:[.1,.13,.55,.15],text:"",confidence:0},
+  {box:[.1,.19,.55,.15],text:"세 번째",confidence:.98}
+];
+const rescanned=paddle.reconcile(angled,[{...angled[1],text:"두 번째",confidence:.93},angled[2]]);
+assert.deepEqual(Array.from(rescanned,r=>r.text),["첫 번째","두 번째","세 번째"]);
 const scanWorker=vm.createContext({
   URL,self:{location:{href:"https://fixture.invalid/paddle-worker.js"}},importScripts(){},
   ort:{env:{wasm:{}},InferenceSession:{create:async()=>({})}},
@@ -21,6 +28,16 @@ const scanWorker=vm.createContext({
 vm.runInContext(fs.readFileSync(new URL("paddle-worker.js",reader),"utf8"),scanWorker);
 const joined=scanWorker.baselines([[383,1515,193,80],[303,1516,120,76],[138,1515,180,80],[298,1452,119,82]]);
 assert.deepEqual(Array.from(joined,b=>[...b]),[[138,1515,438,80],[298,1452,119,82]]);
+const glowing=new Uint8ClampedArray(128*48*4);
+for(let y=8;y<40;y++)for(let x=10;x<118;x++){
+  const i=4*(y*128+x);
+  if(x%12<4)glowing.fill(255,i,i+3);
+}
+assert.equal(scanWorker.glowingLine(glowing,128,[8,4,112,40]),false);
+for(let y=8;y<40;y++)for(let x=10;x<118;x++){
+  if(x%12>=4&&x%12<7)glowing[4*(y*128+x)+2]=160;
+}
+assert.equal(scanWorker.glowingLine(glowing,128,[8,4,112,40]),true);
 // The detector sees the middle of a reaction, missing the first syllable and dots.
 for(const paper of [0,255]){
   const sample=new Uint8ClampedArray(300*120*4).fill(paper);
@@ -435,6 +452,15 @@ scanEnv.Tesseract.createWorker=createWorker;
 
 let current=true;
 const cancelled=scanEnv.FerryLanguage.describe(page,settings);
+const storyPage={url:"https://www.peppercarrot.com/es/webcomic/ep03_test.html",lang:"es",
+  items:[{type:"image",src:"https://www.peppercarrot.com/img/nav.svg"},
+    {type:"image",src:"https://www.peppercarrot.com/es_test_E03P01.jpg"},
+    {type:"text",text:"Comentarios"}]};
+const storyOnly=scanEnv.FerryLanguage.describe(storyPage,{scope:"auto"});
+assert.equal(storyOnly.comic,true);
+assert.equal(storyOnly.items.length,1);
+assert.match(storyOnly.items[0].originalURL,/E03P01/);
+assert.equal(scanEnv.FerryLanguage.describe(storyPage,{scope:"all"}).items.length,3);
 await assert.rejects(scanEnv.FerryLanguage.analyze(page,()=>{},()=>current,
   {nativeOCR:true,call:async()=>{current=false;return {lines:[]};}},settings,
   {page:cancelled,localBlob:()=>sourceBlob}),/Paused/);

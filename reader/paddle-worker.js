@@ -79,7 +79,16 @@ function baselines(boxes){
 function completeGroups(lines,pixels,width,height){
   for(const inverted of [false,true]){
     for(const spot of FerryPanels.spots(pixels,width,height,inverted,true)){
-      if(!spot.clearMargin||spot.soft||spot.rows<3)continue;
+      if(!spot.clearMargin||spot.soft)continue;
+      if(spot.rows<3){
+        // A short outlined sound can register as just its trailing dots.
+        const [x,y,w,h]=spot.rect;
+        if(!inverted&&h>=width*.09&&w>h&&w<3*h&&w*h<90000&&
+            lines.some(([l,t,a,b])=>l>=x&&t>=y&&l+a<=x+w&&t+b<=y+h&&a<w*.45)&&
+            !lines.some(([l,t,a,b])=>l<x+w&&l+a>x&&t<y+h&&t+b>y&&a>w*.5)&&
+            outlineCrop(pixels,width,height,...spot.rect,true))lines.push(spot.rect);
+        continue;
+      }
       const heights=spot.lines.map(line=>line[3]),unit=Math.max(...heights);
       if(unit<12||Math.min(...heights)<unit*.62)continue;
       const [x,y,w,h]=spot.rect;
@@ -178,8 +187,8 @@ function restorePauses(text,print){
     return part+"…";
   }).join(" ");
 }
-function outlineCrop(pixels,width,height,x,y,w,h){
-  const pad=Math.min(Math.round(h*.25),x,y,width-w-x,height-y-h);
+function outlineCrop(pixels,width,height,x,y,w,h,onPaper=false){
+  const pad=Math.min(Math.round(h*(onPaper?.05:.25)),x,y,width-w-x,height-y-h);
   const l=x-pad,t=y-pad,a=w+pad*2,b=h+pad*2;
   if(a*b>180000)return;
   const canvas=new OffscreenCanvas(a,b),ctx=canvas.getContext("2d");
@@ -188,16 +197,21 @@ function outlineCrop(pixels,width,height,x,y,w,h){
     const start=((t+row)*width+l)*4;
     data.set(pixels.subarray(start,start+a*4),row*a*4);
   }
-  const strokes=FerryPanels.outlinedStrokes(data,a,b,[0,0,a,b]);
+  const strokes=FerryPanels.outlinedStrokes(data,a,b,onPaper?[pad,pad,w,h]:[0,0,a,b],onPaper);
   if(!strokes)return;
   const {left,top,right,bottom,light}=strokes;
   if(bottom-top>h||right-left>w)return;
+  // On very dark art a bright isolated mark may only be the beginning
+  // of a much larger sound effect. Require a stronger reading there.
+  let lit=0;
+  for(let i=1;i<data.length;i+=16)if(data[i]>65)lit++;
+  const dark=lit<a*b*.1;
   data.fill(255);
   for(const pos of light)data.fill(0,pos*4,pos*4+3);
   ctx.putImageData(patch,0,0);
-  const margin=Math.min(left,top,a-right-1,b-bottom-1,4);
+  const margin=Math.min(left,top,a-right-1,b-bottom-1,onPaper?8:4);
   const box=[l+left-margin,t+top-margin,right-left+1+2*margin,bottom-top+1+2*margin];
-  return {canvas,box,cx:(left+right)/2,cy:(top+bottom)/2};
+  return {canvas,box,cx:(left+right)/2,cy:(top+bottom)/2,dark};
 }
 function decode({data,dims},alphabet){
   const classes=dims.at(-1);
@@ -214,8 +228,26 @@ function decode({data,dims},alphabet){
   }
   return {text:text.normalize("NFC").trim(),confidence:sum/(count||1)};
 }
-self.onmessage=async({data:{image,detail}})=>{
-  try{
+// White lettering with a colored glow can be split into several partial
+// detections. Look for the colored edge immediately beside the white core.
+function glowingLine(data,width,[x,y,w,h]){
+  if(h<20||w<h*1.35||x<3||x+w+3>width)return false;
+  let white=0,edge=0,dark=0;
+  for(let row=y;row<y+h;row+=2){
+    for(let col=x;col<x+w;col+=2){
+      const p=4*(row*width+col);
+      if(Math.max(data[p],data[p+1],data[p+2])<110)dark++;
+      if(Math.min(data[p],data[p+1],data[p+2])<190)continue;
+      white++;
+      for(const q of [p-12,p+12]){
+        const low=Math.min(data[q],data[q+1],data[q+2]);
+        if(low<115&&Math.max(data[q],data[q+1],data[q+2])-low>50){edge++;break;}
+      }
+    }
+  }
+  return dark>w*h*.1&&white>w*h*.012&&edge>white*.16;
+}
+async function recognize(image,detail,allowGlow){
     const {detector,reader,alphabet}=await ready;
     const {width,height}=image;
     const scale=Math.min(1.6,(detail?1728:1472)/Math.max(width,height));
@@ -229,6 +261,7 @@ self.onmessage=async({data:{image,detail}})=>{
     ctx.drawImage(image,0,0);
     const pixels=ctx.getImageData(0,0,width,height).data;
     const lines=completeGroups(detected,pixels,width,height);
+    const glowing=allowGlow?lines.filter(line=>glowingLine(pixels,width,line)):[];
     canvas.height=48;
     async function readLine(x,y,w,h,stretch=1,angle=0,source=image){
       const resized=Math.min(960,Math.max(16,Math.round(w*48*stretch/h)));
@@ -288,6 +321,24 @@ self.onmessage=async({data:{image,detail}})=>{
           }
         }
       }
+      if(!outlined&&h>=width*.09&&h<=width*.31&&w>h*1.2){
+        const crop=outlineCrop(pixels,width,height,Math.floor(x),Math.floor(y),Math.floor(w),Math.floor(h),true);
+        if(crop){
+          const [l,t,a,b]=crop.box;
+          if(reading.confidence<.9||!/[가-힣]{2}/u.test(reading.text)){
+            for(const angle of [0,-.18,.18]){
+              const cropHeight=b-Math.abs(angle)*a*.6;
+              const plain=await readLine(crop.cx-a/2,crop.cy-cropHeight/2,a,cropHeight,1,angle,crop.canvas);
+              if(plain.confidence>=.78&&plain.confidence>reading.confidence&&/[가-힣]{2}/u.test(plain.text))reading=plain;
+            }
+          }
+          const minimum=crop.dark&&h>width*.22?.92:.75;
+          if(reading.confidence>=minimum&&/[가-힣]{2}/u.test(reading.text)){
+            outlined=true;
+            [x,y,w,h]=[l,t,a,b];
+          }
+        }
+      }
       if(print&&reading.confidence<.92&&w>h*2.6){
         const tight=await readLine(line[0]+line[2]*.01,line[1]+line[3]*.19,line[2]*.98,line[3]*.62);
         if(tight.confidence>reading.confidence&&compact(tight.text).length===compact(reading.text).length&&
@@ -308,6 +359,33 @@ self.onmessage=async({data:{image,detail}})=>{
       reading.text=restorePauses(reading.text,print);
       rows.push({...reading,outlined,box:[x/width,y/height,w/width,h/height]});
     }
+    if(glowing.length<2)return rows;
+    const clean=new OffscreenCanvas(width,height),cleanCtx=clean.getContext("2d");
+    const binary=cleanCtx.createImageData(width,height);
+    for(let p=0;p<pixels.length;p+=4){
+      const color=Math.min(pixels[p],pixels[p+1],pixels[p+2])>185?0:255;
+      binary.data[p]=binary.data[p+1]=binary.data[p+2]=color;
+      binary.data[p+3]=255;
+    }
+    cleanCtx.putImageData(binary,0,0);
+    // Keep the first pass usable if the extra detector pass runs out of memory.
+    const extra=await recognize(clean,detail,false).catch(()=>[]);
+    for(const row of extra){
+      if(row.confidence<.8||!/[가-힣]{2}/u.test(row.text))continue;
+      const [x,y,w,h]=row.box;
+      const sameLine=([a,b,c,d])=>Math.abs(y+h/2-b-d/2)<Math.min(h,d)*.38&&
+        Math.min(x+w,a+c)-Math.max(x,a)>.65*Math.min(w,c);
+      const originals=rows.filter(other=>sameLine(other.box));
+      if(!originals.length||originals.some(other=>other.box[2]>w*1.15))continue;
+      if(!glowing.some(([l,t,a,b])=>sameLine([l/width,t/height,a/width,b/height])))continue;
+      for(const original of originals)rows.splice(rows.indexOf(original),1);
+      rows.push({...row,glowing:true});
+    }
+    return rows.sort((a,b)=>a.box[1]-b.box[1]);
+}
+self.onmessage=async({data:{image,detail}})=>{
+  try{
+    const rows=await recognize(image,detail,true);
     self.postMessage({rows});
   }catch(error){self.postMessage({error:error.message});}
   finally{image.close();}

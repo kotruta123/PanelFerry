@@ -252,3 +252,23 @@ for(const [target,reply] of [["en","Really? She's already gone."],["ru","Пра�
   assert.equal(page.items[0].regions[0].translated,reply.slice(0,-1)+"?");
   assert.equal(calls,1,"Keep the translated second question when the model dropped only its final question mark.");
 }
+
+const counted={lang:"ko",items:[{type:"image",regions:[
+  {lang:"ko",text:"네 개 아닙니까?"},{lang:"ko",text:"두 시진이나 기다렸어."}
+]}]};
+for(const [target,wrong,right,time] of [
+  ["en","Isn't there one?","Aren't there four?","I waited four hours."],
+  ["ru","Разве одна?","Разве не четыре?","Я ждал четыре часа."]
+]){
+  const batches=[];
+  env.fetch=async(url,{body})=>{
+    const {lines,notes}=JSON.parse(JSON.parse(body).messages[1].content);
+    batches.push(Object.values(lines));
+    if(batches.length===1)assert.match(notes,/4 hours/);
+    const content=JSON.stringify(batches.length===1?{0:wrong,1:time}:{0:right});
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  };
+  const page=await env.FerryDevice.translate(counted,target,"",()=>{},()=>false,()=>true,{engine:"horde"});
+  assert.deepEqual(batches.map(batch=>batch.length),[2,1]);
+  assert.deepEqual(Array.from(page.items[0].regions,r=>r.translated),[right,time]);
+}

@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.11.3 (build 26) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.11.4 (build 27) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -25,6 +25,14 @@ Panel Ferry 2.11.3 (build 26) is a free testing build. GitHub Actions prepares t
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.11.4 release notes
+
+- Korean OCR rechecks glowing and outlined lettering, including short replies across panel borders.
+- English and Russian translation rechecks contradictory Korean counts. Historical time units have explicit context.
+- Spanish dialogue gets a second scan for uncertain lines. Story mode opens numbered Pepper & Carrot pages and skips site navigation and comments.
+- Small balloons use the native-resolution lettering when the browser cannot fit text at phone width.
+- Select **Reprocess chapter** on older saved chapters to apply the updated scanner.
 
 ## 2.11.3 release notes
 

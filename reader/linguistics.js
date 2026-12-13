@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=38;
+  const recognitionVersion=39;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -142,12 +142,16 @@
     const url=snapshot.url,title=snapshot.title||new URL(url).hostname,items=[],warnings=[...(snapshot.warnings||[])],counts={};
     const web=typeof FerryWeb!=="undefined"&&FerryWeb.web;
     const imported=snapshot.items||[];
-    const comic=snapshot.local||snapshot.comic===true||!!snapshot.catalog||/\/(chapter|chapters|episode|episodes|viewer|volumes)(?:[-_/]|$)/i.test(new URL(url).pathname)||
+    // The publisher embeds the comic alongside its full transcript, comments
+    // and site icons. Only the numbered page images belong to the story.
+    const pages=/^https:\/\/(?:www\.)?peppercarrot\.com\/[a-z-]+\/webcomic\/ep\d+_/i.test(url)?
+      imported.filter(it=>it.type==="image"&&/_E\d+P\d+\.jpe?g(?:\?|$)/i.test(it.src)):[];
+    const comic=snapshot.local||pages.length>0||snapshot.comic===true||!!snapshot.catalog||/\/(chapter|chapters|episode|episodes|viewer|volumes)(?:[-_/]|$)/i.test(new URL(url).pathname)||
       imported.filter(i=>i.type==="image"&&!i.secondary&&Number(i.height)>460).length>=5||
       imported.filter(i=>i.type==="image"&&i.layout&&!i.secondary).length>=4;
     const artHint=base(snapshot.catalog?.language)||artworkHint(url);
     const story=options.scope==="story"||options.scope==="auto"&&comic;
-    const raw=imported.filter(i=>!story||!i.secondary);
+    const raw=story&&pages.length?pages:imported.filter(i=>!story||!i.secondary);
     const hint=base(snapshot.lang)||detect(raw.filter(i=>i.type==="text").slice(0,15).map(i=>i.text).join(" "),"");
     for(const it of raw){
       if(it.type==="text"&&it.text?.trim()){
@@ -317,7 +321,7 @@
         ctx.fillStyle="white";ctx.fillRect(0,0,W,H);ctx.drawImage(img,0,y,width,h,0,0,W,H);
         const pixels=ctx.getImageData(0,0,W,H).data;
         const latin=latinHints.has(language)||language==="und"||!language;
-        const prospects=vertical?[]:latin?FerryPanels.latinSpots(pixels,W,H):FerryPanels.spots(pixels,W,H,false,script==="ko");
+        const prospects=vertical?[]:latin?FerryPanels.latinSpots(pixels,W,H,language==="es"&&width>=1000):FerryPanels.spots(pixels,W,H,false,script==="ko");
         if(script==="ko"&&!vertical)prospects.push(...FerryPanels.spots(pixels,W,H,true,true));
         const flat=script==="ko"&&H<W*.58&&[W+1,2*W-2,(H-2)*W+1,(H-1)*W-2].every(i=>
           Math.min(pixels[i*4],pixels[i*4+1],pixels[i*4+2])>=232);
@@ -408,6 +412,35 @@
           }
           const r=await timed(candidate.recognize(raster.bytes,{}, {text:true,blocks:true}),90000,"Image recognition timed out.");check();
           raws=readLines(r);
+          if(language==="es"&&mapping){
+            // Tesseract sometimes treats a detached accent or ellipsis as
+            // part of another line. Reread the whole row on its own.
+            const retry=raws.filter(row=>row.confidence<.78&&/\p{L}{3}/u.test(row.text)).slice(0,8);
+            for(const row of retry){
+              const located=FerryPanels.locate(row.box,mapping);
+              const spot=prospects[located?.group];
+              if(!spot?.cleanEdges)continue;
+              const [,top,,bottom]=located.box;
+              const line=spot.lines.find(([,y,,h])=>(top+bottom)/2>=y&&(top+bottom)/2<=y+h);
+              if(!line)continue;
+              const [l,t,w,h]=line;
+              const x=Math.max(0,l-h),y=Math.max(0,t-Math.round(h*.42));
+              const rect=[x,y,Math.min(W,l+w+h)-x,Math.min(H,t+h+Math.round(h*.42))-y];
+              const crop=FerryPanels.sheet(pixels,W,H,[{rect,cleanEdges:true}],true);
+              if(!crop.mapping)continue;
+              const single=await timed(candidate.recognize(crop.bytes,{tessedit_pageseg_mode:"7"},{text:true}),18000,
+                "Line recognition timed out.").catch(()=>null);
+              check();
+              if(!single?.data?.text)continue;
+              const text=single.data.text.trim();
+              if(spot.clearMargin&&/\p{L}{4}/u.test(text)&&FerryDialogue.equivalent(text,row.text)){
+                row.confidence=Math.max(.65,row.confidence,single.data.confidence/100);
+              }else if(single.data.confidence>row.confidence*100&&/\p{L}{3}/u.test(text)&&text.length>=row.text.trim().length*.65){
+                row.text=text;
+                row.confidence=single.data.confidence/100;
+              }
+            }
+          }
           if(!forced&&language!=="es"&&latin&&FerryDialogue.spanishPanel(raws)){
             // Before the chapter language settles, English-first OCR can silently drop Spanish accents.
             try{
@@ -543,6 +576,14 @@
             if(clipped&&!recoveredLine)continue;
           }
           let reading={text:raw.text,box:shape.box,confidence:raw.confidence},recovered=false,uncertain=false;
+          if(spot?.cleanEdges){
+            const [left,top,right,bottom]=shape.box;
+            const line=spot.lines.find(([,t,,h])=>Math.min(t+h,bottom)-Math.max(top,t)>.5*h);
+            if(line){
+              const [x,y,w,h]=line;
+              if(w<2*(right-left)&&left<x+w&&right>x)reading.box=[Math.min(left,x),Math.min(y,top),Math.max(right,x+w),Math.max(bottom,y+h)];
+            }
+          }
           if(script==="ko"&&hangul.test(raw.text)){
             const recognizedWords=(raw.words||[]).map(w=>({...w,box:locate(w.box)?.box})).filter(w=>w.box);
             const lineHeight=shape.box[3]-shape.box[1];

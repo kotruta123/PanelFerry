@@ -1,6 +1,6 @@
 /* Find groups of glyphs surrounded by uniform light or dark backgrounds before asking OCR to read them. */
 const FerryPanels = (() => {
-  function spots(pixels, width, height, inverted=false, short=false, allowBrief=short) {
+  function spots(pixels, width, height, inverted=false, short=false, allowBrief=short, whitePaper=false) {
     if (width < 36 || height < 25) return [];
     const stride = width + 1;
     const paper = new Uint32Array(stride * (height + 1));
@@ -12,9 +12,9 @@ const FerryPanels = (() => {
         const i = j * 4, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
         const raw = (77*r+150*g+29*b)>>8;
         const light=inverted?255-raw:raw;
-        if(light<(tinted?132:168)&&pixels[i+3]>=248)dark[j]=1;
+        if(light<(tinted?132:168)&&pixels[i+3]>=248&&(!whitePaper||Math.max(r,g,b)-Math.min(r,g,b)<48))dark[j]=1;
         // A red glow around white letters is dark in luminance even when its red channel is bright.
-        const paperPixel=inverted?raw<=62:light>=226&&Math.min(r,g,b)>=201;
+        const paperPixel=inverted?raw<=62:light>=226&&Math.min(r,g,b)>=(whitePaper?242:201);
         if(paperPixel&&pixels[i+3]>=248)inRow++;
         const seen = (y + 1) * stride + x + 1;
         paper[seen] = paper[seen - stride] + inRow;
@@ -28,7 +28,7 @@ const FerryPanels = (() => {
       - plane[t * stride + r] + plane[t * stride + l];
     const glyphs = [], queue = new Int32Array(width * height);
     const tallest = Math.min(115, width * (short ? .23 : .15), height * (short ? .52 : .39));
-    const smallest = Math.max(5, Math.floor(width * .006));
+    const smallest = whitePaper?3:Math.max(5, Math.floor(width * .006));
     for (let i = 0; i < dark.length; i++) {
       if (!dark[i]) continue;
       let l = width, r = -1, t = height, b = -1, read = 0, end = 1;
@@ -87,10 +87,16 @@ const FerryPanels = (() => {
     function add(line) {
       if (line.letters >= (allowBrief?2:3) && line.r - line.l >= Math.max(18, line.unit * (allowBrief?1.15:1.65))) lines.push(line);
     }
-    if (short) {
+    if (short||whitePaper) {
       // Hangul syllables and trailing punctuation may occupy different component rows.
       // Include them in the crop when their ink lies beside a lettering baseline.
       for (const line of lines) {
+        if(whitePaper){
+          const height=line.b-line.t;
+          const dots=glyphs.filter(g=>g.r<line.l&&line.l-g.l<height*2&&g.t>line.t+height*.55&&g.b<=line.b+1&&
+            g.h<height*.26&&g.r-g.l<height*.3);
+          if(dots.length===3)line.l=Math.min(...dots.map(g=>g.l));
+        }
         for (const g of glyphs) {
           if (g.h >= line.unit * .72 || g.t < line.t || g.b > line.b) continue;
           if (g.r < line.l || g.l > line.r + line.unit * 1.5) continue;
@@ -103,7 +109,8 @@ const FerryPanels = (() => {
       const match = groups.find(g => {
         const below = line.t - g.b;
         const overlap = Math.min(line.r, g.r) - Math.max(line.l, g.l);
-        return below >= -line.unit * .34 && below <= Math.max(g.unit, line.unit) * .86 &&
+        const unit=whitePaper?Math.max(line.h,g.lines.at(-1).h):Math.max(g.unit,line.unit);
+        return below >= -line.unit * .34 && below <= unit*(whitePaper?1.04:.86) &&
           overlap >= Math.min(line.r - line.l, g.r - g.l) * .48 &&
           Math.max(g.unit, line.unit) / Math.min(g.unit, line.unit) <= 2;
       });
@@ -123,7 +130,7 @@ const FerryPanels = (() => {
       .filter(g => g.letters >= (allowBrief?2:4) && (g.lines.length > 1 || g.r - g.l >= g.unit * (allowBrief?1.3:2.4)))
       .sort((a,b) => b.letters - a.letters).slice(0,14)
       .sort((a,b) => a.t-b.t || a.l-b.l).map(g => {
-        const pad = Math.max(5, Math.round(g.unit * (g.soft?.55:.24)));
+        const pad = Math.max(5, Math.round(g.unit*(g.soft?.55:.24)));
         const l = Math.max(0, g.l-pad), t = Math.max(0, g.t-pad);
         const r = Math.min(width, g.r+pad), b = Math.min(height, g.b+pad);
         const lines=g.lines.map(({l,t,r,b})=>[l,t,r-l,b-t]);
@@ -135,12 +142,38 @@ const FerryPanels = (() => {
       });
   }
 
-  function latinSpots(pixels, width, height) {
+  function latinSpots(pixels, width, height, whitePaper=false) {
     // Keep the normal contrast threshold for dark ink, even for two-letter replies.
     const candidates = [
-      ...spots(pixels, width, height, false, false, true),
+      ...spots(pixels, width, height, false, false, true,whitePaper),
       ...spots(pixels, width, height, true, true)
     ].filter(s => s.clearMargin || !s.inverted && s.letters >= 4);
+    if(whitePaper){
+      for(const spot of candidates){
+        if(spot.inverted||spot.lines.length!==1)continue;
+        const [l,t,w,h]=spot.lines[0];
+        for(const other of candidates){
+          if(other===spot||other.inverted||other.merged)continue;
+          const row=other.lines.find(([x,y,a,b])=>w<a&&t+h>y&&t<y+b&&
+            Math.max(l-x-a,x-l-w)<b*1.6&&(h<b*.4||Math.abs(t+h/2-y-b/2)<b*.38));
+          if(!row)continue;
+          const [x,y,a,b]=row;
+          const left=Math.min(x,l),top=Math.min(y,t);
+          row.splice(0,4,left,top,Math.max(x+a,l+w)-left,Math.max(y+b,t+h)-top);
+          spot.merged=true;
+          break;
+        }
+      }
+      return candidates.filter(s=>!s.merged&&s.lines.some(line=>line[3]>=6)).map(spot=>{
+        if(spot.inverted)return spot;
+        const pad=Math.ceil(Math.max(...spot.lines.map(line=>line[3]))*.65);
+        const l=Math.max(0,Math.min(...spot.lines.map(line=>line[0]))-pad);
+        const t=Math.max(0,Math.min(...spot.lines.map(line=>line[1]))-pad);
+        const r=Math.min(width,Math.max(...spot.lines.map(line=>line[0]+line[2]))+pad);
+        const b=Math.min(height,Math.max(...spot.lines.map(line=>line[1]+line[3]))+pad);
+        return {...spot,rect:[l,t,r-l,b-t],cleanEdges:true};
+      });
+    }
     for (const spot of candidates) {
       if (!spot.clearMargin || spot.rows !== 1) continue;
       const [x,y,w,h] = spot.lines[0];
@@ -158,6 +191,27 @@ const FerryPanels = (() => {
       spot.rect = [left, top, Math.min(width, x+w+pad)-left, Math.min(height, y+h+gap)-top];
     }
     return candidates;
+  }
+
+  // Rounded balloons can have dark artwork inside the corners of a rectangular
+  // crop. Clear only ink connected to its outer edge on the OCR copy.
+  function clearCorners(bytes,stride,start,width,height){
+    const stack=[];
+    function clear(x,y){
+      const i=start+y*stride+x;
+      if(bytes[i]>=222)return;
+      bytes[i]=255;
+      stack.push(y*width+x);
+    }
+    for(let x=0;x<width;x++){clear(x,0);clear(x,height-1);}
+    for(let y=1;y<height-1;y++){clear(0,y);clear(width-1,y);}
+    while(stack.length){
+      const pixel=stack.pop(),x=pixel%width,y=Math.floor(pixel/width);
+      if(x)clear(x-1,y);
+      if(x<width-1)clear(x+1,y);
+      if(y)clear(x,y-1);
+      if(y<height-1)clear(x,y+1);
+    }
   }
 
   function sheet(pixels, width, height, regions, crop) {
@@ -190,6 +244,7 @@ const FerryPanels = (() => {
             paper<175?Math.max(0,paper-38):paper>220?255:paper;
         }
       }
+      if(s.cleanEdges)clearCorners(bytes,w,header.length+cursor*w+sx,cw,ch);
       cursor+=ch+24;
     }
     return {bytes,width:w,height:heightWithGutters,mapping:positions};

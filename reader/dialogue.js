@@ -10,6 +10,10 @@ const FerryDialogue=(()=>{
       .replace(/\s*([,.!?:;…])/gu,"$1").replace(/…(?=[\p{L}¡¿])/gu,"… ");
     if(lang==="en")result=result.replace(/^\|(?=\s+(?:am|was|do|did|have|had|can|will|would|should|could)(?:n['’]t)?\b)/iu,"I");
     if(lang==="es"){
+      result=result.replace(/^[+.»·]{3,}\s*(?=¿)/u,"… ")
+        .replace(/^(…\s*)?g([A-ZÁÉÍÓÚÑ]{2,})(?=\s+.*\?)/u,(_,start,word)=>(start||"")+"¿"+word.toLowerCase())
+        .replace(/(¿[^?¿!]+)\.$/u,"$1?")
+        .replace(/(\p{L})\.\.$/u,"$1…");
       // In an isolated question the pronoun needs the accent that a tight crop can lose.
       if(/^¿(?:el|tu)\?$/iu.test(result))result=result.replace(/[eu]/iu,c=>c+"\u0301").normalize("NFC");
       result=result.replace(/(^|[ …])i(?=[A-ZÑÁÉÍÓÚÜ]{2,}\b)/gu,"$1¡");
@@ -63,7 +67,8 @@ const FerryDialogue=(()=>{
     const letters=value.match(/\p{L}/gu)||[];
     if(!letters.length)return false;
     if(letters.length<4&&!east.test(value)){
-      if(confidence>=(cropped?.69:.88)&&/^(?:¿[A-ZÑÁÉÍÓÚÜ]{1,3}\?|¡[A-ZÑÁÉÍÓÚÜ]{1,3}!)$/iu.test(value))return true;
+      if(cropped&&confidence>=.55&&/^mmm(?:\.{2,}|…)$/iu.test(value))return true;
+      if(confidence>=(cropped?.69:.88)&&/^(?:…\s*)?(?:¿[A-ZÑÁÉÍÓÚÜ]{1,3}\?|¡[A-ZÑÁÉÍÓÚÜ]{1,3}!)$/iu.test(value))return true;
       if(/^(?:ven|voy|ve|tío|tía|él|run)$/u.test(key(value)))return confidence>=(cropped?.86:.91);
       return shortWords.has(key(value))&&confidence>=(cropped?.66:.84);
     }
@@ -106,7 +111,7 @@ const FerryDialogue=(()=>{
     const letterHeight=Math.max(A[3],B[3])*height;
     const sameLanguage=a.lang===b.lang||a.lang==="und"||b.lang==="und";
     const sameCrop=typeof a.group==="string"&&a.group.startsWith("crop")&&a.group===b.group;
-    const overlapLimit=sameCrop&&a.group==="crop-paddle"?.43:.34;
+    const overlapLimit=a.outlined&&b.outlined?.61:sameCrop&&a.group==="crop-paddle"?.43:.34;
     if(!sameLanguage||gap<-overlapLimit*letterHeight||gap>Math.min(64,letterHeight*(sameCrop?.98:.72)))return -1;
     const overlap=dx/Math.min(A[2],B[2]);
     if(overlap<(sameCrop?.28:.58)||Math.min(A[3],B[3])<Math.max(A[3],B[3])*.45)return -1;
@@ -203,7 +208,8 @@ const FerryDialogue=(()=>{
       if(!sensible(text,confidence,cropped)||promotion(text)||/^(?:https?:\/\/|www\.)?[^\s]+\.(?:com|net|org|io)(?:\/\S*)?$/i.test(text)||
         /^read (?:manga|manhwa|webtoons?) (?:online|on).{0,50}(?:free|english)$/i.test(text))continue;
       results.push({text,lang,confidence,box,ink:lines.map(r=>r.box),cropped,
-        ...(lines.length===1&&lines[0].outlined?{outlined:true}:{}),
+        ...(lines.every(r=>r.outlined)?{outlined:true}:{}),
+        ...(lines.some(r=>r.glowing)?{glowing:true}:{}),
         ...(lang==="ko"&&lines.length>1?{sourceLines:lines.map(r=>clean(r.text,lang))}:{})});
     }
     return results.slice(0,120);

@@ -36,7 +36,16 @@ const FerryPaddle=(()=>{
     const merged=rows.slice();
     for(const row of retry){
       if(row.confidence<.60||!/[가-힣]/u.test(row.text))continue;
-      const match=merged.findIndex(other=>FerryDialogue.coverage(row.box,other.box)>.60);
+      // Slanted baselines can overlap the neighboring row more than halfway.
+      // Compare all matches so the first row cannot absorb the next reading.
+      let match=-1,best=0;
+      for(const [index,other] of merged.entries()){
+        const coverage=FerryDialogue.coverage(row.box,other.box);
+        if(coverage<=.60)continue;
+        const area=row.box[2]*row.box[3],otherArea=other.box[2]*other.box[3];
+        const score=coverage*Math.min(area,otherArea)/Math.max(area,otherArea);
+        if(score>best){best=score;match=index;}
+      }
       if(match<0){
         merged.push(row);
         continue;
@@ -58,6 +67,7 @@ const FerryPaddle=(()=>{
     let rescan=false;
     for(const row of rows){
       const [x,y,w,h]=row.box;
+      if(!row.text&&w>.35&&rows.some(other=>other.outlined&&FerryDialogue.coverage(row.box,other.box)>.3))rescan=true;
       // At high magnification the circles in a groan can be read as
       // punctuation alone. Check the other scale before discarding them.
       if(/^[•·ㅇoO0.]{2,}$/u.test(row.text)&&row.confidence<.65&&w*width>h*height*1.6)rescan=true;
@@ -78,7 +88,8 @@ const FerryPaddle=(()=>{
           h*height<=width*.13&&w*width<=h*height*3)rescan=true;
       const emphasis=letters>=2&&/[!?？！]/u.test(row.text);
       if(emphasis&&row.confidence<.82)rescan=true;
-      if(!letters||h*height>width*(emphasis?.26:.22)||w*width<.72*h*height)continue;
+      const maxHeight=row.outlined?.30:emphasis?.26:.22;
+      if(!letters||h*height>width*maxHeight||w*width<.72*h*height)continue;
       if(h*height>width*.13&&row.confidence<.94&&/^([가-힣])\1+$/u.test(row.text))continue;
       if(row.confidence<.60){
         // Isolated oversized effects next to a bubble are not another horizontal dialogue line.
