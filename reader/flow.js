@@ -29,6 +29,49 @@ const FerryFlow=(()=>{
       return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete&&r.text?.trim()).map(r=>({lang:r.lang,text:r.text,lettering}));
     });
   }
+  function chapterContext(doc,first,target,scene){
+    const title=(doc.title||"").slice(0,160);
+    const heading=doc.translatedTitle&&doc.translatedTitle!==doc.title?
+      title+" → "+doc.translatedTitle.slice(0,160):title;
+    const previous=doc.items.slice(0,first).filter(it=>it.outputTarget===target).flatMap(it=>it.regions||[])
+      .filter(r=>r.translated&&!r.translationIssue&&!r.incomplete&&!r.edited&&r.text!==r.translated);
+    // Keep an earlier translation of a recurring name or term even when it
+    // last appeared many panels ago. Korean particles vary with a name's role.
+    const dialogue=contextRows(scene);
+    const terms=new Set(dialogue.flatMap(row=>row.text.match(/\p{L}{2,}/gu)||[])
+      .map(word=>word.replace(/^([가-힣]{2,5})(?:에게|한테|이|가|을|를|의|아|야|은|는|도|만)$/u,"$1"))
+      .filter(word=>/^[가-힣]{2,5}$|^\p{Lu}\p{Ll}{2,}$/u.test(word)));
+    const references=previous.slice(0,-10).filter(r=>(r.text.match(/\p{L}{2,}/gu)||[])
+      .some(word=>terms.has(word)||terms.has(word.slice(0,-1))));
+    // A one-syllable noun with a particle or an unspaced possessive
+    // can recur after a long scene change. Prefer its earlier complete usage.
+    const shortNouns=text=>Array.from(text.matchAll(/(?:^|\s|의)([가-힣])[을를만](?![가-힣])/gu),m=>m[1]);
+    const nouns=new Set(dialogue.flatMap(row=>shortNouns(row.text)));
+    const phrases=new Set(dialogue.flatMap(row=>row.text.match(/[가-힣]+의\s*[가-힣]/gu)||[])
+      .map(phrase=>phrase.replace(/\s/gu,"")));
+    const earlier=[];
+    for(const row of previous){
+      if(!phrases.size&&!nouns.size)break;
+      if(nouns.size)for(const noun of shortNouns(row.text)){
+        if(nouns.delete(noun))earlier.push(row);
+      }
+      const source=row.text.replace(/\s/gu,"");
+      for(const phrase of phrases){
+        if(!source.includes(phrase))continue;
+        earlier.push(row);
+        phrases.delete(phrase);
+      }
+    }
+    const history=new Set();
+    let remaining=1050-heading.length;
+    for(const row of [...previous.slice(-10).reverse(),...earlier,...references.slice(-5).reverse(),...previous.slice(0,2).reverse()]){
+      const pair=row.text+" → "+row.translated;
+      if(history.has(pair)||pair.length+1>remaining)continue;
+      history.add(pair);
+      remaining-=pair.length+1;
+    }
+    return [heading,...[...history].reverse()].filter(Boolean).join("\n");
+  }
   async function create(snapshot,scanOptions,events,saved,initialBlobs={}){
     const doc=FerryLanguage.describe(snapshot,scanOptions),token=saved?.token||("chapter-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9));
     if(saved&&saved.recognition!==doc.recognition)saved={...saved,titleDone:false,translatedTitle:"",engines:[]};
@@ -151,6 +194,19 @@ const FerryFlow=(()=>{
           if(doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined&&imageAI===undefined)break;
           const selected=imageAI!==undefined?[imageAI]:openingPanel!==undefined&&!contextAI?[openingPanel]:ids.slice(0,contextAI||titleDone?8:2)
             .filter(i=>i>=priority||ids[0]<priority);
+          if(options.engine==="horde"){
+            // A retry can have unrelated failures separated by already translated scenes.
+            const gap=selected.findIndex((i,n)=>n>0&&i>selected[n-1]+1&&
+              contextRows(doc.items.slice(selected[n-1]+1,i)).length);
+            if(gap>0)selected.length=gap;
+            // Finish a scene before constructing the next prompt so its
+            // translated names are available, even when OCR runs far ahead.
+            let lines=0;
+            for(const [index,id] of selected.entries()){
+              lines+=doc.items[id].regions?.length||0;
+              if(index&&lines>8){selected.length=index;break;}
+            }
+          }
           const first=selected[0]??0,last=selected.at(-1)??0;
           const lookahead=doc.items.slice(last+1,last+(contextAI?5:3));
           if(imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
@@ -171,18 +227,12 @@ const FerryFlow=(()=>{
           const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
           const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-(contextAI?16:2)),first)),
             after:contextRows(lookahead)};
-          let chapter="";
-          if(options.engine==="horde"){
-            const previous=doc.items.slice(0,first).flatMap(it=>it.regions||[])
-              .filter(r=>r.translated&&!r.translationIssue&&!r.incomplete&&!r.edited)
-              .map(r=>r.text+" → "+r.translated);
-            const history=[...new Set([...previous.slice(0,3),...previous.slice(-10)])];
-            chapter=[doc.title.slice(0,160),...history].join("\n").slice(0,1050);
-          }
+          const chapter=options.engine==="horde"?chapterContext(doc,first,target,subset.items):"";
+          const retrying=options.engine==="horde"&&subset.items.some(it=>it.translationIssue);
           phase="Translating text and dialogue";events.status?.();
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{
             if(valid(stamp)){phase=t&&d?p+" · "+d+" / "+t:p;events.status?.();}
-          },events.packs,()=>valid(stamp),{...options,neighbors,chapter});
+          },events.packs,()=>valid(stamp),{...options,neighbors,chapter,retrying});
           if(!valid(stamp))return;
           phase="";
           if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}

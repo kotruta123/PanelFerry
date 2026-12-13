@@ -555,7 +555,7 @@
   function bubble(region, itemIndex, index) {
     if(!Array.isArray(region.box)||region.box.length!==4||!region.box.every(Number.isFinite))return "";
     const text=region.translated||"";
-    if(!text||FerryDialogue.equivalent(text,region.text))return "";
+    if(!text||FerryDialogue.equivalent(text,region.text,true))return "";
     return '<canvas class="ink-repair" hidden aria-hidden="true" data-ink-line="'+index+'"></canvas><button hidden class="overlay" dir="auto" lang="'+
       esc(current.doc.target)+'" data-do="line" data-item="'+itemIndex+'" data-line="'+index+'" aria-label="'+esc(text)+'">'+esc(text)+'</button>';
   }

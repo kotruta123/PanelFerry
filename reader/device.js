@@ -91,7 +91,9 @@
   };
   const scriptLetters=(text,target)=>(text.match(targetScripts[target.split("-")[0]]||/\p{Script=Latin}/gu)||[]).length;
   function translatedText(value,job,target){
-    if(typeof value!=="string"||job.from!=="ko"||!["en","ru"].includes(target))return value;
+    if(typeof value!=="string"||!["en","ru"].includes(target))return value;
+    if(job.from==="es"&&job.dialogue)return value.replace(/[¡¿]/gu,"").trim();
+    if(job.from!=="ko")return value;
     // Korean confirmation questions often translate to declarative word order in Russian.
     if(target==="ru"&&job.dialogue&&/잖아(?:요)?[?？]$/u.test(job.text)&&!/[?？]/u.test(value))
       value=value.trim().replace(/[.!…]*([»”"']*)$/u,"?$1");
@@ -109,11 +111,31 @@
     const rendered=/^[\s"'“‘«]*([\p{L}]{1,2})\s*(?:[\p{Pd},…]|\.{2,})\s*([\p{L}]{2,})/u.exec(value);
     return !rendered||!rendered[2].toLowerCase().startsWith(rendered[1].toLowerCase());
   }
+  // English and Spanish share a script. Check copied speech without rejecting names or a shared "No!".
+  const spanishSpeech=new Set(("qué quién quiénes cómo cuándo dónde adónde cuál cuáles cuánto cuántos porqué porque "+
+    "sí tú él más aquí allí todavía también pero ahora nada nunca muy gracias hola adiós perdón socorro ayuda "+
+    "ayúdame espera vamos vete quiero quieres tengo tienes puedo puedes está estás estoy ellos nosotros "+
+    "ustedes eres sabes necesito cuidado cállate hazlo dime corre").split(" "));
+  function copiedSpanish(source,value){
+    const tokens=source.match(/\p{Script=Latin}+/gu)||[];
+    const original=tokens.map(word=>word.toLowerCase());
+    const words=value.toLowerCase().match(/\p{Script=Latin}+/gu)||[];
+    if(words.some(word=>spanishSpeech.has(word)&&original.includes(word)))return true;
+    if(original.length<2||!FerryDialogue.equivalent(source,value))return false;
+    if(tokens.every(word=>/^(?:\p{Lu}\p{Ll}+|de|del|la)$/u.test(word)))return false;
+    if(new Set(original).size>=3&&/\s+\p{Ll}/u.test(source))return true;
+    return original.some(word=>
+      /^(?:el|los|las|un|una|que|por|con|para|del|al|yo|mi|lo|te|se|le|su|es|hay|ya|eso|bien|son|soy|dijo)$/u.test(word));
+  }
   function usable(value,job,target){
     if(typeof value!=="string"||!value.trim()||value.length>9000||!/\p{L}/u.test(value))return false;
     if(target!=="en"&&target!=="ru")return true;
     if(job.dialogue&&finalQuestion.test(job.text)&&!finalQuestion.test(value))return false;
     if(job.dialogue&&job.from==="ko"&&FerryDialogue.changesKoreanQuestion(job.text,value,target))return false;
+    if(job.dialogue&&job.from==="es"){
+      if(copiedSpanish(job.text,value))return false;
+      if(/[¿?]/u.test(job.text)&&!/[?？]/u.test(value))return false;
+    }
     const targetLetters=scriptLetters(value,target);
     if(targetLetters*2<value.match(/\p{L}/gu).length)return false;
     if(job.from!=="ko")return true;
@@ -126,6 +148,12 @@
       if(foreign)return false;
       const latin=value.match(/\b[A-Za-z][a-z]{3,}\b/g)||[];
       if(target==="ru"&&latin.some(word=>!job.text.includes(word)))return false;
+      if(/지\s*마(?:라|세요|요)?[.!…]*$/u.test(job.text)){
+        const command=value.split(/[?？]/u).at(-1)||value;
+        const prohibits=target==="en"?/\b(?:no|never|not|don['’]t|stop|avoid|stay|keep|back|leave|quit|mustn['’]t)\b/iu:
+          /(?:^|[^\p{L}])(?:не|нет|нельзя|прекрати\p{L}*|перестань\p{L}*|хватит|стой\p{L}*|держи\p{L}*|оставь\p{L}*|прочь|подальше|запрещ\p{L}*)(?!\p{L})/iu;
+        if(!prohibits.test(command))return false;
+      }
     }
     return targetLetters>foreign&&foreign<original;
   }
@@ -144,14 +172,17 @@
     }
     if(batch.length)yield batch;
   }
-  function cloudContext(ordered,index,neighbors,limit){
+  function cloudContext(ordered,index,neighbors,limit,numbered){
     const {from,lettering}=ordered[index];
-    const matching=rows=>rows.filter(row=>row.from===from&&row.lettering===lettering).map(row=>row.rec.text);
+    const matching=(rows,scene=false)=>rows.flatMap((row,i)=>{
+      if(row.from!==from||row.lettering!==lettering)return [];
+      return [scene&&numbered?"["+i+"] "+row.rec.text:row.rec.text];
+    });
     const adjacent=rows=>(rows||[]).filter(row=>row.lang===from&&row.lettering===lettering).map(row=>row.text);
     const offset=lettering?ordered.findIndex(row=>row.lettering):0;
     const start=offset+Math.floor((index-offset)/8)*8,end=start+8;
-    const before=[...adjacent(neighbors?.before),...matching(ordered.slice(Math.max(0,start-2),start))].join("\n");
-    const batch=matching(ordered.slice(start,end)).join("\n");
+    const before=[...adjacent(neighbors?.before),...matching(ordered.slice(Math.max(0,start-(numbered?10:2)),start))].join("\n");
+    const batch=matching(ordered.slice(start,end),true).join("\n");
     const after=[...matching(ordered.slice(end,end+2)),...adjacent(neighbors?.after)].join("\n");
     const separators=Number(Boolean(before))+Number(Boolean(after));
     // Keep the nearest material on each side when the full context does not fit.
@@ -159,7 +190,13 @@
     const room=Math.max(0,limit-current.length-separators);
     const beforeSize=Math.min(before.length,room-Math.min(after.length,Math.ceil(room/2)));
     const afterSize=Math.min(after.length,room-beforeSize);
-    return [beforeSize?before.slice(-beforeSize):"",current,after.slice(0,afterSize)].filter(Boolean).join("\n");
+    const previous=beforeSize?before.slice(-beforeSize):"",following=after.slice(0,afterSize);
+    // Keep unnumbered lookahead out of the list of lines to translate. Some
+    // providers append the next bubble to the last answer in that list.
+    const text=numbered?[previous&&"Previous:\n"+previous,following&&"Next (reference only):\n"+following,
+      "Scene:\n"+current].filter(Boolean).join("\n"):
+      [previous,current,following].filter(Boolean).join("\n");
+    return {text,position:index-start};
   }
   async function translate(page,to,override,progress,confirm,active,options={}){
     const quality=options.quality==="quick"?"quick":"best",deepL=options.engine==="cloud",fallbackOnly=options.engine==="portable";
@@ -179,8 +216,9 @@
         engines.add(rec.translationProvider);return false;
       }
       delete rec.visionTarget;
-      delete rec.aiIssue;delete rec.translationProvider;
+      delete rec.aiIssue;
       if(!speech.has(rec)||!rec.incomplete)return true;
+      delete rec.translationProvider;
       rec.translated=rec.text;rec.translationIssue="Some lettering needs a clearer scan.";
       return false;
     }).map(rec=>{
@@ -197,21 +235,28 @@
     });
     const groups=new Map(),approved=new Set(),jobs=new Map(),links=[];
     for(const [i,e] of ordered.entries()){
-      delete e.rec.edited;delete e.rec.translationIssue;
+      // Completed siblings still supply their original scene positions during a panel retry.
+      if(community&&options.retrying&&e.lettering&&!e.rec.translationIssue&&e.rec.translationProvider===aiName&&
+        usable(e.rec.translated,{text:e.rec.text,from:e.from,dialogue:true,community},to)){
+        engines.add(aiName);continue;
+      }
+      delete e.rec.edited;delete e.rec.translationIssue;delete e.rec.translationProvider;
       if(e.from===to||!/\p{L}/u.test(e.rec.text)){e.rec.translated=e.rec.text;continue;}
       if(!e.from||e.from==="und"){
         if(!cloud){e.rec.translated=e.rec.text;e.rec.translationIssue="Source language uncertain.";continue;}
         e.from="";
       }
-      const nearby=cloud?cloudContext(ordered,i,options.neighbors,ai?1600:3500):"";
+      const {text:nearby,position}=cloud?cloudContext(ordered,i,options.neighbors,ai?1600:3500,community):{text:""};
       const context=community&&e.lettering?[options.chapter,nearby].filter(Boolean).join("\n"):nearby;
       const group=JSON.stringify([e.from,context,e.lettering]);
       if(!groups.has(group))groups.set(group,[]);
       const refs=e.parts.map(text=>{
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
-        const key=cloud?JSON.stringify(["pf29",community?"horde-v1":ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
-        if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
+        // Identical lines in the same scene can have different speakers or referents.
+        const key=community?JSON.stringify(["pf29","horde-v2",dialogue,e.from,to,context,position,text]):
+          cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
+        if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,position,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
       });links.push([e.rec,refs]);
     }
@@ -250,12 +295,17 @@
           const controller=new AbortController();
           communityRequest=controller;
           try{
-            // A malformed or incomplete reply gets one smaller request just for the missing keys.
-            for(const revision of [false,true]){
-              for(const batch of cloudBatches(pendingJobs(),true,true,revision?3:8)){
+            // Retry missing keys in smaller sets. Limit the final pass to
+            // isolated failures instead of fanning out a failed whole batch.
+            for(const limit of [8,3,1]){
+              const missing=pendingJobs();
+              if(!missing.length||limit===1&&missing.length>3)break;
+              const revision=limit<8;
+              for(const batch of cloudBatches(missing,true,true,limit)){
                 check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);
-                const request={from,to,context,texts:batch.map(j=>j.text),revision};
-                const result=await FerryHorde.translate(request,controller.signal);
+                const request={from,to,context,texts:batch.map(j=>j.text),positions:batch.map(j=>j.position),revision,finalPass:limit===1};
+                const result=await FerryHorde.translate(request,controller.signal,seconds=>
+                  progress("AI Horde is busy · retrying in "+seconds+"s",done,entries.length));
                 check();await accept(batch,result.texts,aiName,"key");
               }
             }

@@ -393,7 +393,7 @@ webContext.fetch=async(url,request)=>{
   }
   assert.equal(lines[0],"왜?");
   callsToHorde++;
-  if(callsToHorde>1)return {ok:false,status:429,headers:{get:()=>"5"}};
+  if(callsToHorde===2||callsToHorde>=4)return {ok:false,status:429,headers:{get:()=>"5"}};
   return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:'{"0":"Почему?"}'}}]})};
 };
 vm.runInContext(fs.readFileSync(new URL("horde.js",root),"utf8"),webContext);
@@ -414,7 +414,27 @@ for(let i=0;i<2;i++){
   assert.equal(answer.items[0].regions[0].translated,"Почему?");
 }
 assert.equal(callsToHorde,1);
+const delays=[];
+let clock=Date.now();
+webContext.Date=class extends Date {static now(){return clock;}};
+webContext.setTimeout=(callback,delay)=>{
+  if(delay===105000)return setTimeout(callback,delay);
+  delays.push(delay);
+  return setTimeout(()=>{clock+=delay;callback();},0);
+};
+const afterThrottle=await askHorde("Chapter one, temporary queue");
+assert.equal(afterThrottle.items[0].regions[0].translated,"Почему?");
+assert.equal(callsToHorde,3);
 const queued=await askHorde("Chapter one, another speaker");
 assert.equal(queued.items[0].regions[0].translated,"왜?");
 assert.match(queued.items[0].translationIssue||queued.items[0].regions[0].translationIssue,/busy/);
+await askHorde("Chapter one, queue still busy");
+assert.equal(callsToHorde,5,"A second throttle must suppress further requests during the cooldown.");
+assert.deepEqual(delays,[5000,5000]);
+const controller=new AbortController();
+clock+=5000;
+const interrupted=vm.runInContext("FerryHorde",webContext).translate({from:"ko",to:"ru",texts:["왜?"],context:"Chapter one"},controller.signal,
+  ()=>setTimeout(()=>controller.abort(),0));
+await assert.rejects(interrupted,/Paused/);
+assert.equal(callsToHorde,6,"Pause cancels the queued retry.");
 console.log("Guest AI Horde translation uses chapter context, isolated caching and online-only retries.");

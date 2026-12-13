@@ -1,6 +1,6 @@
 /* Find groups of glyphs surrounded by uniform light or dark backgrounds before asking OCR to read them. */
 const FerryPanels = (() => {
-  function spots(pixels, width, height, inverted=false, short=false) {
+  function spots(pixels, width, height, inverted=false, short=false, allowBrief=short) {
     if (width < 36 || height < 25) return [];
     const stride = width + 1;
     const paper = new Uint32Array(stride * (height + 1));
@@ -85,7 +85,7 @@ const FerryPanels = (() => {
       if (next) add(next);
     }
     function add(line) {
-      if (line.letters >= (short?2:3) && line.r - line.l >= Math.max(18, line.unit * (short?1.15:1.65))) lines.push(line);
+      if (line.letters >= (allowBrief?2:3) && line.r - line.l >= Math.max(18, line.unit * (allowBrief?1.15:1.65))) lines.push(line);
     }
     if (short) {
       // Hangul syllables and trailing punctuation may occupy different component rows.
@@ -120,7 +120,7 @@ const FerryPanels = (() => {
     const outside = groups.filter(a => !groups.some(b => a !== b && b.letters > a.letters &&
       a.l >= b.l-2 && a.r <= b.r+2 && a.t >= b.t-2 && a.b <= b.b+b.unit*.2));
     return outside
-      .filter(g => g.letters >= (short?2:4) && (g.lines.length > 1 || g.r - g.l >= g.unit * (short?1.3:2.4)))
+      .filter(g => g.letters >= (allowBrief?2:4) && (g.lines.length > 1 || g.r - g.l >= g.unit * (allowBrief?1.3:2.4)))
       .sort((a,b) => b.letters - a.letters).slice(0,14)
       .sort((a,b) => a.t-b.t || a.l-b.l).map(g => {
         const pad = Math.max(5, Math.round(g.unit * (g.soft?.55:.24)));
@@ -133,6 +133,31 @@ const FerryPanels = (() => {
         return {rect:[l,t,r-l,b-t],rows:lines.length,lines,letters:g.letters,inverted,soft:g.soft,
           clearMargin:surround>=border*.85};
       });
+  }
+
+  function latinSpots(pixels, width, height) {
+    // Keep the normal contrast threshold for dark ink, even for two-letter replies.
+    const candidates = [
+      ...spots(pixels, width, height, false, false, true),
+      ...spots(pixels, width, height, true, true)
+    ].filter(s => s.clearMargin || !s.inverted && s.letters >= 4);
+    for (const spot of candidates) {
+      if (!spot.clearMargin || spot.rows !== 1) continue;
+      const [x,y,w,h] = spot.lines[0];
+      // The leading dots in “…¿” can form their own baseline. Keep them out of the word crop.
+      const dots = candidates.find(s => {
+        const [a,b,c,d] = s.lines[0];
+        return s.clearMargin && s.letters === 3 && s.rows === 1 && s.inverted === spot.inverted &&
+          d < h*.24 && c < 1.2*h && c > 3*d && b >= y+h*.48 && b+d <= y+h && a+c <= x && x-a-c < h*.35;
+      });
+      if (dots) spot.ellipsisLeft = dots.lines[0][0];
+      // Preserve inverted punctuation and detached accents in single-line balloons.
+      const pad = Math.round(.75*h), gap = Math.round(.2*h);
+      const left = dots ? dots.lines[0][0]+dots.lines[0][2]+1 : Math.max(0, x-pad);
+      const top = Math.max(0, y-gap);
+      spot.rect = [left, top, Math.min(width, x+w+pad)-left, Math.min(height, y+h+gap)-top];
+    }
+    return candidates;
   }
 
   function sheet(pixels, width, height, regions, crop) {
@@ -199,5 +224,46 @@ const FerryPanels = (() => {
     });
   }
 
-  return {spots,sheet,locate,missingLines};
+  // Isolate the white cores of outlined lettering. Use the same evidence
+  // for reading the text and for removing it from the surrounding artwork.
+  function outlinedStrokes(data,w,h,[x,y,width,height],onPaper=false){
+    const mask=new Uint8Array(w*h),light=[];
+    for(let row=Math.max(0,Math.floor(y));row<Math.min(h,y+height);row++){
+      for(let col=Math.max(0,Math.floor(x));col<Math.min(w,x+width);col++){
+        const i=row*w+col,p=i*4;
+        if(Math.min(data[p],data[p+1],data[p+2])>185)mask[i]=1;
+      }
+    }
+    const queue=[],steps=[1,-1,w,-w];
+    let left=w,right=0,top=h,bottom=0,strokes=0;
+    for(let i=0;i<mask.length;i++){
+      if(mask[i]!==1)continue;
+      queue.length=0;queue.push(i);mask[i]=2;
+      let edge=0,dark=0,clipped=false;
+      for(let j=0;j<queue.length;j++){
+        const pos=queue[j],col=pos%w,row=Math.floor(pos/w);
+        if(col<=x+1||col>=x+width-2||row<=y+1||row>=y+height-2)clipped=true;
+        if(col<2||row<2||col>=w-2||row>=h-2){edge+=4;continue;}
+        for(const shift of steps){
+          const next=pos+shift;
+          if(mask[next]===1){mask[next]=2;queue.push(next);}
+          if(mask[next])continue;
+          edge++;
+          const p=(next+shift)*4;
+          if(Math.max(data[p],data[p+1],data[p+2])<60)dark++;
+        }
+      }
+      if(onPaper&&clipped||queue.length<8||queue.length>6000||dark<=edge*(onPaper?.60:.65))continue;
+      strokes++;
+      for(const pos of queue){
+        left=Math.min(left,pos%w);right=Math.max(right,pos%w);
+        top=Math.min(top,Math.floor(pos/w));bottom=Math.max(bottom,Math.floor(pos/w));
+        light.push(pos);
+      }
+    }
+    if(onPaper&&(strokes<4||right-left<width*.72))return null;
+    if(strokes<2||right-left<width*.55||light.length<w*h*.02||light.length>w*h*.25)return null;
+    return {light,mask,left,top,right,bottom};
+  }
+  return {spots,latinSpots,sheet,locate,missingLines,outlinedStrokes};
 })();

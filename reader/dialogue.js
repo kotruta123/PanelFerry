@@ -8,7 +8,10 @@ const FerryDialogue=(()=>{
   function clean(s,lang){
     let result=normalize(s).replace(/(?:\.(?: *\.)* *)?…+(?: *\.)*|\.(?: *\.){2,}/gu,"…")
       .replace(/\s*([,.!?:;…])/gu,"$1").replace(/…(?=[\p{L}¡¿])/gu,"… ");
+    if(lang==="en")result=result.replace(/^\|(?=\s+(?:am|was|do|did|have|had|can|will|would|should|could)(?:n['’]t)?\b)/iu,"I");
     if(lang==="es"){
+      // In an isolated question the pronoun needs the accent that a tight crop can lose.
+      if(/^¿(?:el|tu)\?$/iu.test(result))result=result.replace(/[eu]/iu,c=>c+"\u0301").normalize("NFC");
       result=result.replace(/(^|[ …])i(?=[A-ZÑÁÉÍÓÚÜ]{2,}\b)/gu,"$1¡");
       result=result.replace(/\b([A-ZÑ]{2,3})…\s*([A-ZÑ]{2,3})(?=\s+\p{L})/gu,(all,a,b)=>{
         if(a.length!==b.length||spanishShort.has(a.toLowerCase())||!spanishShort.has(b.toLowerCase()))return all;
@@ -24,6 +27,17 @@ const FerryDialogue=(()=>{
         .replace(/([있없])\s+는(?=[가-힣\s]|$)/gu,"$1는")
         .replace(/([가-힣][.!?])(?=[가-힣])/gu,"$1 ");
       result=result.replace(/^바로나(?=[,，])/u,"바로 나");
+      // Restore boundaries lost in tightly set dialogue. A subject marker
+      // joined to an adverb can cause the speaker and the subject to swap.
+      result=result.replace(/([가-힣][이가])(?=혼자서|그렇게|이제야|어째서)/gu,"$1 ")
+        .replace(/(너희들|우리들|저희들)(?=[가-힣])(?![을의이도은에])/gu,"$1 ")
+        .replace(/([가-힣][을를])(?=줄\s*수|나누어|구원해|잃고|잡아)/gu,"$1 ")
+        .replace(/([가-힣])수없(?=[다면어는고지])/gu,"$1 수 없")
+        .replace(/([가-힣]야)(?=안\s*돼)/gu,"$1 ")
+        .replace(/(^|\s)([이그저])(?=아이[가를의는]|사람[이를의은])/gu,"$1$2 ")
+        .replace(/([가-힣][아어])\s*뒤야(?=\s*[하해])/gu,"$1 둬야")
+        .replace(/^윗들\s+(?=하[는고])/u,"뭣들 ")
+        .replace(/옮아매(?=[려는고지])/gu,"옭아매");
       result=result.replace(/\s*([(（]\p{Script=Han}+[)）])\s*(?=[가-힣])/gu,"$1")
         .replace(/^([가-힣 ]+)\s*[(（](\p{Script=Han}+)[)）]$/u,(all,reading,han)=>{
           const joined=reading.replaceAll(" ","");
@@ -49,10 +63,14 @@ const FerryDialogue=(()=>{
     const letters=value.match(/\p{L}/gu)||[];
     if(!letters.length)return false;
     if(letters.length<4&&!east.test(value)){
+      if(confidence>=(cropped?.69:.88)&&/^(?:¿[A-ZÑÁÉÍÓÚÜ]{1,3}\?|¡[A-ZÑÁÉÍÓÚÜ]{1,3}!)$/iu.test(value))return true;
+      if(/^(?:ven|voy|ve|tío|tía|él|run)$/u.test(key(value)))return confidence>=(cropped?.86:.91);
       return shortWords.has(key(value))&&confidence>=(cropped?.66:.84);
     }
     if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
       (/[!?？！]/u.test(value)||cropped&&/\p{Script=Hangul}/u.test(value));
+    // Lengthened cries can be the entire text of a speech balloon.
+    if(cropped&&confidence>=.9&&/^[가-힣][~～…]*([가-힣])\1{2,11}[!?.~～…]+$/u.test(value))return true;
     if(/(\p{L})\1{5}/iu.test(value))return false;
     const words=value.match(/[\p{L}\p{N}]+/gu)||[];
     const unique=new Set(letters.map(x=>x.toLowerCase())).size;
@@ -88,7 +106,8 @@ const FerryDialogue=(()=>{
     const letterHeight=Math.max(A[3],B[3])*height;
     const sameLanguage=a.lang===b.lang||a.lang==="und"||b.lang==="und";
     const sameCrop=typeof a.group==="string"&&a.group.startsWith("crop")&&a.group===b.group;
-    if(!sameLanguage||gap<-.34*letterHeight||gap>Math.min(64,letterHeight*(sameCrop?.98:.72)))return -1;
+    const overlapLimit=sameCrop&&a.group==="crop-paddle"?.43:.34;
+    if(!sameLanguage||gap<-overlapLimit*letterHeight||gap>Math.min(64,letterHeight*(sameCrop?.98:.72)))return -1;
     const overlap=dx/Math.min(A[2],B[2]);
     if(overlap<(sameCrop?.28:.58)||Math.min(A[3],B[3])<Math.max(A[3],B[3])*.45)return -1;
     const center=Math.abs(A[0]+A[2]/2-B[0]-B[2]/2)/Math.max(A[2],B[2]);
@@ -105,7 +124,10 @@ const FerryDialogue=(()=>{
     if(!top.some(row=>/\b[a-z0-9-]+\s*\.\s*(?:com|net|org|club)\b/i.test(row.text)))return 0;
     return promotion(top.map(row=>row.text).join(" "))?Math.max(...top.map(row=>row.box[1]+row.box[3])):0;
   }
-  function equivalent(a,b){return !!key(a)&&key(a)===key(b);}
+  function equivalent(a,b,lettering=false){
+    if(lettering&&/[¡¿]/u.test(a)!==/[¡¿]/u.test(b))return false;
+    return !!key(a)&&key(a)===key(b);
+  }
   function changesKoreanQuestion(source,translated,target){
     const question=(normalize(source).match(/[^!?！？。]+[?？]/gu)||[]).at(0);
     if(!question)return false;
@@ -129,12 +151,17 @@ const FerryDialogue=(()=>{
     }
     return false;
   }
+  function spanishPanel(rows){
+    return rows.some(r=>r.confidence>=.83&&/[¿¡]\p{Script=Latin}/u.test(r.text));
+  }
   function finish(rows,width,height,detect,hint="",force=""){
+    // An English site can host Spanish pages. Keep continuations in the opening line's language.
+    const spanish=!force&&(!hint||hint==="und"||hint==="en")&&spanishPanel(rows);
     const dedup=[];
     for(const row of rows){
       const text=normalize(row.text);
       if(!validBox(row.box)||!text||text.length>900||row.box[2]*width<7||row.box[3]*height<6)continue;
-      const lang=force||detect(text,row.lang||hint);
+      const lang=force||detect(text,spanish?"es":row.lang||hint);
       if(!row.paddleFragment&&!sensible(text,row.confidence,!!row.cropped)&&(!(row.cropped||row.group!==undefined)||
           (text.match(/\p{L}/gu)||[]).length<2||row.confidence<.42)) continue;
       const prior=dedup.find(x=>coverage(x.box,row.box)>.62&&
@@ -176,6 +203,7 @@ const FerryDialogue=(()=>{
       if(!sensible(text,confidence,cropped)||promotion(text)||/^(?:https?:\/\/|www\.)?[^\s]+\.(?:com|net|org|io)(?:\/\S*)?$/i.test(text)||
         /^read (?:manga|manhwa|webtoons?) (?:online|on).{0,50}(?:free|english)$/i.test(text))continue;
       results.push({text,lang,confidence,box,ink:lines.map(r=>r.box),cropped,
+        ...(lines.length===1&&lines[0].outlined?{outlined:true}:{}),
         ...(lang==="ko"&&lines.length>1?{sourceLines:lines.map(r=>clean(r.text,lang))}:{})});
     }
     return results.slice(0,120);
@@ -219,5 +247,5 @@ const FerryDialogue=(()=>{
   function visible(region){
     return !!region&&!!normalize(region.text)&&(region.edited||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,finish,visible,promotion,promotionHeader,equivalent,translationUnits,changesKoreanQuestion};
+  return {coverage,normalize,clean,sensible,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,translationUnits,changesKoreanQuestion};
 })();

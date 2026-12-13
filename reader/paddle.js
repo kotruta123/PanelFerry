@@ -58,6 +58,9 @@ const FerryPaddle=(()=>{
     let rescan=false;
     for(const row of rows){
       const [x,y,w,h]=row.box;
+      // At high magnification the circles in a groan can be read as
+      // punctuation alone. Check the other scale before discarding them.
+      if(/^[•·ㅇoO0.]{2,}$/u.test(row.text)&&row.confidence<.65&&w*width>h*height*1.6)rescan=true;
       // A low row of dots is often decoded as a string of zeroes.
       if(/^[oO0.·…]{3,}$/u.test(row.text)){
         const line=accepted.at(-1);
@@ -73,18 +76,23 @@ const FerryPaddle=(()=>{
       // Outlined, one-syllable reactions can initially look like a digit and punctuation.
       if(letters<=1&&row.confidence<.90&&/[!?？！]/u.test(row.text)&&
           h*height<=width*.13&&w*width<=h*height*3)rescan=true;
-      if(!letters||h*height>width*.22||w*width<.72*h*height)continue;
-      if(h*height>width*.13&&/^([가-힣])\1+$/u.test(row.text))continue;
+      const emphasis=letters>=2&&/[!?？！]/u.test(row.text);
+      if(emphasis&&row.confidence<.82)rescan=true;
+      if(!letters||h*height>width*(emphasis?.26:.22)||w*width<.72*h*height)continue;
+      if(h*height>width*.13&&row.confidence<.94&&/^([가-힣])\1+$/u.test(row.text))continue;
       if(row.confidence<.60){
         // Isolated oversized effects next to a bubble are not another horizontal dialogue line.
-        if(letters>=2&&(h*height<width*.12||w*width>h*height*1.7))uncertain.push(row.box);
+        if(letters>=2&&h*height>=width*.10&&row.confidence<.45&&!emphasis)rescan=true;
+        else if(letters>=2&&(h*height<width*.12||w*width>h*height*1.7))uncertain.push(row.box);
         continue;
       }
       // Separate words on a baseline can arrive in detection order, right to left.
       const neighbor=accepted.find(line=>{
         const [l,t,a,b]=line.box;
         const gap=Math.max(l-x-w,x-l-a)*width;
-        return gap>=-2&&gap<Math.min(h,b)*height*.7&&Math.abs(t+b/2-y-h/2)<Math.min(h,b)*.35;
+        const unit=Math.min(h,b);
+        const repeated=letters===1&&row.text===line.text&&Math.min(row.confidence,line.confidence)>.9;
+        return gap>=(repeated?-.4*unit*height:-2)&&gap<unit*height*.7&&Math.abs(t+b/2-y-h/2)<unit*.35;
       });
       if(neighbor){
         const [l,t,a,b]=neighbor.box;
@@ -92,7 +100,7 @@ const FerryPaddle=(()=>{
         neighbor.box=[Math.min(l,x),Math.min(y,t),Math.max(x+w,l+a)-Math.min(l,x),Math.max(t+b,y+h)-Math.min(y,t)];
         neighbor.confidence=(neighbor.confidence+row.confidence)/2;
       }else accepted.push({...row,box:row.box.slice(),cropped:true,lang:"ko",
-        paddleFragment:letters===1&&row.confidence>=.85,group:"crop-paddle"});
+        paddleFragment:letters===1&&row.confidence>=(row.text.endsWith("…")?.78:.85),group:"crop-paddle"});
     }
     const result=FerryDialogue.finish(accepted,width,height,()=>"ko","ko");
     // Keep an artist's signature with the contact details immediately below it.

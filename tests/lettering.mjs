@@ -13,6 +13,38 @@ const art=vm.runInContext("FerryLettering",env);
 const dialog=vm.runInContext("FerryDialogue",env);
 vm.runInContext(fs.readFileSync(new URL("paddle.js",reader),"utf8"),env);
 const paddle=vm.runInContext("FerryPaddle",env);
+const scanWorker=vm.createContext({
+  URL,self:{location:{href:"https://fixture.invalid/paddle-worker.js"}},importScripts(){},
+  ort:{env:{wasm:{}},InferenceSession:{create:async()=>({})}},
+  fetch:async()=>({text:async()=>""}),FerryPanels:vm.runInContext("FerryPanels",env)
+});
+vm.runInContext(fs.readFileSync(new URL("paddle-worker.js",reader),"utf8"),scanWorker);
+const joined=scanWorker.baselines([[383,1515,193,80],[303,1516,120,76],[138,1515,180,80],[298,1452,119,82]]);
+assert.deepEqual(Array.from(joined,b=>[...b]),[[138,1515,438,80],[298,1452,119,82]]);
+// The detector sees the middle of a reaction, missing the first syllable and dots.
+for(const paper of [0,255]){
+  const sample=new Uint8ClampedArray(300*120*4).fill(paper);
+  for(let i=3;i<sample.length;i+=4)sample[i]=255;
+  const stroke=(x,y,w,h)=>{
+    for(let b=y;b<y+h;b++)for(let a=x;a<x+w;a++){
+      const p=(b*300+a)*4;
+      sample.fill(255-paper,p,p+3);
+    }
+  };
+  for(const x of [70,115]){
+    stroke(x,44,20,4);stroke(x,45,4,21);stroke(x,62,20,4);
+    for(let i=0;i<3;i++)stroke(x+23+i*7,62,4,4);
+  }
+  stroke(160,20,3,80);
+  const print=scanWorker.printBounds(sample,300,120,112,39,29,32);
+  assert.ok(print.box[0]<70&&print.box[0]+print.box[2]>=156&&print.box[0]+print.box[2]<160);
+  assert.equal(scanWorker.restorePauses("으으",print),"으… 으…");
+  sample.fill(paper);
+  for(let i=3;i<sample.length;i+=4)sample[i]=255;
+  for(let row=0;row<5;row++)for(let col=0;col<4;col++)stroke(80+col*20,10+row*21,14,15);
+  const recovered=scanWorker.completeGroups([[112,91,46,22]],sample,300,120);
+  assert.equal(recovered.length,5,"One detected word anchors the full group of clear lines.");
+}
 const shadedRows=paddle.regions([
   {text:"없어",confidence:.95,box:[.18,.43,.17,.036]},
   {text:"아무것도",confidence:.99,box:[.16,.46,.217,.036]},
@@ -20,6 +52,10 @@ const shadedRows=paddle.regions([
   {text:"왜?",confidence:.99,box:[.73,.65,.08,.031]}
 ],690,1600);
 assert.deepEqual(Array.from(shadedRows,r=>r.text),["없어 아무것도…","왜?"]);
+const dotsOnly=[{text:"••",confidence:.31,box:[.34,.63,.08,.01]}];
+assert.ok(paddle.regions(dotsOnly,690,1600).rescan);
+const reaction={text:"으… 으으… 으…",confidence:.92,box:[.22,.62,.40,.03]};
+assert.equal(paddle.regions(paddle.reconcile(dotsOnly,[reaction]),690,1600)[0].text,reaction.text);
 assert.equal(dialog.clean("15)세 이상 감상을 권장합니다","ko"),"15세 이상 감상을 권장합니다");
 assert.equal(dialog.clean("15) 다음 장","ko"),"15) 다음 장");
 assert.equal(dialog.clean("집 에서 기다릴 테니 까.문 앞에 있 는 꽃","ko"),"집에서 기다릴 테니까. 문 앞에 있는 꽃");
@@ -83,6 +119,17 @@ assert.deepEqual([...cleaned.rgba.slice((37*W+84)*4,(37*W+84)*4+4)],[37,6,6,255]
 assert.equal(cleaned.rgba[(37*W+106)*4+3],0,"Leave distant pixels transparent.");
 for(const text of ["q","4","On","of","rrrrrr"])assert.equal(dialog.sensible(text,0.98,false),false);
 assert.equal(dialog.sensible("Yes!",.93,false),true);
+for(const text of ["¡Ven!","Voy","¿Y?","¿Él?","Tío","Ve","RUN!"])assert.ok(dialog.sensible(text,.95,true),text);
+assert.equal(dialog.sensible("Ve",.58,true),false);
+assert.equal(dialog.clean("| DON'T KNOW.","en"),"I DON'T KNOW.");
+assert.equal(dialog.clean("¿El?","es"),"¿Él?");
+assert.equal(dialog.clean("¿Tu hermana?","es"),"¿Tu hermana?");
+assert.ok(dialog.equivalent("¡NO!","No!"));
+assert.ok(!dialog.equivalent("¡NO!","No!",true),"The lettering must also replace inverted punctuation.");
+assert.ok(dialog.sensible("부~우우우우~",.98,true));
+assert.ok(!dialog.sensible("부~우우우우~",.58,true));
+assert.equal(dialog.clean("이아이가혼자서 할수없다면","ko"),"이 아이가 혼자서 할 수 없다면");
+assert.equal(dialog.clean("목숨을줄수없다면","ko"),"목숨을 줄 수 없다면");
 assert.equal(dialog.clean("네 개 아닙니까기","ko"),"네 개 아닙니까?");
 assert.equal(dialog.clean("무 당 산 (武當山)","ko"),"무당산 (武當山)");
 const rows=[
@@ -115,6 +162,14 @@ function mark(left,top,w,h){
     artwork.fill(20,(y*width+x)*4,(y*width+x)*4+3);
   }
 }
+// Two short replies, one on white paper and one with reversed ink.
+mark(25,40,13,20);mark(44,40,13,20);
+mark(90,0,90,100);
+for(let y=40;y<60;y++)for(const x of [115,134])artwork.fill(255,(y*width+x)*4,(y*width+x+13)*4);
+const replies=panels.latinSpots(artwork,width,height);
+assert.deepEqual(Array.from(replies,s=>s.inverted),[false,true]);
+assert.ok(replies.every(s=>s.rect[0]<s.lines[0][0]-10),"Preserve room for leading punctuation.");
+artwork.fill(255);
 for(const [x,y,w,h] of [[86,61,19,23],[125,62,20,24],[150,61,19,25],[174,79,5,5],[183,79,5,5],[192,79,5,5],
   [98,97,19,24],[123,97,18,25],[164,98,9,17],[165,117,5,5],[144,116,4,4],[151,116,4,4],[158,116,4,4]]){
   mark(x,y,w,h);
@@ -158,8 +213,8 @@ assert.equal(dialog.changesKoreanQuestion("몇 분만 기다려 주시겠어요?
 
 env.document={createElement(){return {getContext(){return {
   drawImage(_,x,y,w,h){this.area=[x,y,w,h];},
-  getImageData(){
-    const [x,y,w,h]=this.area,data=new Uint8ClampedArray(w*h*4);
+  getImageData(...rect){
+    const [x,y,w,h]=this.area||rect,data=new Uint8ClampedArray(w*h*4);
     for(let row=0;row<h;row++){
       const start=((y+row)*width+x)*4;
       data.set(artwork.subarray(start,start+w*4),row*w*4);
@@ -206,6 +261,50 @@ for(const paper of [238,42]){
   }
   assert.equal(layer.rgba[offset(210,197)+3],0,"The repair stops before the curved border.");
 }
+// A narrow point of a jagged balloon overlaps the left edge of an OCR box.
+// The right margin is clear. A real band of shading reaches both margins.
+for(const paper of [245,10]){
+  const ink=255-paper,shade=paper>128?210:42;
+  for(let y=150;y<350;y++)for(let x=240;x<500;x++){
+    const rim=x<=306&&y>=224&&y<=229;
+    const glyph=x>=315&&x<=425&&x%16<5&&y>=220&&y<280;
+    const tone=rim||glyph?ink:y===242?shade:paper;
+    artwork.set([tone,tone,tone,255],(y*width+x)*4);
+  }
+  const box=relative([300,210,140,80]);
+  const region={...korean[0],paddle:true,box,ink:[box]};
+  const frame=art.printedSeam(env.document.createElement("canvas").getContext("2d"),width,height,region);
+  assert.ok(frame,"A one-sided border sample does not block the joined balloon.");
+  assert.deepEqual([...frame.paper[226-frame.top]],[paper,paper,paper]);
+  assert.deepEqual([...frame.paper[242-frame.top]],[shade,shade,shade]);
+  assert.ok(frame.inset[226-frame.top]>306-frame.left);
+  const layer=art.inspect(img,region,[region]);
+  assert.ok(layer);
+  const left=Math.round(layer.box[0]*width),top=Math.round(layer.box[1]*height);
+  const at=x=>((226-top)*layer.w+x-left)*4;
+  assert.equal(layer.rgba[at(306)+3],0,"The rim inside the padded box remains transparent.");
+  assert.deepEqual([...layer.rgba.slice(at(320),at(320)+4)],[paper,paper,paper,255],
+    "The repair uses the intact side of the balloon without streaking across the lettering.");
+  for(let x=307;x<368;x++)artwork.set([ink,ink,ink,255],(226*width+x)*4);
+  const touching={...region};
+  assert.equal(art.inspect(img,touching,[touching]),null,"A rim crossing the words prevents partial erasure.");
+}
+// A bright strand of rain runs through the gap between outlined letters.
+for(let y=150;y<350;y++)for(let x=240;x<500;x++){
+  const shade=70+Math.floor((x-240)/5);
+  const dx=Math.abs(x-(x<370?320:420));
+  const outlined=dx<9&&y>=216&&y<274,core=dx<6&&y>=219&&y<271;
+  const tone=core||x===370?255:outlined?0:shade;
+  artwork.set([tone,tone,tone,255],(y*width+x)*4);
+}
+const rainBox=relative([300,210,140,80]);
+const caption={...korean[0],paddle:true,box:rainBox,ink:[rainBox]};
+const overRain=art.inspect(img,caption,[caption]);
+assert.ok(overRain);
+const rainOffset=x=>((245-Math.round(overRain.box[1]*height))*overRain.w+x-Math.round(overRain.box[0]*width))*4;
+assert.equal(overRain.rgba[rainOffset(320)+3],255);
+assert.equal(overRain.rgba[rainOffset(328)+3],255,"The black outline is covered along with the white core.");
+assert.equal(overRain.rgba[rainOffset(370)+3],0,"An unoutlined bright stroke between letters survives the repair.");
 artwork.set(updated);
 
 const sourceBlob=new Blob([artwork]);
@@ -246,6 +345,14 @@ scanEnv.window=scanEnv;
 for(const name of ["raster","panels","dialogue","hangul","linguistics"]){
   vm.runInContext(fs.readFileSync(new URL(name+".js",reader),"utf8"),scanEnv);
 }
+const detect=scanEnv.FerryLanguage.detect;
+assert.equal(detect("Se lo di.","es"),"es");
+for(const text of ["Gracias","Por favor","Te quiero"])assert.equal(detect(text,"en"),"es");
+const spanish=dialog.finish([
+  {...rows[0],text:"¿DÓNDE ESTÁ",group:"crop0:1"},
+  {...rows[1],text:"MI HERMANA?",group:"crop0:1"}
+],700,1000,detect,"en");
+assert.deepEqual(Array.from(spanish,r=>[r.lang,r.text]),[["es","¿DÓNDE ESTÁ MI HERMANA?"]]);
 const device={nativeOCR:true,call:async()=>{
   nativeCalls++;
   return {lines:nativeCalls===1?[{text:"왔어…?",confidence:.92,lang:"ko",box:boxes[1]}]:[]};

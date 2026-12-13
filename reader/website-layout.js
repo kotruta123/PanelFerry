@@ -33,7 +33,7 @@ const FerryLayout=(()=>{
     const result=item.type==="text"?item.translated||source:"";
     const regions=item.type==="image"?FerryLettering.panelRegions(view.doc.items,i):[];
     const rows=item.promotion?[]:regions.flatMap((r,line)=>
-      FerryDialogue.visible(r)&&r.translated?.trim()&&!FerryDialogue.equivalent(r.translated,r.text)?[{line,region:r}]:[]);
+      FerryDialogue.visible(r)&&r.translated?.trim()&&!FerryDialogue.equivalent(r.translated,r.text,true)?[{line,region:r}]:[]);
     const fingerprint=JSON.stringify([key,result,regions.map(r=>
       [r.box,r.ink,r.confidence,r.text,r.translated,r.cropped,r.incomplete,r.edited,r.uncertainBox,r.seam?.mask])]);
     const previous=view.planned.get(i);

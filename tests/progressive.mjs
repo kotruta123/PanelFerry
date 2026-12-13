@@ -115,3 +115,127 @@ assert.equal(localChapter.status().ready,2);
 assert.equal(localChapter.doc.items[1].regions[0].translated,"T Recovered dialogue");
 assert.equal(scanAttempts,2);
 console.log("Switching a resumed chapter to Automatic clears AI failures, retries failed images and preserves successful recognition.");
+
+const historyBatches=[];
+const longLine=i=>"Diálogo "+i+" con contexto ".repeat(8);
+env.FerryLanguage.describe=()=>({...doc,title:"Hacia Arin",lang:"es",comic:true,
+  items:Array.from({length:18},(_,i)=>({type:"image",ocr:"ready",regions:[{lang:"es",text:longLine(i)}]}))
+});
+let retrying=false;
+env.FerryDevice.translate=async(d,to,o,p,c,a,settings)=>{
+  historyBatches.push({settings,lines:d.items.map(it=>it.regions[0].text)});
+  const result=await translate(d);
+  for(const item of result.items){
+    const region=item.regions[0];
+    region.translationIssue=!retrying&&[longLine(3),longLine(11)].includes(region.text)?"Retry":"";
+  }
+  return result;
+};
+let finishPass;
+const firstPass=new Promise(resolve=>finishPass=resolve);
+const story=await FerryFlow.create({}, {}, {finished:()=>finishPass()});
+story.select("en","",{engine:"horde"});
+await firstPass;
+assert.equal(story.status().partial,2);
+const history=historyBatches.at(-1).settings.chapter;
+assert.ok(history.length<=1050);
+assert.ok(history.startsWith("Hacia Arin → Title\n"));
+assert.ok(history.endsWith(longLine(15)+" → T "+longLine(15)),"The most recent bilingual pair is complete.");
+assert.ok(!history.includes(longLine(11)),"A failed translation cannot become chapter memory.");
+retrying=true;
+const secondPass=new Promise(resolve=>finishPass=resolve);
+story.retryRemaining();
+await secondPass;
+assert.equal(story.status().partial,0);
+const retries=historyBatches.slice(-2);
+assert.deepEqual(retries.map(batch=>[...batch.lines]),[[longLine(3)],[longLine(11)]]);
+assert.ok(retries.every(batch=>batch.settings.retrying));
+assert.equal(retries[0].settings.neighbors.after[0].text,longLine(4));
+assert.equal(retries[1].settings.neighbors.before.at(-1).text,longLine(10));
+console.log("Chapter memory keeps the latest complete exchanges and retries isolated scenes with their own neighbors.");
+
+// A one-syllable object can recur with a different particle after a scene change.
+const koreanLines=Array.from({length:18},(_,i)=>"잠시 기다려 "+i);
+koreanLines[2]="눈만 보고 알았어.";
+koreanLines[16]="그의 눈을?";
+env.FerryLanguage.describe=()=>({...doc,title:"산책",lang:"ko",comic:true,
+  items:koreanLines.map(text=>({type:"image",ocr:"ready",regions:[{lang:"ko",text}]}))
+});
+const koreanPass=new Promise(resolve=>finishPass=resolve);
+const koreanStory=await FerryFlow.create({}, {}, {finished:finishPass});
+koreanStory.select("en","",{engine:"horde"});
+await koreanPass;
+const laterScene=historyBatches.find(batch=>batch.lines.includes(koreanLines[16]));
+assert.ok(laterScene.settings.chapter.includes(koreanLines[2]+" → T "+koreanLines[2]));
+
+env.window=env;
+env.AbortController=AbortController;
+env.FerryLanguage.detect=()=>"es";
+for(const name of ["model-data","horde","device"]){
+  vm.runInContext(fs.readFileSync(new URL("../reader/"+name+".js",import.meta.url),"utf8"),env);
+}
+const spanish=["Anoche vi a Ana.","Se lo di.","Anoche vi a Pedro.","Se lo di.","¡No!","Arin","¿Qué quieres decir?","¡Socorro!"];
+assert.ok(env.FerryDevice.usableDialogue("Los Ángeles","Los Ángeles","es","en"));
+assert.ok(!env.FerryDevice.usableDialogue("Estaba pensando en ti.","Estaba pensando en ti.","es","en"));
+const sourcePage={lang:"es",items:[{type:"image",regions:spanish.map(text=>({text,lang:"es"}))}]};
+const answers={
+  en:["I saw Ana last night.","I gave it to her.","I saw Pedro last night.","I gave it to him.","No!","Arin","What do you mean?","Help!"],
+  ru:["Вчера я видел Ану.","Я отдал это ей.","Вчера я видел Педро.","Я отдал это ему.","Нет!","Арин","Что ты хочешь сказать?","Помогите!"]
+};
+const requests=[];
+env.fetch=async(url,request)=>{
+  if(url.endsWith("/models"))return {ok:true,json:async()=>({data:
+    ["Qwen/Qwen4-35B-A3B","Qwen/Qwen3.8-Flash-Next"].map(id=>({
+      id,context_length:8192,top_provider:{max_completion_tokens:512}
+    }))})};
+  const {messages}=JSON.parse(request.body);
+  const payload=JSON.parse(messages[1].content);
+  requests.push(payload);
+  const target=messages[0].content.includes("natural Russian")?"ru":"en";
+  const values=payload.positions.map(index=>answers[target][index]);
+  if(payload.positions.length===8){
+    values[3]=spanish[3];
+    values[6]=target==="en"?"What quieres decir?":"Что ты хочешь decir quieres?";
+    values[7]=spanish[7];
+  }
+  const content=JSON.stringify({...values});
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+for(const target of ["en","ru"]){
+  const start=requests.length;
+  for(let read=0;read<2;read++){
+    const translated=await env.FerryDevice.translate(sourcePage,target,"",()=>{},()=>false,()=>true,{engine:"horde",chapter:"Hacia Arin"});
+    assert.deepEqual(Array.from(translated.items[0].regions,r=>r.translated),answers[target]);
+  }
+  assert.equal(requests.length,start+2,"A reread reuses validated results by target language and scene position.");
+  assert.deepEqual(requests[start].positions,[0,1,2,3,4,5,6,7]);
+  const revision=requests[start+1];
+  assert.deepEqual(revision.positions,[3,6,7],"Only untranslated or mixed-language replies need a second request.");
+  assert.deepEqual(Object.values(revision.lines),[spanish[3],spanish[6],spanish[7]]);
+  assert.match(revision.context,/\[2\] Anoche vi a Pedro\.\n\[3\] Se lo di\./u);
+  const partial=structuredClone(sourcePage);
+  partial.items[0].regions.forEach((region,i)=>{
+    if(i===3)region.translationIssue="Retry";
+    else Object.assign(region,{translated:answers[target][i],translationProvider:"AI Horde"});
+  });
+  const fixed=await env.FerryDevice.translate(partial,target,"",()=>{},()=>false,()=>true,
+    {engine:"horde",chapter:"Hacia Arin → Updated title",retrying:true});
+  assert.deepEqual(Array.from(fixed.items[0].regions,r=>r.translated),answers[target]);
+  assert.deepEqual(requests.at(-1).positions,[3],"Changed context must not resubmit completed sibling bubbles.");
+}
+console.log("Spanish dialogue retains distinct recipients in English and Russian, including partial AI Horde retries.");
+
+const attempts=[];
+env.fetch=async(url,{body})=>{
+  const {model,messages}=JSON.parse(body);
+  attempts.push(model);
+  const {lines}=JSON.parse(messages[1].content);
+  assert.deepEqual(Object.values(lines),["정말 그래?"]);
+  const answer=attempts.length===3?"Правда?":"Правда.";
+  const content=JSON.stringify({"0":answer});
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const question={lang:"ko",items:[{type:"image",regions:[{lang:"ko",text:"정말 그래?"}]}]};
+const result=await env.FerryDevice.translate(question,"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.deepEqual(attempts,["Qwen/Qwen4-35B-A3B","Qwen/Qwen4-35B-A3B","Qwen/Qwen3.8-Flash-Next"]);
+assert.equal(result.items[0].regions[0].translated,"Правда?");

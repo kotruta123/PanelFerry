@@ -1,10 +1,10 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=37;
+  const recognitionVersion=38;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
-  const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
+  const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
   function base(hint) {
     const k = String(hint || "").toLowerCase().split(/[-_]/)[0];
     return aliases[k] || (/^[a-z]{2,3}$/.test(k) && k !== "und" ? k : "");
@@ -68,7 +68,7 @@
     if (/[\u0900-\u097f]/u.test(t)) return "hi";
     if (/[\u0e00-\u0e7f]/u.test(t)) return "th";
     if (/\p{Script=Javanese}/u.test(t)) return "jv";
-    if (/[¿ñ¡]/iu.test(t)) return "es";
+    if (/[¿ñ¡]/iu.test(t)||(!h||h==="en")&&/^\s*(?:gracias|por favor)[.!…]*\s*$/iu.test(t)) return "es";
     const words=(t.toLowerCase().match(/[a-zà-žșț]+/g) || []);
     if (!words.length) return h || "und";
     const scores=Object.entries(lex).map(([code,list])=>[code,words.reduce((n,q)=>n+((" "+list+" ").includes(" "+q+" ")?1:0),0)]).sort((a,b)=>b[1]-a[1]);
@@ -200,7 +200,7 @@
     if(hooks.onCancel)hooks.onCancel(()=>{stopped=true;abort.abort();paddle?.close();if(worker){worker.terminate();worker=null;}});
     function pick(){const priority=hooks.priority?.();if(Number.isInteger(priority)){for(const n of pending)if(n>=priority)return n;}return pending.values().next().value;}
     const appleVision=p=>device.apple&&!p.localImage&&!hooks.localBlob?.(p)&&
-      (forced||p.hint||p.siteHint||hint)!=="ko"&&options.ocrDetail!=="detailed";
+      !["ko","es"].includes(forced||p.hint||p.siteHint||hint)&&options.ocrDetail!=="detailed";
     function fetchPanel(i){if(i==null||fetches.has(i))return;
       const p=page.items[i];if(appleVision(p))return;
       const promise=(async()=>{
@@ -316,18 +316,20 @@
         const ctx=canvas.getContext("2d",{willReadFrequently:true});
         ctx.fillStyle="white";ctx.fillRect(0,0,W,H);ctx.drawImage(img,0,y,width,h,0,0,W,H);
         const pixels=ctx.getImageData(0,0,W,H).data;
-        const prospects=vertical?[]:FerryPanels.spots(pixels,W,H,false,script==="ko");
+        const latin=latinHints.has(language)||language==="und"||!language;
+        const prospects=vertical?[]:latin?FerryPanels.latinSpots(pixels,W,H):FerryPanels.spots(pixels,W,H,false,script==="ko");
         if(script==="ko"&&!vertical)prospects.push(...FerryPanels.spots(pixels,W,H,true,true));
         const flat=script==="ko"&&H<W*.58&&[W+1,2*W-2,(H-2)*W+1,(H-1)*W-2].every(i=>
           Math.min(pixels[i*4],pixels[i*4+1],pixels[i*4+2])>=232);
         const normalized=([a,b,w,hh])=>[a/W,(y+b*h/H)/height,w/W,hh*h/H/height];
+        const clearSpot=spot=>spot.clearMargin&&!(script==="ko"&&spot.soft&&spot.rect[2]<W*.14);
         for(const spot of prospects){
           // A partial tile at the panel edge may have a better reading in its overlap.
           if(spot.rect[1]<=2&&y>0||spot.rect[1]+spot.rect[3]>=H-2&&y+h<height)continue;
           const lines=spot.lines.map(normalized);
           // A few strokes on hair or fabric can resemble letters. Still run OCR, but require
           // corroboration before labelling an irregular patch as an untranslated balloon.
-          if(!spot.clearMargin){tentative.push(lines);continue;}
+          if(!clearSpot(spot)){tentative.push(lines);continue;}
           evidence.push(lines);
           if(script==="ko"&&spot.rows===1&&spot.letters>=6&&spot.lines[0][2]>=3*spot.lines[0][3])unread.push(lines[0]);
         }
@@ -406,6 +408,20 @@
           }
           const r=await timed(candidate.recognize(raster.bytes,{}, {text:true,blocks:true}),90000,"Image recognition timed out.");check();
           raws=readLines(r);
+          if(!forced&&language!=="es"&&latin&&FerryDialogue.spanishPanel(raws)){
+            // Before the chapter language settles, English-first OCR can silently drop Spanish accents.
+            try{
+              const spanish=await workerFor("es",false,detailed);check();
+              const retry=await timed(spanish.recognize(raster.bytes,{tessedit_pageseg_mode:ws?"6":"11"},{text:true,blocks:true}),
+                18000,"Spanish panel reread timed out.");check();
+              const plain=text=>text.normalize("NFD").replace(/\p{M}/gu,"").trim();
+              for(const [i,row] of readLines(retry).entries()){
+                if(raws[i]&&row.confidence>=.72&&/[áéíóúüñ]/iu.test(row.text)&&plain(row.text)===plain(raws[i].text)){
+                  raws[i].text=row.text;
+                }
+              }
+            }catch{check();}
+          }
           if(mapping&&script==="ko"){
             const credible=row=>row.confidence>=.68&&usefulHangul(row,false);
             const retries=[];
@@ -562,8 +578,9 @@
           const actualText=reading.text,originalBox=reading.box;
           const [a,b,c,d]=script==="ko"&&/[~～:!?…]\s*$/u.test(actualText)?
             FerryHangul.includePunctuation(pixels,W,H,originalBox,!!spot?.inverted):originalBox;
-          decoded.push({text:actualText,localBox:[a,b,c,d],confidence:reading.confidence||0,lang:raw.lang,
-            uncertainBox:uncertain?shape.box:null,clearMargin:spot?.clearMargin,inverted:!!spot?.inverted,
+          const ellipsis=fromSheet&&spot?.ellipsisLeft!==undefined;
+          decoded.push({text:ellipsis?"… "+actualText:actualText,localBox:[ellipsis?spot.ellipsisLeft:a,b,c,d],confidence:reading.confidence||0,lang:raw.lang,
+            uncertainBox:uncertain?shape.box:null,clearMargin:spot&&clearSpot(spot),inverted:!!spot?.inverted,
             group:shape.group!==undefined?"crop"+tile+":"+shape.group:raw.spot>=0?"crop"+tile+":"+raw.spot:raw.group!==undefined?"row"+tile+":"+raw.group:undefined,
             cropped:recovered||fromSheet||flat||raw.spot>=0});
         }
@@ -639,6 +656,16 @@
           if(result.signature||!rows.some(r=>r.text)&&!result.review)return result;
         }
       }
+      if(language==="es"&&device.nativeOCR&&page.comic){
+        // Use the same Spanish-first packs and inverted crops as the web reader.
+        try{
+          const shared=await recognize(img,language,false,detailed,true);
+          if(shared.length&&!shared.review)return shared;
+          const native=await recognize(img,language,false,detailed).catch(()=>null);
+          check();
+          return native?.length>shared.length?native:shared;
+        }catch{check();}
+      }
       return recognize(img,language,false,detailed);
     }
 
@@ -655,8 +682,9 @@
         const src=URL.createObjectURL(data);
         try{
           const img=await bitmap(src);check();
-          if(img.naturalWidth!==width||img.naturalHeight<depth)return 0;
-          ctx.drawImage(img,0,top?img.naturalHeight-depth:0,width,depth,0,top?0:depth,width,depth);
+          if(img.naturalWidth!==width)return 0;
+          const rows=Math.min(depth,img.naturalHeight);
+          ctx.drawImage(img,0,top?img.naturalHeight-rows:0,width,rows,0,top?depth-rows:depth,width,rows);
           return img.naturalHeight;
         }finally{URL.revokeObjectURL(src);}
       };
@@ -664,9 +692,12 @@
       // Check the continuation even on shaded paper when a line ends at the cut.
       const nearEdge=paddle&&p.regions.some(r=>r.paddle&&(1-r.box[1]-r.box[3])*p.height<width*.09);
       const edge=ctx.getImageData(0,depth-1,width,1).data;
-      let paper=0;
-      for(let j=0;j<edge.length;j+=4)if(Math.min(edge[j],edge[j+1],edge[j+2])>235)paper++;
-      if(!nearEdge&&paper<width*.24)return;
+      let paper=0,black=0;
+      for(let j=0;j<edge.length;j+=4){
+        if(Math.min(edge[j],edge[j+1],edge[j+2])>235)paper++;
+        if(Math.max(edge[j],edge[j+1],edge[j+2])<20)black++;
+      }
+      if(!nearEdge&&Math.max(paper,black)<width*.24)return;
       fetchPanel(i+1);
       const other=await fetches.get(i+1);
       if(!other)return;
@@ -675,6 +706,8 @@
       const data=ctx.getImageData(0,0,width,depth*2).data;
       const crosses=(y,h)=>y<depth-3&&y+h>depth+3;
       const spots=FerryPanels.spots(data,width,depth*2,false,true).filter(s=>s.lines.some(([,y,,h])=>crosses(y,h)));
+      if(black>=width*.24)spots.push(...FerryPanels.spots(data,width,depth*2,true,true)
+        .filter(s=>s.clearMargin&&s.lines.some(([,y,,h])=>crosses(y,h))));
       if(paddle&&(nearEdge||spots.length)){
         const lines=await paddle.read(strip,detailed);check();
         let placed=false;
@@ -686,16 +719,18 @@
           if(!frame)continue;
           const {left,top,w,h,inset,paper,foreground,mask}=frame;
           const upper=depth-top,lower=h-upper;
+          if(lower>nextHeight)continue;
           const box=[left/width,1-upper/p.height,w/width,upper/p.height];
           const nextBox=[left/width,0,w/width,lower/nextHeight];
           const seam={height:h,upper,nextBox,nextHeight,width,inset,paper,foreground,mask};
           p.regions=p.regions.filter(r=>FerryDialogue.coverage(r.box,box)<.46);
-          p.regions.push({...row,box,ink:[box],seam});
+          const text=row.text.replace(/[(（][)）]/gu,"");
+          p.regions.push({...row,text,box,ink:[box],seam});
           placed=true;
         }
         if(placed)return;
       }
-      if(!spots.length)return;
+      if(!spots.some(s=>!s.inverted))return;
       const joined=await recognize(strip,"ko",false,detailed,true);
       for(const row of joined){
         if(row.incomplete||row.confidence<.7||!row.ink.some(([,y,,h])=>crosses(y*depth*2,h*depth*2)))continue;
@@ -708,7 +743,7 @@
         if(!frame)continue;
         const {left,top,w:frameWidth,h:frameHeight,inset}=frame;
         const x=left/width,w=frameWidth/width,upper=depth-top,lower=frameHeight-upper;
-        if(upper<3||lower<3)continue;
+        if(upper<3||lower<3||lower>nextHeight)continue;
         const box=[x,1-upper/p.height,w,upper/p.height],nextBox=[x,0,w,lower/nextHeight];
         const seam={height:frameHeight,upper,nextBox,nextHeight,width,inset};
         p.regions=p.regions.filter(r=>FerryDialogue.coverage(r.box,box)<.5);
@@ -722,7 +757,7 @@
         let retainedBlob,ocrIssue="A panel image could not be loaded.";
         progress("Recognizing panels",done-1,panels);hooks.start?.(i);
         const inferred=page.artLanguages.find(c=>panelVotes[c]>=2&&artCounts[c]>=12)||
-          (artCounts.ko>=34&&panelVotes.ko===1?"ko":"");
+          ["ko","es"].find(c=>artCounts[c]>=34&&panelVotes[c]===1)||"";
         const known=forced||p.hint||inferred;
         const l=known||p.siteHint||hint||"und",detailed=options.ocrDetail==="detailed"||!!p.ocrReview;
         // Later panels can switch languages after a cover or a translated introduction.
@@ -787,7 +822,7 @@
                     }
                     evidence.push(...(retry.evidence||[]));uncertain.push(...(retry.uncertain||[]));
                   }else if(!p.promotion&&!p.regions.signature&&(probe&&!p.regions.some(r=>r.paddle)||alternative&&!forced&&!p.regions.length)&&p.height>=100&&(device.nativeOCR||samplePanel)&&
-                    (done<=3||done%4===0||!p.regions.some(r=>r.lang==="es"&&r.confidence>=.83&&r.text.split(/\s+/u).length>=4))){
+                    !FerryDialogue.spanishPanel(p.regions)&&(done<=3||done%4===0||!p.regions.some(r=>r.lang==="es"&&r.confidence>=.83&&r.text.split(/\s+/u).length>=4))){
                     probes++;
                     const candidate=await recognize(img,"ko",false,false).catch(()=>[]);
                     check();p.regions=mergeScripts(p.regions,candidate);

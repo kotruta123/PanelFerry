@@ -1,5 +1,5 @@
 /* PP-OCRv5 mobile text detection and Korean CTC recognition, entirely on the device. */
-importScripts("vendor/ort.wasm.min.js");
+importScripts("vendor/ort.wasm.min.js","panels.js");
 ort.env.wasm.numThreads=1;
 ort.env.wasm.wasmPaths=new URL("vendor/",self.location.href).href;
 ort.env.logLevel="error";
@@ -56,6 +56,149 @@ function boxes({data,dims},width,height){
   }
   return out;
 }
+// Paddle adds padding to each component. Adjacent words on a baseline can
+// overlap in that padding, so recognize their union before decoding syllables.
+function baselines(boxes){
+  const lines=[];
+  for(const [x,y,w,h] of boxes.sort((a,b)=>a[0]-b[0])){
+    const line=lines.find(([l,t,a,b])=>{
+      const unit=Math.min(b,h),gap=x-l-a;
+      return gap>=-.7*unit&&gap<.36*unit&&unit>=.6*Math.max(b,h)&&
+        Math.abs(t+b/2-y-h/2)<unit*.26;
+    });
+    if(line){
+      line[2]=Math.max(line[2],x+w-line[0]);
+      line[3]=Math.max(line[1]+line[3],y+h)-Math.min(line[1],y);
+      line[1]=Math.min(line[1],y);
+    }else lines.push([x,y,w,h]);
+  }
+  return lines;
+}
+// A detector can return only the last word or one tall block for a whole
+// balloon. Restore the printed rows when a clear group corroborates the box.
+function completeGroups(lines,pixels,width,height){
+  for(const inverted of [false,true]){
+    for(const spot of FerryPanels.spots(pixels,width,height,inverted,true)){
+      if(!spot.clearMargin||spot.soft||spot.rows<3)continue;
+      const heights=spot.lines.map(line=>line[3]),unit=Math.max(...heights);
+      if(unit<12||Math.min(...heights)<unit*.62)continue;
+      const [x,y,w,h]=spot.rect;
+      const inside=([l,t,a,b])=>l+a/2>=x&&l+a/2<x+w&&t+b/2>=y&&t+b/2<y+h&&
+        a<=w+unit&&b<=h+2*unit;
+      const matches=lines.filter(inside);
+      if(!matches.length)continue;
+      if(matches.length>=spot.rows&&matches.every(line=>line[3]<=unit*2))continue;
+      lines=lines.filter(line=>!inside(line));
+      for(const [l,t,a,b] of spot.lines){
+        const pad=Math.min(l,t,width-l-a,height-t-b,Math.round(b*.16));
+        lines.push([l-pad,t-pad,a+pad*2,b+pad*2]);
+      }
+    }
+  }
+  return lines.sort((a,b)=>a[1]-b[1]||a[0]-b[0]).slice(0,100);
+}
+// Recover faintly connected letters and dots beside a detected line. Only
+// follow ink on solid black or white paper, stopping at an empty gutter.
+function printBounds(data,width,height,x,y,w,h){
+  if(h<18||h>width*.22||w<h*.72)return;
+  const gray=(a,b)=>data[(b*width+a)*4+1];
+  let dark=0,light=0;
+  for(let b=y;b<y+h;b++)for(let a=x;a<x+w;a++){
+    const tone=gray(a,b);
+    if(tone<24)dark++;
+    if(tone>231)light++;
+  }
+  if(Math.max(dark,light)<w*h*.57||dark+light<w*h*.86)return;
+  const ink=dark>light?(a,b)=>gray(a,b)>130:(a,b)=>gray(a,b)<125;
+  const occupied=b=>{
+    for(let a=x;a<x+w;a++)if(ink(a,b))return true;
+    return false;
+  };
+  let top=y+Math.floor(h*.24),bottom=y+Math.ceil(h*.76);
+  while(top>0&&top>y-h*.12&&occupied(top-1))top--;
+  while(bottom<height&&bottom<y+h*1.12&&occupied(bottom))bottom++;
+  // The horizontal vowel stroke of 으 is detached from the circle above it.
+  // Include a nearby thin bar, but stop before a new row of letters.
+  for(let bar=bottom;bar<Math.min(height,bottom+h*.27,y+h);bar++){
+    let count=0;
+    for(let a=x;a<x+w;a++)if(ink(a,bar))count++;
+    if(count>w*.55&&w>h*1.6){
+      bottom=bar+Math.round(h*.32);
+      break;
+    }
+  }
+  const pad=Math.round(h*.1),mid=x+w/2;
+  const upper=Math.max(0,top-pad),lower=Math.min(height,bottom+pad);
+  const start=Math.max(0,x-4*h),end=Math.min(width,x+w+4*h);
+  const parts=[];
+  for(let a=start;a<end;a++){
+    let t=bottom+pad,b=top-pad;
+    for(let j=upper;j<lower;j++){
+      if(ink(a,j)){t=Math.min(t,j);b=j+1;}
+    }
+    if(t>=b)continue;
+    const part=parts.at(-1);
+    if(part&&part.r===a){
+      part.r=a+1;part.t=Math.min(part.t,t);part.b=Math.max(part.b,b);
+    }else parts.push({l:a,r:a+1,t,b});
+  }
+  const seed=parts.findIndex(p=>p.r>x&&p.l<x+w);
+  if(seed<0)return;
+  const enclosed=p=>p.t>upper&&p.b<lower;
+  let first=seed,last=seed;
+  while(first>0&&enclosed(parts[first-1])&&parts[first].l-parts[first-1].r<=h*.44)first--;
+  while(last+1<parts.length&&(parts[last+1].l<x+w||
+      enclosed(parts[last+1])&&parts[last+1].l-parts[last].r<=h*.44))last++;
+  const run=parts.slice(first,last+1);
+  const left=run[0].l,right=run.at(-1).r;
+  top=Math.min(...run.map(p=>p.t));bottom=Math.max(...run.map(p=>p.b));
+  if(left>mid||right<mid||right-left<w*.54||bottom-top<h*.4||bottom-top>h*1.1)return;
+  if(!run.every(enclosed))return;
+  const margin=Math.min(left,top,width-right,height-bottom,Math.round((bottom-top)*.12));
+  const dot=p=>p.b-p.t<h*.28&&p.r-p.l<h*.28&&p.t>top+(bottom-top)*.6;
+  const pauses=[];
+  let word=left;
+  for(let i=1;i<=run.length-3;i++){
+    if(!dot(run[i])||!dot(run[i+1])||!dot(run[i+2]))continue;
+    pauses.push(Math.max(1,Math.round((run[i-1].r-word)/(bottom-top))));
+    i+=2;
+    word=run[i+1]?.l;
+  }
+  return {box:[left-margin,top-margin,right-left+2*margin,bottom-top+2*margin],pauses,trailing:word===undefined};
+}
+function restorePauses(text,print){
+  if(!print?.trailing||!/[가-힣][.·…]*$/u.test(text))return text;
+  const syllables=text.replace(/[\s.·…]/gu,"");
+  if(print.pauses.length<2||!/^[가-힣]+$/u.test(syllables)||
+      print.pauses.reduce((sum,n)=>sum+n,0)!==syllables.length)return text.replace(/[.·…]*$/u,"…");
+  let offset=0;
+  return print.pauses.map(n=>{
+    const part=syllables.slice(offset,offset+n);
+    offset+=n;
+    return part+"…";
+  }).join(" ");
+}
+function outlineCrop(pixels,width,height,x,y,w,h){
+  const pad=Math.min(Math.round(h*.25),x,y,width-w-x,height-y-h);
+  const l=x-pad,t=y-pad,a=w+pad*2,b=h+pad*2;
+  if(a*b>180000)return;
+  const canvas=new OffscreenCanvas(a,b),ctx=canvas.getContext("2d");
+  const patch=ctx.createImageData(a,b),data=patch.data;
+  for(let row=0;row<b;row++){
+    const start=((t+row)*width+l)*4;
+    data.set(pixels.subarray(start,start+a*4),row*a*4);
+  }
+  const strokes=FerryPanels.outlinedStrokes(data,a,b,[0,0,a,b]);
+  if(!strokes)return;
+  const {left,top,right,bottom,light}=strokes;
+  if(bottom-top>h||right-left>w)return;
+  data.fill(255);
+  for(const pos of light)data.fill(0,pos*4,pos*4+3);
+  ctx.putImageData(patch,0,0);
+  const margin=Math.min(left,top,a-right-1,b-bottom-1,4);
+  const box=[l+left-margin,t+top-margin,right-left+1+2*margin,bottom-top+1+2*margin];
+  return {canvas,box,cx:(left+right)/2,cy:(top+bottom)/2};
+}
 function decode({data,dims},alphabet){
   const classes=dims.at(-1);
   if(Math.abs(classes-alphabet.length)>1)throw Error("Korean OCR dictionary mismatch.");
@@ -81,22 +224,79 @@ self.onmessage=async({data:{image,detail}})=>{
     const ctx=canvas.getContext("2d",{willReadFrequently:true});
     ctx.drawImage(image,0,0,canvas.width,canvas.height);
     const map=await run(detector,tensor(ctx,canvas.width,canvas.height,true));
-    const lines=boxes(map,width,height),rows=[];
+    const detected=baselines(boxes(map,width,height)),rows=[];
+    canvas.width=width;canvas.height=height;
+    ctx.drawImage(image,0,0);
+    const pixels=ctx.getImageData(0,0,width,height).data;
+    const lines=completeGroups(detected,pixels,width,height);
     canvas.height=48;
-    async function readLine(x,y,w,h,stretch=1){
+    async function readLine(x,y,w,h,stretch=1,angle=0,source=image){
       const resized=Math.min(960,Math.max(16,Math.round(w*48*stretch/h)));
       canvas.width=Math.ceil(resized/8)*8;
-      ctx.fillStyle="#808080";ctx.fillRect(0,0,canvas.width,48);
-      ctx.drawImage(image,x,y,w,h,0,0,resized,48);
+      ctx.fillStyle=source===image?"#808080":"#fff";ctx.fillRect(0,0,canvas.width,48);
+      if(angle||source!==image){
+        ctx.translate(resized/2,24);ctx.scale(resized/w,48/h);ctx.rotate(-angle);
+        ctx.drawImage(source,-x-w/2,-y-h/2);
+      }else ctx.drawImage(image,x,y,w,h,0,0,resized,48);
       return decode(await run(reader,tensor(ctx,canvas.width,48,false)),alphabet);
     }
-    for(const [x,y,w,h] of lines){
-      let reading=await readLine(x,y,w,h);
+    const compact=text=>text.replace(/\s/gu,"");
+    for(const line of lines){
+      let [x,y,w,h]=line;
+      const print=printBounds(pixels,width,height,x,y,w,h);
+      let reading=await readLine(...line);
+      if(print){
+        const [l,t,a,b]=print.box;
+        const extendsInk=l<x-2||l+a>x+w+2;
+        if(extendsInk||reading.confidence<.96||reading.text.includes("()")){
+          const precise=await readLine(l,t,a,b);
+          const gain=precise.confidence-reading.confidence;
+          const recovers=reading.text.includes("()")&&compact(precise.text).length>compact(reading.text).length;
+          if(precise.confidence>=.6&&(gain>0||gain>-.12&&(recovers||extendsInk&&precise.text.length>=reading.text.length))){
+            if(compact(reading.text)===compact(precise.text)&&reading.text.length>precise.text.length)precise.text=reading.text;
+            reading=precise;
+          }
+        }
+        [x,y,w,h]=print.box;
+      }
+      // Outlined handwriting often slopes across the panel. Undo the tilt
+      // for recognition only. Keep the mask aligned with the printed artwork.
+      const shortQuestion=/^[가-힣][?!]$/u.test(reading.text);
+      if((!print||shortQuestion)&&reading.confidence<.92&&h>=width*.10&&h<=width*.28&&w>h&&w<h*4){
+        const cropWidth=w*.96,cropHeight=(h-w*.16)*.75;
+        const left=x+(w-cropWidth)/2,top=y+(h-cropHeight)/2;
+        for(const angle of [-.17,.17]){
+          const tilted=await readLine(left,top,cropWidth,cropHeight,1,angle);
+          if(tilted.confidence<.9||tilted.confidence<reading.confidence+.05||
+              (shortQuestion?tilted.text!==reading.text:(tilted.text.match(/[가-힣]/gu)?.length||0)<2))continue;
+          reading=tilted;
+          x=left;w=cropWidth;
+          const inkHeight=Math.min(h,cropHeight+w*.2);
+          y+=(h-inkHeight)/2;h=inkHeight;
+        }
+      }
+      let outlined=false;
+      if(!print&&reading.confidence<.8&&h>=width*.10&&h<=width*.25&&w>h*1.35){
+        const crop=outlineCrop(pixels,width,height,...line);
+        if(crop){
+          const a=line[2]*.98,b=line[3]*(crop.box[3]<line[3]*.75?.56:.85);
+          const plain=await readLine(crop.cx-a/2,crop.cy-b/2,a,b,1,0,crop.canvas);
+          if(plain.confidence>=.92&&/[가-힣]{2}/u.test(plain.text)){
+            reading=plain;
+            outlined=true;
+            if(crop.box[1]<y||crop.box[1]+crop.box[3]>y+h)[x,y,w,h]=crop.box;
+          }
+        }
+      }
+      if(print&&reading.confidence<.92&&w>h*2.6){
+        const tight=await readLine(line[0]+line[2]*.01,line[1]+line[3]*.19,line[2]*.98,line[3]*.62);
+        if(tight.confidence>reading.confidence&&compact(tight.text).length===compact(reading.text).length&&
+            compact(tight.text).replace(/[가-힣]/gu,"_")===compact(reading.text).replace(/[가-힣]/gu,"_"))reading=tight;
+      }
       // Narrow type compresses adjacent Hangul strokes. Verify dense lines at a wider pitch.
       const count=reading.text.match(/[가-힣]/gu)?.length||0;
       if(count>=7&&w<count*h*.83){
         const wider=await readLine(x,y,w,h,1.32);
-        const compact=text=>text.replace(/\s/gu,"");
         const original=compact(reading.text),alternative=compact(wider.text);
         if(original===alternative&&wider.text.length>reading.text.length){
           reading.text=wider.text;
@@ -105,7 +305,8 @@ self.onmessage=async({data:{image,detail}})=>{
           reading=wider;
         }
       }
-      rows.push({...reading,box:[x/width,y/height,w/width,h/height]});
+      reading.text=restorePauses(reading.text,print);
+      rows.push({...reading,outlined,box:[x/width,y/height,w/width,h/height]});
     }
     self.postMessage({rows});
   }catch(error){self.postMessage({error:error.message});}

@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.11.1 (build 24) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.11.2 (build 25) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -25,6 +25,14 @@ Panel Ferry 2.11.1 (build 24) is a free testing build. GitHub Actions prepares t
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.11.2 release notes
+
+- The scanner reads across image cuts in dark and light balloons. It rechecks overlapping words, tilted handwriting, short reactions and ellipses.
+- The reader uses the shape of the lettering to protect balloon outlines and panel borders during replacement.
+- Spanish scans cover inverted colors, short replies and accents. English and Russian translations use the latest exchanges and earlier occurrences of names and terms.
+- AI Horde retries lines that failed validation and can use a second available model for individual lines. It also waits and retries once when the service reports a short queue delay.
+- Select **Reprocess chapter** on a saved chapter to run the updated scanner and translator.
 
 ## 2.11.1 release notes
 
