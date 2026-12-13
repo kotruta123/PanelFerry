@@ -19,6 +19,23 @@ const FerryAccount=(()=>{
   };
   function show(message){status=message;events?.changed();}
   const profile=()=>user?{email:user.email,verified:user.verified,owner:!!user.owner}:null;
+  let aiLifetime;
+  // AI Horde is a public service. Authorize the reader locally and give
+  // the request a cancellation signal, never the reader's Firebase token.
+  async function aiSession(){
+    const stamp=epoch;
+    if(!user||!active)throw Error("Sign in to Panel Ferry to use online AI.");
+    try{await refresh();}
+    catch(error){
+      if(stamp===epoch&&["TOKEN_EXPIRED","INVALID_REFRESH_TOKEN","USER_NOT_FOUND","USER_DISABLED"].includes(error.code)){
+        await signOut().catch(()=>{});
+      }
+      throw error;
+    }
+    if(stamp!==epoch||!user||!active||active.until<=clock())throw Error("Sign in again to use online AI.");
+    aiLifetime??=new AbortController();
+    return aiLifetime.signal;
+  }
   async function send(url,method,body="",bearer=""){
     const r=await FerryDevice.call("account",{op:"request",url,method,bearer,body});
     if(!r.status)throw Object.assign(Error("Firebase is unreachable. Your progress is saved on this device."),{code:"OFFLINE"});
@@ -71,6 +88,7 @@ const FerryAccount=(()=>{
     const lookup=await auth("lookup",{idToken:token});
     if(stamp!==epoch)return;
     const row=lookup.users?.[0];if(!row||row.localId!==uid)throw Error("Firebase could not confirm this account.");
+    if(user&&user.uid!==uid){aiLifetime?.abort();aiLifetime=null;}
     active={token,refresh,until:clock()+1000*Number(response.expiresIn||response.expires_in||3600)};
     const currentUser=user;
     user={uid,email:row.email,verified:row.emailVerified===true,owner:currentUser?.uid===uid&&currentUser.owner};
@@ -168,6 +186,7 @@ const FerryAccount=(()=>{
   }
   async function signOut(){
     ++epoch;clearTimeout(timer);user=null;active=null;renewing=null;inflight=null;storeId="";prefsStore=Object.create(null);
+    aiLifetime?.abort();aiLifetime=null;
     const r=await store("clear");events?.apply([]);show("Guest");
     if(!r.stored)throw Error("This device could not clear its saved Firebase session.");
   }
@@ -200,7 +219,7 @@ const FerryAccount=(()=>{
     if(document.hidden||!configured||clock()-lastForeground<60000)return;
     lastForeground=clock();if(user?.verified)await sync();else if(!user)await boot();
   }
-  return {configured,profile,status:()=>status,connect:hooks=>{events=hooks;boot();},queue,sync,enter,verifyMail,reset,signOut,removeAccount,foreground,
+  return {configured,profile,aiSession,status:()=>status,connect:hooks=>{events=hooks;boot();},queue,sync,enter,verifyMail,reset,signOut,removeAccount,foreground,
     async relayToken(){const stamp=epoch;if(!user?.verified)return "";await refresh();return stamp===epoch&&user?.verified?active?.token||"":"";},
     async check(){await refresh(true);if(user?.verified){await role();await sync();}else show("Verify your email to enable sync");}};
 })();

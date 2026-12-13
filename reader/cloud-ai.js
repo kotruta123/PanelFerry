@@ -14,10 +14,13 @@ const FerryCloudAI=(()=>{
     if(quota?.until>Date.now())return quota.result;
     const controller=new AbortController(),abort=()=>controller.abort();
     signal?.addEventListener("abort",abort,{once:true});
-    let timer;
+    let timer,session;
     try{
+      session=await FerryAccount.aiSession();
+      if(session.aborted||signal?.aborted)return {status:0};
+      session.addEventListener("abort",abort,{once:true});
       const token=await FerryAccount.relayToken();
-      if(signal?.aborted)return {status:0};
+      if(controller.signal.aborted)return {status:0};
       if(!token)return {status:401,error:"Sign in again to use Context AI."};
       timer=setTimeout(()=>controller.abort(),35000);
       const response=await fetch(origin()+"/v1/translate",{method:"POST",redirect:"error",signal:controller.signal,
@@ -30,7 +33,7 @@ const FerryCloudAI=(()=>{
       return failure;
     }catch{
       return {status:0,error:"Context AI could not be reached."};
-    }finally{clearTimeout(timer);signal?.removeEventListener("abort",abort);}
+    }finally{clearTimeout(timer);signal?.removeEventListener("abort",abort);session?.removeEventListener("abort",abort);}
   }
   async function translate({from,to,texts,context,dialogue}){
     const {result,...reply}=await request({from,to,texts,context,dialogue,partial:true});

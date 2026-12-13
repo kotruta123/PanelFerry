@@ -28,13 +28,16 @@ function host(kind,req){
   }
   const doc=memory.get("remote");return doc?ok(doc):ok({error:{status:"NOT_FOUND"}},404);
 }
-const env=vm.createContext({URL,URLSearchParams,Date,TextEncoder,document:{hidden:false},setTimeout,clearTimeout,
+const env=vm.createContext({URL,URLSearchParams,Date,TextEncoder,AbortController,document:{hidden:false},setTimeout,clearTimeout,
  FerryFirebase:{projectId:"test-project",apiKey:"AIza"+"a".repeat(35)},FerryDevice:{call:async(...args)=>host(...args)},
  FerryData:{read:async(_,keys)=>keys.map(k=>memory.get(k)),write:async(_,rows)=>rows.forEach(([k,v])=>v==null?memory.delete(k):memory.set(k,JSON.parse(JSON.stringify(v))))}});
 const account=vm.runInContext(source+"\nFerryAccount",env);
 let rendered=[];
 account.connect({collect:()=>[["prefs",{target:"en",theme:"paper"}]],apply:entries=>rendered=entries,changed:()=>{}});
+await assert.rejects(account.aiSession(),/Sign in/);
 await account.enter("fixture@example.invalid","test fixture");
+const lifetime=await account.aiSession();
+assert.equal(lifetime.aborted,false);
 await account.sync();
 assert.equal(roles,1);assert.equal(account.profile().owner,true);
 assert.ok(rendered.some(([key,val])=>key.startsWith("follow:")&&val));
@@ -43,5 +46,7 @@ assert.equal(JSON.parse(memory.get("remote").fields.data.stringValue).prefs[1].t
 await account.verifyMail();assert.equal(verification,1);
 assert.ok(headers.filter(h=>h.host==="firestore.googleapis.com").every(h=>h.bearer==="jwt"));
 await account.removeAccount("test fixture");assert.ok(deleted);assert.equal(account.profile(),null);assert.equal(saved,null);
+assert.equal(lifetime.aborted,true);
+await assert.rejects(account.aiSession(),/Sign in/);
 assert.equal(memory.get("remote").fields.data.stringValue,"");
 console.log("Firebase REST plumbing, owner lookup, conflicting writes, merge, token clearing and account removal passed with a deterministic service fixture.");

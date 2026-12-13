@@ -179,6 +179,7 @@ assert.ok(namedScene.settings.chapter.includes(koreanLines[2]+" → T "+koreanLi
 
 env.window=env;
 env.AbortController=AbortController;
+env.FerryAccount={aiSession:async()=>new AbortController().signal};
 env.FerryLanguage.detect=()=>"es";
 for(const name of ["model-data","horde","device"]){
   vm.runInContext(fs.readFileSync(new URL("../reader/"+name+".js",import.meta.url),"utf8"),env);
@@ -335,3 +336,36 @@ env.fetch=async(url,{body})=>{
 const quantity=await env.FerryDevice.translate(dozen,"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
 assert.equal(quantity.items[0].regions[0].translated,"Две дюжины, пожалуйста.");
 assert.equal(dozenRequests,2);
+
+for(const [target,wrong,right] of [
+  ["en","Will Aru give Arin his life force?","Aru… Arin's life force?"],
+  ["ru","Ару отдаст Арин свою жизненную силу?","Ару… жизненную силу Арин?"]
+]){
+  let attempts=0;
+  const scene={lang:"ko",items:[{type:"image",regions:[{lang:"ko",text:"아루가 아린의 명을?"}]}]};
+  env.fetch=async(url,{body})=>{
+    const {notes}=JSON.parse(JSON.parse(body).messages[1].content);
+    assert.match(notes,/owner is 아린/);
+    const content=JSON.stringify({0:attempts++?right:reply});
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  };
+  let reply=wrong;
+  const result=await env.FerryDevice.translate(scene,target,"",()=>{},()=>false,()=>true,{engine:"horde"});
+  assert.equal(result.items[0].regions[0].translated,right);
+  assert.equal(attempts,2);
+  const chapter=target==="en"?"아루야 → Aru!\n아린이 → Arin":"아루야 → Ару!\n아린이 → Арин";
+  attempts=0;
+  reply=target==="en"?"Aru is Arin's life force?":"Ару взял жизненную силу Арин?";
+  const grounded=await env.FerryDevice.translate(scene,target,"",()=>{},()=>false,()=>true,{engine:"horde",chapter});
+  assert.equal(grounded.items[0].regions[0].translated,right);
+  assert.equal(attempts,1);
+}
+const loss={lang:"ko",items:[{type:"image",regions:[{lang:"ko",text:"억울한 죽음일지라도 받아들여야 해…"}]}]};
+let agreementChecks=0;
+env.fetch=async()=>{
+  const content=JSON.stringify({0:agreementChecks++?"Даже такую несправедливую смерть нужно принять…":"Даже такое несправедливое смерть нужно принять…"});
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const correctedLoss=await env.FerryDevice.translate(loss,"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.match(correctedLoss.items[0].regions[0].translated,/несправедливую смерть/u);
+assert.equal(agreementChecks,2);

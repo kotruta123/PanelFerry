@@ -72,6 +72,7 @@ const FerryDialogue=(()=>{
       if(/^(?:ven|voy|ve|tío|tía|él|run)$/u.test(key(value)))return confidence>=(cropped?.86:.91);
       return shortWords.has(key(value))&&confidence>=(cropped?.66:.84);
     }
+    if(cropped&&/^헉[.·…!?]*$/u.test(value)&&confidence>=.85)return true;
     if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
       (/[!?？！]/u.test(value)||cropped&&/\p{Script=Hangul}/u.test(value));
     // Lengthened cries can be the entire text of a speech balloon.

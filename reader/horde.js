@@ -1,4 +1,4 @@
-/* Anonymous AI Horde chat. Only the opted-in text and its chapter context leave the reader. */
+/* Signed-in readers share opted-in text and context with AI Horde. */
 const FerryHorde=(()=>{
   const base="https://oai.aihorde.net/v1/";
   const preferred=["Qwen/Qwen4-35B-A3B","Qwen/Qwen3.8-Flash-Next","koboldcpp/Qwen4-35B-A3B",
@@ -73,6 +73,19 @@ const FerryHorde=(()=>{
       numerals.findIndex(pattern=>pattern.test(word))+1).filter(Boolean);
     return found.length===1&&found[0]!==source[0].amount;
   }
+  // An unfinished possessive question has no verb. Adding "give" or
+  // changing B's possession into A's reverses the stakes of the scene.
+  const possessiveQuestion=/^([가-힣]{2,5})[이가]\s*([가-힣]{2,5})의\s*([가-힣]{1,6})[을를][…?？]+$/u;
+  function changedPossession(text,value,to){
+    if(!possessiveQuestion.test(text))return false;
+    return to==="en"?/\b(?:his|her|their|your|own|giv(?:e|es|ing)|gave|handed|sacrific\w*)\b/iu.test(value):
+      /(?:^|[^а-яё])(?:сво[яюеёий]|собственн|(?:от|пере|при)?да(?:ть|ёт|ет|л|ст)|пожертв)/iu.test(value);
+  }
+  function russianAgreementError(value){
+    // In a direct noun phrase these soft-sign nouns are feminine. Reject
+    // an obvious neuter adjective or a parenthesized gender placeholder.
+    return /[а-яё]л\(а\)|[а-яё](?:ое|ее)\s+(?:смерть|жизнь|боль|мысль|помощь|силу)(?![а-яё])/iu.test(value);
+  }
   // Syllable hints for uncommon names. Leave inflection and established
   // spellings to the translator.
   const syllablesByLanguage={
@@ -98,6 +111,27 @@ const FerryHorde=(()=>{
     const word=syllables.join(separator);
     return word[0].toUpperCase()+word.slice(1);
   }
+  // Preserve a verbless exclamation only when earlier bilingual lines
+  // confirm both names and the translator identified the same object.
+  function restoreFragment(text,value,context,to){
+    const match=text.match(possessiveQuestion);
+    if(!match||!value)return value;
+    const [,subject,owner,object]=match;
+    const who=spelling(subject,syllablesByLanguage[to]),whose=spelling(owner,syllablesByLanguage[to]);
+    const history=String(context||"").split("\n").filter(line=>line.includes(" → "));
+    const known=(source,name)=>history.some(line=>{
+      const [original,translated]=line.split(" → ");
+      return original.includes(source)&&translated.includes(name);
+    });
+    if(!known(subject,who)||!known(owner,whose))return value;
+    if(!/^(?:명|생명력)$/u.test(object)||!/life force|жизненн\p{L}* сил/iu.test(value))return value;
+    if(to==="en")return who+"… "+whose+"'s life force?";
+    // Keep an attested genitive spelling, or an indeclinable name.
+    const genitive=value.match(/жизненн[а-яё]+ сил[а-яё]+\s+([А-ЯЁ][а-яё]+)/u)?.[1];
+    if(genitive?.startsWith(whose))return who+"… жизненную силу "+genitive+"?";
+    if(/[иуоюэ]$/u.test(whose))return who+"… жизненную силу "+whose+"?";
+    return value;
+  }
   // Match ambiguous comic vocabulary to the local scene. OCR of parenthetical
   // Hanja may leave only the Hangul spelling, which can have several readings.
   function koreanContext(context,texts,to){
@@ -105,6 +139,12 @@ const FerryHorde=(()=>{
     const notes=[];
     const current=texts.join("\n").replace(/[ \t]/gu,"");
     const preceding=String(context||"").split("Scene:\n")[0].split("Next (reference only):")[0].slice(-300);
+    if(/미리(?:와|가|의|를|에게|야)/u.test(scene)&&/미리(?:얘기|이야기|의|와|도|가|를|에게|야)/u.test(current)){
+      notes.push("미리 is the name Miri / Мири in this scene. 미리 얘기 means news about Miri. Keep the name even if a previous line misread it as 'in advance'.");
+    }
+    if(/부우야|부우잖아/u.test(current)){
+      notes.push("부우야! is a direct address to Buu / Буу. 부우잖아? identifies that same character. Keep the name. Standalone 부우~ and 부부 in this exchange are calls.");
+    }
     if(/무공|검법|내공|문주|무학|강호|점소이|육합(?:선생|문)|운기조식/u.test(scene)){
       const vocabulary=[
         ["문주","sect leader / глава школы"],["점소이","inn waiter / слуга в трактире"],
@@ -143,6 +183,9 @@ const FerryHorde=(()=>{
     }
     texts.forEach((text,i)=>{
       const line=text.replace(/\s/gu,"");
+      if(/^헉[.·…!?]*$/u.test(line))notes.push("Line "+i+" is a short gasp for breath. Use a vocal sound such as Hah… / Хах…");
+      if(to==="ru"&&/죽음/u.test(line))notes.push("Line "+i+": «смерть» женского рода. Согласуй все определения с этим словом, в том числе в винительном падеже.");
+      if(/둘이.*사이.*아닌데/u.test(line))notes.push("Line "+i+": the two already know each other. Keep both referents distinct from the speaker. Avoid guessing gender.");
       if(/^(?:하지만|그런데|그래도|그러나)/u.test(line)){
         const prior=[...preceding.trim().split("\n"),...texts.slice(0,i)];
         const story=prior.at(-2),response=prior.at(-1);
@@ -200,8 +243,10 @@ const FerryHorde=(()=>{
       if(/([가-힣]{2,})만\1(?:이더냐|이냐|인가|입니까)/u.test(line)){
         notes.push("Line "+i+" uses the rhetorical idiom X만 X이냐: Do you think only X matters? / По-вашему, важны только X? Say X once.");
       }
-      if(/[이가][가-힣]+의[가-힣]+[을를][…?？]+$/u.test(line)){
-        notes.push("Line "+i+" is an incomplete question: A가 B의 X을? = A… B's X? B owns X (Russian genitive). Keep this fragment without supplying a verb.");
+      const fragment=text.match(possessiveQuestion);
+      if(fragment){
+        const [,subject,owner,object]=fragment;
+        notes.push("Line "+i+" is unfinished. Subject "+subject+"… then "+owner+"'s "+object+"? The owner is "+owner+". Preserve both names. Omit the missing action. Russian word order: subject … object + owner (genitive)?");
       }
     });
     if(/흉성/u.test(scene)&&/별|성[이들]|星/u.test(scene)){
@@ -256,6 +301,20 @@ const FerryHorde=(()=>{
     return units;
   }
   async function translate(batch,signal,waiting){
+    const session=await FerryAccount.aiSession();
+    if(signal.aborted||session.aborted)throw Error("Paused.");
+    const controller=new AbortController();
+    const stop=()=>controller.abort();
+    signal.addEventListener("abort",stop,{once:true});
+    session.addEventListener("abort",stop,{once:true});
+    try{
+      return await queued(batch,controller.signal,waiting);
+    }finally{
+      session.removeEventListener("abort",stop);
+      signal.removeEventListener("abort",stop);
+    }
+  }
+  async function queued(batch,signal,waiting){
     if(waitUntil>Date.now())throw Error("AI Horde is busy. Retry remaining shortly.");
     try{return await attempt(batch,signal);}
     catch(error){
@@ -301,7 +360,7 @@ const FerryHorde=(()=>{
         from==="ko"?"Restore missing OCR spaces and correct lookalike syllables by context. Split names from titles, particles and verb endings. Read names syllable by syllable in Korean, including 받침. Never change the spelling of a name in a correction or a reply. Keep third person distinct from I. Treat lone groans and repeated sounds as vocalizations. Standalone 왜? asks why. Keep confirmations ending in 잖아? as questions.":"",
         from==="es"?"Resolve Spanish clitics (se lo, le, la), omitted subjects, tú/usted and plural forms from context. Preserve first person singular verb forms such as sé, quiero and voy. Translate idioms by meaning. Distinguish the commands ven (come here, иди сюда) and ve (go, иди). Use natural target-language punctuation.":"",
         to==="en"?"Use idiomatic spoken English. Use names to distinguish ambiguous pronouns when the scene identifies the people.":"",
-        to==="ru"?"Пиши живым русским языком. Избегай калек. Согласуй род, число, падежи и обращение на «ты» или «вы» по контексту. Если пол героя не указан, выбирай нейтральные обороты. Имена передавай кириллицей. Не добавляй титулы. Прочитай связанные реплики подряд и проверь, что мысль понятна.":"",
+        to==="ru"?"Пиши живым русским языком. Избегай калек. Согласуй род, число, падежи и обращение на «ты» или «вы» по контексту. При неизвестном поле героя используй нейтральную конструкцию без вариантов в скобках. Имена передавай кириллицей. Не добавляй титулы. Прочитай связанные реплики подряд и проверь, что мысль понятна.":"",
         from==="ko"&&to==="ru"?"В конструкции «바로 나, [имя]의» с последующим существительным используй притяжательное «мой» и имя в нужном падеже. Для 왜? используй «Почему?».":"",
         revision?"The previous translation failed validation. Translate every requested line fully into "+target+", including connectors. End questions with a question mark. Check for untranslated words and omitted keys.":"",
         revision&&texts.length===1&&/[?？]$/u.test(texts[0])?"This utterance is a question. Your translated string MUST end with ?.":"",
@@ -332,8 +391,13 @@ const FerryHorde=(()=>{
         if(parts?.length!==count||parts.some(part=>!/[\p{L}]/u.test(part)))return Array(count).fill(null);
         return parts;
       });
-      if(from==="ko"&&["en","ru"].includes(to))values.forEach((value,i)=>{
-        if(value&&(changedCount(texts[i],value)||lostTitle(texts[i],value,to)))values[i]=null;
+      if(from==="ko"&&["en","ru"].includes(to))values.forEach((draft,i)=>{
+        const value=restoreFragment(texts[i],draft,context,to);
+        const invalid=value&&(changedCount(texts[i],value)||lostTitle(texts[i],value,to)||changedPossession(texts[i],value,to));
+        values[i]=invalid?null:value;
+      });
+      if(to==="ru"&&dialogue)values.forEach((value,i)=>{
+        if(value&&russianAgreementError(value))values[i]=null;
       });
       if(from==="es"&&to==="ru")values.forEach((value,i)=>{
         if(/\bdocenas?\b/iu.test(texts[i])&&/десятк/iu.test(value))values[i]=null;

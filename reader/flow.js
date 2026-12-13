@@ -39,7 +39,7 @@ const FerryFlow=(()=>{
     // last appeared many panels ago. Korean particles vary with a name's role.
     const dialogue=contextRows(scene);
     const terms=new Set(dialogue.flatMap(row=>row.text.match(/\p{L}{2,}/gu)||[])
-      .map(word=>word.replace(/^([가-힣]{2,5})(?:에게|한테|이|가|을|를|의|아|야|은|는|도|만)$/u,"$1"))
+      .map(word=>word.replace(/^([가-힣]{2,5})(?:에게|한테|이|가|을|를|의|아|야|은|는|도|만|와|과|잖아)$/u,"$1"))
       .filter(word=>/^[가-힣]{2,5}$|^\p{Lu}\p{Ll}{2,}$/u.test(word)));
     const references=previous.slice(0,-10).filter(r=>(r.text.match(/\p{L}{2,}/gu)||[])
       .some(word=>terms.has(word)||terms.has(word.slice(0,-1))));
@@ -66,15 +66,20 @@ const FerryFlow=(()=>{
     // Keep the original exchange even when OCR omitted spaces or a title
     // or a school name now follows the name instead of a particle.
     const current=dialogue.map(row=>row.text.replace(/\s/gu,"")).join("\n");
-    const introductions=[];
+    const introductions=[],namedReferences=new Map();
     for(const row of previous){
       const name=row.text.match(/(?:^|\s)(?:나는|저는|난|전)\s*([가-힣]{2,4})(?:이다|입니다|이네|이라네|올시다)\s*[.!…]*$/u)?.[1]||
         row.text.match(/^([가-힣]{2,4})[.!…]*$/u)?.[1];
       if(name&&current.includes(name))introductions.push(row);
+      // Save one relevant example per matching stem. Otherwise several
+      // common words in the recent scene can displace an earlier character.
+      for(const match of row.text.matchAll(/(?:^|\s)([가-힣]{2,4})(?:와|과|야|아|에게|한테)(?![가-힣])/gu)){
+        if(terms.has(match[1]))namedReferences.set(match[1],row);
+      }
     }
     const history=new Set();
     let remaining=1050-heading.length;
-    for(const row of [...previous.slice(-4).reverse(),...introductions.slice(0,3),...previous.slice(-10,-4).reverse(),
+    for(const row of [...previous.slice(-4).reverse(),...introductions.slice(0,3),...namedReferences.values(),...previous.slice(-10,-4).reverse(),
       ...earlier,...references.slice(-5).reverse(),...previous.slice(0,2).reverse()]){
       const pair=row.text+" → "+row.translated;
       if(history.has(pair)||pair.length+1>remaining)continue;

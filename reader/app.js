@@ -329,7 +329,7 @@
       pref("Text size","Applies to the reading text.",picker("size",[[17,"Small"],[20,"Medium"],[24,"Large"]]))+
       '</div><div class="settings-group"><h2>Translation</h2>'+
       pref("Preferred language","Used when opening a chapter.",optionPref("target",Object.entries(FerryTargets).map(([k,v])=>[k,v.native])))+
-      pref("Translation engine","AI Horde offers free online translation through volunteer servers. Context AI shares a daily cloud allowance.",engineControls())+
+      pref("Translation engine","Sign in for free online AI translation. AI Horde uses volunteer servers. Context AI shares a daily cloud allowance.",engineControls())+
       pref("Context AI in Automatic",contextReady()?"Use Context AI when available, with on-device fallback. A verified account is required.":"Cloud translation is awaiting deployment.",contextReady()?
         action(prefs.contextAI?"contextOff":"contextOn",prefs.contextAI?"Turn off":"Enable for Automatic"):"")+
       (contextReady()?pref("Cloud image recognition","Use Context AI to recheck panels that the local scan could not read.",
@@ -442,6 +442,7 @@
   async function choose(target) {
     const captured = page;
     if (!captured||!FerryTargets[target])return;
+    if(captured.id!==sample.id&&!allowEngine(prefs.engine))return;
     if(browser&&prefs.engine==="device"&&captured.id!==sample.id){
       const source=prefs.artLanguage||captured.artLanguages?.[0]||captured.items.find(it=>it.hint)?.hint||sourceOverride||captured.lang;
       FerryDevice.prepareBrowser(source,target);
@@ -878,9 +879,23 @@
   }
   function translationOptions(){
     const options={engine:translationEngine(prefs.engine),quality:prefs.quality};
-    if(options.engine==="device"&&prefs.contextAI)options.contextAI=true;
-    if(!["portable","horde"].includes(options.engine)&&prefs.cloudVision===true)options.cloudVision=true;
+    if(contextReady()&&FerryCloudAI.available()){
+      if(options.engine==="device"&&prefs.contextAI)options.contextAI=true;
+      if(!["portable","horde"].includes(options.engine)&&prefs.cloudVision===true)options.cloudVision=true;
+    }
     return options;
+  }
+  function allowEngine(engine,background=false){
+    if(engine!=="ai"&&engine!=="horde")return true;
+    if(!FerryAccount.profile()){
+      if(!background)authDialog("signIn");
+      return false;
+    }
+    if(engine==="ai"&&!FerryCloudAI.available()){
+      if(!background)toast("Verify your email to use Context AI.");
+      return false;
+    }
+    return true;
   }
   let live=null,liveRequest=0,backgroundLink=null,queuedNext=null,upNext=null,libraryContext=null;
   function viewing(ctx){return screen==="read"&&current===ctx?.rec;}
@@ -992,6 +1007,7 @@
   }
   async function edition(ctx,target,background=false){
     if(live!==ctx||!FerryTargets[target])return;
+    if(!allowEngine(prefs.engine,background))return;
     const f=ctx.flow,doc=f.doc,opts=translationOptions(),stamp=epoch;
     prefs.target=target;savePrefs(!background);notice="";
     try{
@@ -1065,6 +1081,7 @@
   }
   function prepareNext(url){
     if(!url||backgroundLink)return;
+    if(!allowEngine(prefs.engine,true))return;
     if(live?.rec===current&&!live.flow.status().complete){queuedNext=url;showNext();return;}
     upNext=null;const token="next-"+Date.now();backgroundLink={url,token,target:current?.doc.target||prefs.target,context:nextContext(url)};showNext();
     if(!FerryDevice.preload(url,token,prefs.adBlock!=="off")){backgroundLink=null;showNext();toast("Background chapter opening is unavailable.");}
@@ -1171,18 +1188,18 @@
     const buttons=!u?action("accountIn","Sign in","lock","btn primary")+action("accountNew","Create account"):
       (u.verified?action("accountSync","Sync now"):action("accountCheck","I verified my email")+action("accountVerify","Resend email"))+
       action("accountOut","Sign out")+action("accountDelete","Delete account","","linkbtn");
-    const status=u?(u.owner?"Owner access · ":"")+FerryAccount.status():"Read for free as a guest. Sign in to sync your reading progress and followed series.";
+    const status=u?(u.owner?"Owner access · ":"")+FerryAccount.status():"Read for free as a guest. Sign in for online AI and to sync your reading progress and followed series.";
     return pref(u?esc(u.email):"Guest",esc(status),FerryAccount.configured?'<div class="actions">'+buttons+'</div>':"");
   }
   function authDialog(mode){
     const reset=mode==="reset",remove=mode==="remove",create=mode==="create",signed=FerryAccount.profile();
     const title=remove?"Delete account":reset?"Reset password":create?"Create a Panel Ferry account":"Sign in to Panel Ferry";
     const intro=remove?"Enter your password to erase the cloud account and its synced reading data. Local chapters stay on your device.":
-      reset?"Firebase will email a link to reset your password.":"Sync reading preferences, catalog progress and followed series across devices.";
+      reset?"Firebase will email a link to reset your password.":"Use online AI and sync reading preferences, catalog progress and followed series across devices.";
     dialog(title,'<p>'+esc(intro)+'</p><form id="accountForm"><label class="field" for="accountEmail">Email</label><input id="accountEmail" type="email" autocomplete="email" required'+(remove?' readonly value="'+esc(signed?.email)+'"':"")+'>'+
       (reset?"":'<label class="field" for="accountPass">Password</label><input id="accountPass" type="password" autocomplete="'+(create?"new-password":"current-password")+'" required '+(create?'minlength="10"':"")+'>')+
       '<p class="error" id="accountError" role="alert"></p><div class="actions"><button class="btn primary" type="submit">'+esc(remove?"Delete account":reset?"Send reset link":create?"Create account":"Sign in")+'</button>'+
-      (mode==="signIn"?action("accountReset","Forgot password?","","linkbtn"):"")+'</div></form>');
+      (mode==="signIn"?action("accountNew","Create account","","linkbtn")+action("accountReset","Forgot password?","","linkbtn"):"")+'</div></form>');
     $("#accountForm").onsubmit=async e=>{
       e.preventDefault();const email=$("#accountEmail").value,input=$("#accountPass"),password=input?.value||"",button=e.target.querySelector('button[type="submit"]'),error=$("#accountError");button.disabled=true;
       try{
@@ -1238,6 +1255,7 @@
       return;
     }
     if(a==="contextOff"||a==="contextConfirm"){
+      if(a==="contextConfirm"&&!allowEngine("ai"))return;
       prefs.contextAI=a==="contextConfirm";
       if(prefs.contextAI)prefs.engine="device";
       savePrefs(false);closeModal();settings();return;
@@ -1253,10 +1271,13 @@
       return;
     }
     if(a==="cloudVisionOff"||a==="cloudVisionConfirm"){
+      if(a==="cloudVisionConfirm"&&!allowEngine("ai"))return;
       prefs.cloudVision=a==="cloudVisionConfirm";savePrefs(false);closeModal();settings();return;
     }
     if(a==="useContextAI"||a==="useHorde"){
-      prefs.engine=a==="useHorde"?"horde":"ai";savePrefs(false);closeModal();
+      const engine=a==="useHorde"?"horde":"ai";
+      if(!allowEngine(engine))return;
+      prefs.engine=engine;savePrefs(false);closeModal();
       if(screen==="choose")chooseView(true);else settings();
       return;
     }
@@ -1267,6 +1288,7 @@
     if(a==="proofread")return proofread(Number(b.dataset.item),Number(b.dataset.line));
     if(a==="livePause"&&live){
       const f=live.flow,s=f.status();
+      if((s.complete||s.error||!s.running)&&!allowEngine(f.header().options.engine))return;
       if(s.complete){live.rec.inFlight=true;f.retryRemaining();}
       else if(s.error||!s.running)f.start();else f.pause();
       await remember(live);return;
@@ -1287,7 +1309,11 @@
         '<div class="find-results">'+(groups.join("")||'<p>Dialogue will appear as the artwork is recognized.</p>')+'</div>');
       return;
     }
-    if(a==="retryPiece"&&live){if(live.rec)live.rec.inFlight=true;live.flow.retry(Number(b.dataset.item));await remember(live);return;}
+    if(a==="retryPiece"&&live){
+      if(!allowEngine(live.flow.header().options.engine))return;
+      if(live.rec)live.rec.inFlight=true;
+      live.flow.retry(Number(b.dataset.item));await remember(live);return;
+    }
     if(a==="prepareNext"){prepareNext(current?.doc.next);return;}
     if(a==="openPrepared"){if(live?.background&&live.rec){live.background=false;upNext=null;showLive(live);}else if(upNext){const r=upNext;upNext=null;openRecord(r);}return;}
     if(a==="findChapter")return findPanel();
@@ -1374,6 +1400,7 @@
     if(a==="confirmPack"){try{await FerryDevice.remove(b.dataset.val);closeModal();settings();}catch{toast("Could not remove this pack.");}return;}
     if (a === "pref") {
       const k = b.dataset.pref;
+      if(k==="engine"&&!allowEngine(b.dataset.val))return;
       if(k==="engine"&&b.dataset.val==="horde"&&prefs.engine!=="horde"){
         return dialog("Use AI Horde?",'<p>Free online translation with no daily chapter cap in Panel Ferry. Processing time depends on the volunteer queue.</p>'+
           '<p>Volunteer operators can read the chapter title, recognized text, nearby dialogue and earlier translations. Artwork stays on this device during translation.</p>'+

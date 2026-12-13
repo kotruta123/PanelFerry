@@ -653,7 +653,7 @@ const FerryLettering=(()=>{
     if(rows.some(rgb=>deviation(rgb,background)>90))return null;
     return {left,top,w,h,inset:Array(h).fill(layer.inset),paper:rows,foreground,mask:{lines,white,uniform,central:background}};
   }
-  function seamCanvas(img,region){
+  function seamCanvas(img,region,maxSize=100){
     const {height,upper,width,nextHeight}=region.seam;
     if(!img?.complete||img.naturalWidth!==width||!validBox(region.box)||!Number.isInteger(height)||
       !Number.isInteger(upper)||upper<=0||upper>=height||height>880||width>1800)return null;
@@ -664,7 +664,7 @@ const FerryLettering=(()=>{
     const ctx=c.getContext("2d");
     ctx.textAlign="center";ctx.textBaseline="middle";
     if(/[\u0590-\u08ff]/u.test(region.translated))ctx.direction="rtl";
-    for(let size=Math.min(100,Math.floor(width*.056),height);size>=5;size--){
+    for(let size=Math.min(maxSize,Math.floor(width*.056),height);size>=5;size--){
       ctx.font="650 "+size+"px system-ui, sans-serif";
       const lines=wrap(ctx,region.translated,c.width-5-2*Math.max(...region.seam.inset)),step=size*1.12;
       if(!lines.length||lines.length*step>height-4)continue;
@@ -786,12 +786,15 @@ const FerryLettering=(()=>{
     // the same patch as the native reader at the original image resolution.
     if(region.seam||!fitText(el,layer,img.naturalWidth)){
       const saved=painted.get(mask);
-      if(saved?.text!==text||saved?.src!==img.src||saved.layer!==layer){
-        const canvas=region.seam?seamCanvas(img,region):letteredCanvas(img,layer,text);
+      // Both strips must use the same font cap as adjacent single-panel
+      // dialogue even when a desktop reader enlarges the source image.
+      const maxSize=region.seam?Math.min(100,Math.floor(32*img.naturalWidth/Math.max(1,img.clientWidth))):100;
+      if(saved?.text!==text||saved?.src!==img.src||saved.layer!==layer||saved.maxSize!==maxSize){
+        const canvas=region.seam?seamCanvas(img,region,maxSize):letteredCanvas(img,layer,text);
         if(!canvas)return;
         mask.width=canvas.width;mask.height=canvas.height;
         mask.getContext("2d").drawImage(canvas,0,0);
-        painted.set(mask,{text,src:img.src,layer});
+        painted.set(mask,{text,src:img.src,layer,maxSize});
       }
       const box=position(layer?.frame||region.box);
       Object.assign(mask.style,box);mask.hidden=false;

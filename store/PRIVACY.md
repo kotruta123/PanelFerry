@@ -14,7 +14,7 @@ Use Settings to sign out or choose **Delete cloud account**. Deletion clears syn
 
 ## Optional AI Horde translation
 
-Selecting **AI Horde** and confirming the prompt sends recognized text, the chapter title, language choices, nearby dialogue and earlier translations directly to AI Horde. Volunteer server operators can read that text. Requests use anonymous access. The reader keeps artwork on the device for this mode. Change the engine under **Settings → Translation** to stop using this provider.
+Panel Ferry checks your sign-in before using **AI Horde**. After you select this option and confirm, the reader sends recognized text, the chapter title, language choices, nearby dialogue and earlier translations directly to AI Horde. Volunteer server operators can read that text. The reader uses anonymous access to AI Horde and keeps your Firebase credentials and artwork on your device for this mode. Change the engine under **Settings → Translation** to stop using this provider.
 
 ## Optional Context AI and web imports
 

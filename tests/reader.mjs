@@ -139,7 +139,8 @@ console.log("Complete Korean questions, repeated dialogue, artwork-specific cont
 
 env.FERRY_WEB_CONFIG={aiOrigin:"https://panelferry-test.workers.dev"};
 let signedIn=true;
-env.FerryAccount={profile:()=>({verified:signedIn}),relayToken:async()=>"test-id-token"};
+env.FerryAccount={profile:()=>({verified:signedIn}),relayToken:async()=>"test-id-token",
+  aiSession:async()=>new AbortController().signal};
 env.AbortController=AbortController;
 const aiRequests=[];
 env.fetch=async(url,options)=>{
@@ -334,7 +335,13 @@ assert.equal(f.candidate({...r,uncertainBox:true},[],800,1000),null,"Model-only 
 console.log("31 different inputs: two native batches on first read, zero additional calls on repeat. Translation memory separates languages, quality and cloud context.");
 console.log("Clean balloon eligibility passed for flat lettering, textured borders, overlapping regions, clipped boxes and uncertain OCR.");
 
+const accountSession=new AbortController();
+let hasAccount=true;
 const webContext=vm.createContext({
+  FerryAccount:{aiSession:async()=>{
+    if(!hasAccount)throw Error("Sign in to Panel Ferry to use online AI.");
+    return accountSession.signal;
+  }},
   URL,console,setTimeout,clearTimeout,setInterval,clearInterval,document:{hidden:false},
   FerryWeb:{web:true},FerryLanguage:{detect:()=>"ko"},FerryData:env.FerryData,
   navigator:{userActivation:{isActive:true}},
@@ -437,4 +444,13 @@ const interrupted=vm.runInContext("FerryHorde",webContext).translate({from:"ko",
   ()=>setTimeout(()=>controller.abort(),0));
 await assert.rejects(interrupted,/Paused/);
 assert.equal(callsToHorde,6,"Pause cancels the queued retry.");
-console.log("Guest AI Horde translation uses chapter context, isolated caching and online-only retries.");
+clock+=5000;
+const signedOut=vm.runInContext("FerryHorde",webContext).translate({from:"ko",to:"ru",texts:["왜?"],context:"Chapter one"},
+  new AbortController().signal,()=>accountSession.abort());
+await assert.rejects(signedOut,/Paused/);
+assert.equal(callsToHorde,7,"Sign-out cancels the queued retry.");
+hasAccount=false;
+await assert.rejects(askHorde("Chapter one"),/Sign in/,"Guests cannot reuse the AI phrase cache.");
+await assert.rejects(vm.runInContext("FerryHorde",webContext).translate({from:"ko",to:"ru",texts:["왜?"]},controller.signal),/Sign in/);
+assert.equal(callsToHorde,7);
+console.log("Signed-in AI Horde requests use chapter context and isolated caching. Guest requests are blocked.");

@@ -322,7 +322,9 @@ const FerryPanels = (() => {
         light.push(pos);
       }
     }
-    if(onPaper&&(strokes<4||right-left<width*.72))return null;
+    // The white counters in ordinary black type (우, 부) can look like
+    // outlined strokes. A thin band of holes cannot replace the full line.
+    if(onPaper&&(strokes<4||right-left<width*.72||bottom-top+1<height*.42))return null;
     if(strokes<2||right-left<width*.55||light.length<w*h*.02||light.length>w*h*.25)return null;
     return {light,mask,left,top,right,bottom};
   }

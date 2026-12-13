@@ -309,6 +309,16 @@ async function recognize(image,detail,allowGlow){
         }
       }
       let outlined=false;
+      // Short cries on white paper often lose the vertical vowel when
+      // compressed. Compare readings at a wider pitch before discarding them.
+      if(print&&h>=width*.08&&h<=width*.18&&w>=h*.72&&w<=h*1.6&&
+        reading.confidence<.94&&/^[가-힣][.…·]*$/u.test(reading.text)){
+        const wide=await readLine(x,y,w,h,1.66);
+        const tilted=await readLine(x,y,w,h,1.66,w<h*1.2?.16:-.16);
+        const best=tilted.confidence>wide.confidence?tilted:wide;
+        if(best.confidence>=.85&&best.confidence>reading.confidence&&Math.min(wide.confidence,tilted.confidence)>=.55&&
+           wide.text[0]===tilted.text[0]&&/^[가-힣][.…·]*$/u.test(best.text))reading=best;
+      }
       if(!print&&reading.confidence<.8&&h>=width*.10&&h<=width*.25&&w>h*1.35){
         const crop=outlineCrop(pixels,width,height,...line);
         if(crop){

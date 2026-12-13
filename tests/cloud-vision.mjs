@@ -28,11 +28,22 @@ try{
   chromium=await openChromium(base);
   const {evaluate,until}=chromium;
   await until('typeof FerryFlow!=="undefined" && !!document.querySelector("#openform")');
+  const settings='button[data-do="settings"]', home='button[data-do="home"]';
+  await click(settings);
+  for(const engine of ["horde","ai"]){
+    await click('[data-pref="engine"][data-val="'+engine+'"]');
+    await until('!!document.querySelector("#accountForm")');
+    assert.equal(await evaluate('!!document.querySelector(\'[data-do="useHorde"],[data-do="useContextAI"]\')'),false);
+    await click('[data-do="close"]');
+  }
+  await click(home);
+  await until('!!document.querySelector("#openform")');
   await evaluate(`(()=>{
     const original="서둘러. 마지막 배가 곧 출발한대!";
     const box=[.214,.111,.572,.142];
     window.visionTest={requests:[],fail:false,needsReview:false};
     FerryAccount.profile=()=>({verified:true,email:"reader@example.com"});
+    FerryAccount.aiSession=async()=>new AbortController().signal;
     FerryAccount.relayToken=async()=>"fixture-token";
     FerryLanguage.analyze=async(_snapshot,_progress,_active,_device,_options,hooks)=>{
       for(const [index,item] of hooks.page.items.entries()){
@@ -61,7 +72,6 @@ try{
     };
   })()`);
 
-  const settings='button[data-do="settings"]', home='button[data-do="home"]';
   async function click(selector){
     await until("!!document.querySelector("+JSON.stringify(selector)+")");
     await evaluate("document.querySelector("+JSON.stringify(selector)+").click()");

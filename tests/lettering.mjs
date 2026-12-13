@@ -88,6 +88,22 @@ assert.equal(paddle.regions([credit],690,1600).length,1,"Ordinary short dialogue
 assert.equal(dialog.changesKoreanQuestion("왜?","И что?","ru"),true);
 assert.equal(dialog.changesKoreanQuestion("왜?","Почему?","ru"),false);
 const panels=vm.runInContext("FerryPanels",env);
+// The holes of repeated black glyphs span the width of the line but only
+// the top third of its height. Both OCR and repair must use the full ink.
+function counterRow(coreHeight){
+  const image=new Uint8ClampedArray(200*80*4).fill(255);
+  for(let n=0;n<5;n++){
+    const left=10+n*38;
+    for(let y=10;y<66;y++)for(let x=left;x<left+26;x++){
+      if(x>=left+4&&x<left+22&&y>=14&&y<14+coreHeight)continue;
+      const pos=4*(y*200+x);
+      image.fill(0,pos,pos+3);
+    }
+  }
+  return panels.outlinedStrokes(image,200,80,[4,4,192,72],true);
+}
+assert.equal(counterRow(14),null);
+assert.ok(counterRow(38));
 const pause=new Uint8ClampedArray(690*64*4).fill(255);
 for(let y=24;y<32;y++)for(let x=100;x<196;x++){
   if((x-100)%16<8)pause.fill(0,(690*y+x)*4,(690*y+x)*4+3);

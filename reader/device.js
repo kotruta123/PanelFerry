@@ -211,14 +211,20 @@
     const aiName=community?"AI Horde":"Context AI";
     const cloud=deepL||ai,shared=deepL&&options.relay===true;
     const compact=typeof window.PanelHost?.compact==="function"&&!fallbackOnly;
-    const check=()=>{if(!active())throw Error("Paused.");};
+    const contextAvailable=(ai||options.cloudVision)&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
+    const session=community||contextAvailable?await FerryAccount.aiSession():null;
+    const check=()=>{
+      if(session?.aborted)throw Error("Sign in again to use online AI.");
+      if(!active())throw Error("Paused.");
+    };
+    check();
     const doc=JSON.parse(JSON.stringify(page));doc.target=to;doc.originalOnly=false;
     const title={text:doc.title||"",lang:FerryLanguage.detect(doc.title,doc.lang)};
     const speech=new Set(doc.items.flatMap(item=>item.type==="image"?item.regions||[]:[]));
     const engines=new Set();
     const all=[title,...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
     const ordered=all.filter(rec=>{
-      if(options.cloudVision&&speech.has(rec)&&rec.visionTarget===to&&rec.translated?.trim()&&rec.translationProvider){
+      if(options.cloudVision&&contextAvailable&&speech.has(rec)&&rec.visionTarget===to&&rec.translated?.trim()&&rec.translationProvider){
         engines.add(rec.translationProvider);return false;
       }
       delete rec.visionTarget;
@@ -260,7 +266,7 @@
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v6",dialogue,e.from,to,context,position,text]):
+        const key=community?JSON.stringify(["pf29","horde-v7",dialogue,e.from,to,context,position,text]):
           cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,position,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
@@ -269,6 +275,7 @@
     const entries=[...jobs.values()],hits=await FerryData.read("phrases",entries.map(j=>j.key));check();
     let done=0;
     hits.forEach((value,i)=>{
+      if(ai&&!session)return;
       const job=entries[i];
       const text=translatedText(value,job,to);
       if(usable(text,job,to)){job.value=text;job.provider=ai?aiName:"Translation memory";done++;}
