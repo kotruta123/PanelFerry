@@ -320,6 +320,7 @@ for(const [lang,target,source,answers] of [
   const result=await env.FerryDevice.translate(scene,target,"",()=>{},()=>false,()=>true,{engine:"horde"});
   assert.deepEqual(Object.values(calls[0].lines),[source[0]+" | "+source[1],source[2]]);
   assert.deepEqual(calls[0].positions,[0,2]);
+  assert.ok(calls[0].context.includes("[0] "+source[0]+" | "+source[1]+"\n[2] "+source[2]));
   assert.deepEqual(Array.from(result.items[0].regions,r=>r.translated),answers);
   assert.equal(calls.length,target==="ru"?2:1);
   if(target==="ru")assert.deepEqual(calls[1].positions,[0,1]);
@@ -369,3 +370,49 @@ env.fetch=async()=>{
 const correctedLoss=await env.FerryDevice.translate(loss,"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
 assert.match(correctedLoss.items[0].regions[0].translated,/несправедливую смерть/u);
 assert.equal(agreementChecks,2);
+
+const chapterNames=["아루와 아이들","아루야!","미리야!"];
+env.fetch=async()=>({ok:true,json:async()=>({choices:[{finish_reason:"stop",
+  message:{content:JSON.stringify({0:"А Ру и дети",1:"Ру!",2:"Мири!"})}}]})});
+const names=await env.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:chapterNames.map(text=>({text,lang:"ko"}))}]},
+  "ru","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.deepEqual(Array.from(names.items[0].regions,r=>r.translated),["Ару и дети","Ару!","Мири!"]);
+
+// Each syllable of an earlier adjective can look like a different word.
+for(const [target,echo] of [["ru","Разочарована…"],["en","Disappointed…"]]){
+  const scene=["Estoy decepcionada.","DE… CEP… CIO… NADA…","Yo… no… sé…"];
+  env.fetch=async(url,{body})=>{
+    const {lines}=JSON.parse(JSON.parse(body).messages[1].content);
+    assert.deepEqual(Object.values(lines),[scene[0],"Decepcionada…",scene[2]]);
+    const content=JSON.stringify(target==="ru"?["Я разочарована.",echo,"Я… не… знаю…"]:["I'm disappointed.",echo,"I… don't… know…"]);
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  };
+  const translated=await env.FerryDevice.translate({lang:"es",items:[{type:"image",regions:scene.map(text=>({text,lang:"es"}))}]},
+    target,"",()=>{},()=>false,()=>true,{engine:"horde"});
+  assert.equal(translated.items[0].regions[1].translated,echo);
+}
+
+const shifted=["No sé si","Pasará.","Él me llamó.","Yo contesté.","¿Quién era?"];
+const expected=["I don't know if","it'll happen.","He called me.","I answered.","Who was it?"];
+let shiftCalls=0;
+env.fetch=async(url,{body})=>{
+  const {lines}=JSON.parse(JSON.parse(body).messages[1].content);
+  const first=shiftCalls++===0;
+  if(!first)assert.deepEqual(Object.values(lines),shifted.slice(2));
+  const content=JSON.stringify(first?[expected[0]+" | "+expected[1],"He | called me.",expected[4],expected[4]]:expected.slice(2));
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const fixedShift=await env.FerryDevice.translate({lang:"es",items:[{type:"image",regions:shifted.map(text=>({text,lang:"es"}))}]},
+  "en","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.deepEqual(Array.from(fixedShift.items[0].regions,r=>r.translated),expected);
+assert.equal(shiftCalls,2);
+
+let perspectiveCalls=0;
+env.fetch=async()=>{
+  const content=JSON.stringify([perspectiveCalls++?"Я пойду с тобой.":"Ты пойдёшь со мной."]);
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const perspective=await env.FerryDevice.translate({lang:"es",items:[{type:"image",regions:[{text:"Yo iré contigo.",lang:"es"}]}]},
+  "ru","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.equal(perspective.items[0].regions[0].translated,"Я пойду с тобой.");
+assert.equal(perspectiveCalls,2);

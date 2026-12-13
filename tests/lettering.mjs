@@ -397,6 +397,13 @@ const spanish=dialog.finish([
   {...rows[1],text:"MI HERMANA?",group:"crop0:1"}
 ],700,1000,detect,"en");
 assert.deepEqual(Array.from(spanish,r=>[r.lang,r.text]),[["es","¿DÓNDE ESTÁ MI HERMANA?"]]);
+const withoutPunctuation=dialog.finish([
+  {...rows[0],text:"NO PUEDO",lang:"es",group:"crop0:2"},
+  {...rows[1],text:"DECIR NADA",lang:"ca",group:"crop0:2"}
+],700,1000,detect,"en");
+assert.deepEqual(Array.from(withoutPunctuation,r=>[r.lang,r.text]),[["es","NO PUEDO DECIR NADA"]]);
+assert.equal(dialog.spanishPanel([{text:"I have a new book.",confidence:.96}]),false);
+assert.ok(dialog.sensible("UU… UUH…",.92,true));
 const device={nativeOCR:true,call:async()=>{
   nativeCalls++;
   return {lines:nativeCalls===1?[{text:"왔어…?",confidence:.92,lang:"ko",box:boxes[1]}]:[]};

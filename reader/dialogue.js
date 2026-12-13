@@ -10,6 +10,10 @@ const FerryDialogue=(()=>{
       .replace(/\s*([,.!?:;…])/gu,"$1").replace(/…(?=[\p{L}¡¿])/gu,"… ");
     if(lang==="en")result=result.replace(/^\|(?=\s+(?:am|was|do|did|have|had|can|will|would|should|could)(?:n['’]t)?\b)/iu,"I");
     if(lang==="es"){
+      // A detached accent or decoration may be read as a full stop between
+      // a short Spanish function word and its continuation on the next line.
+      result=result.replace(/\b(YO ME|[A-ZÁÉÍÓÚÑ]{3,} A)\.\s+(?=[A-ZÁÉÍÓÚÑ]{2})/gu,"$1 ")
+        .replace(/\b([A-ZÁÉÍÓÚÑ]{2,})[”™](?=\s|$)/gu,(all,word)=>/["“«]/u.test(result)?all:word+"~");
       result=result.replace(/^[+.»·]{3,}\s*(?=¿)/u,"… ")
         .replace(/^(…\s*)?g([A-ZÁÉÍÓÚÑ]{2,})(?=\s+.*\?)/u,(_,start,word)=>(start||"")+"¿"+word.toLowerCase())
         .replace(/(¿[^?¿!]+)\.$/u,"$1?")
@@ -72,6 +76,7 @@ const FerryDialogue=(()=>{
       if(/^(?:ven|voy|ve|tío|tía|él|run)$/u.test(key(value)))return confidence>=(cropped?.86:.91);
       return shortWords.has(key(value))&&confidence>=(cropped?.66:.84);
     }
+    if(cropped&&confidence>=.68&&/^[aeiou]{2,}…\s*[aeiou]{2,}h[.…!]*$/iu.test(value))return true;
     if(cropped&&/^헉[.·…!?]*$/u.test(value)&&confidence>=.85)return true;
     if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
       (/[!?？！]/u.test(value)||cropped&&/\p{Script=Hangul}/u.test(value));
@@ -122,7 +127,7 @@ const FerryDialogue=(()=>{
 
   function promotion(value){
     const text=normalize(value);
-    return /\b(?:read|watch)\s+(?:comics?|manga|manhwa|webtoons?).{0,44}online.{0,32}(?:free|18\+)|\b(?:join\s+instacams|cam\s+to\s+cam\s+now)\b/iu.test(text);
+    return /\b(?:read|watch)\s+(?:comics?|manga|manhwa|webtoons?).{0,44}online.{0,32}(?:free|18\+)|\b(?:join\s+instacams|cam\s+to\s+cam\s+now)\b|\bvis[ií]tanos\s+en\s*:?\s*.{0,35}\.(?:com|net|org)\b/iu.test(text);
   }
   function promotionHeader(rows,width,height){
     if(height<=width)return 0;
@@ -158,7 +163,12 @@ const FerryDialogue=(()=>{
     return false;
   }
   function spanishPanel(rows){
-    return rows.some(r=>r.confidence>=.83&&/[¿¡]\p{Script=Latin}/u.test(r.text));
+    if(rows.some(r=>r.confidence>=.83&&/[¿¡]\p{Script=Latin}/u.test(r.text)))return true;
+    // A site can be in English while all the artwork is in Spanish.
+    // Consider several lines together before assigning languages to fragments.
+    const words=rows.filter(row=>row.confidence>=.70).map(row=>row.text.toLowerCase()).join(" ").match(/\p{L}+/gu)||[];
+    const markers=words.filter(word=>/^(?:una|esto|estoy|estas|estás|ahora|muy|nunca|puedo|puede|nada|otra|otras|sobre|que|qué|quiero|tú|sigue|hace|cómo|como|pero|porque|siquiera|gracias|dónde|sus|tengo|eres|debe|así|sí)$/u.test(word));
+    return new Set(markers).size>=2;
   }
   function finish(rows,width,height,detect,hint="",force=""){
     // An English site can host Spanish pages. Keep continuations in the opening line's language.

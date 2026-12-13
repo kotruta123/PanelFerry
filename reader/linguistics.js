@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=41;
+  const recognitionVersion=42;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -203,12 +203,15 @@
     const paddle=typeof FerryPaddle!=="undefined"?FerryPaddle.scanner():null;
     if(hooks.onCancel)hooks.onCancel(()=>{stopped=true;abort.abort();paddle?.close();if(worker){worker.terminate();worker=null;}});
     function pick(){const priority=hooks.priority?.();if(Number.isInteger(priority)){for(const n of pending)if(n>=priority)return n;}return pending.values().next().value;}
+    // The page language on a comic host is often the navigation language.
+    // Use bilingual recognition until the artwork establishes its own language.
+    const bilingual=lang=>page.comic&&!forced&&(!lang||lang==="en"||lang==="und");
     const appleVision=p=>device.apple&&!p.localImage&&!hooks.localBlob?.(p)&&
-      !["ko","es"].includes(forced||p.hint||p.siteHint||hint)&&options.ocrDetail!=="detailed";
+      !bilingual(p.hint||p.siteHint||hint)&&!["ko","es"].includes(forced||p.hint||p.siteHint||hint)&&options.ocrDetail!=="detailed";
     function fetchPanel(i){if(i==null||fetches.has(i))return;
       const p=page.items[i];if(appleVision(p))return;
       const promise=(async()=>{
-        const retained=hooks.localBlob?.(p);if(retained)return retained;
+        const retained=hooks.localBlob?.(p,i);if(retained)return retained;
         if(p.localImage){const b=await FerryImports.blob(p.localImage);if(!b)throw Error("Image unavailable.");return b;}
         if(typeof FerryWeb!=="undefined"&&FerryWeb.web)return FerryWeb.imageBlob(p.src,abort.signal);
         const response=await fetch(p.src,{signal:abort.signal});if(!response.ok)throw Error("Image unavailable.");return response.blob();})();
@@ -310,23 +313,26 @@
       const wanted=detailed?1170:840,scale=Math.min(detailed?1.85:1.55,(detailed?1580:1500)/width,Math.max(1,wanted/width));
       const script=["ja","ko","zh","hi"].includes(language)?language:"latin";
       const out=[],unread=[],evidence=[],tentative=[],maxHeight=Math.max(160,Math.floor(1510/scale));
-      const overlap=script==="ko"?Math.min(250,Math.floor(maxHeight*.23)):Math.min(118,Math.floor(maxHeight*.16));
+      const latin=latinHints.has(language)||language==="und"||!language;
+      const strip=latin&&page.comic&&(width<1000||height>width*2.7);
+      const overlap=script==="ko"||strip?Math.min(250,Math.floor(maxHeight*.23)):Math.min(118,Math.floor(maxHeight*.16));
       let lastTile=-1,nativeError=portable,usedNative=false;
       for(let y=0;y<height;y+=maxHeight-overlap){
         check();
+        if(height>maxHeight)hooks.tile?.(Math.min(100,Math.floor(100*y/height)));
         const h=Math.min(height-y,maxHeight),canvas=document.createElement("canvas");
         canvas.width=Math.ceil(width*scale);canvas.height=Math.ceil(h*scale);
         const W=canvas.width,H=canvas.height;
         const ctx=canvas.getContext("2d",{willReadFrequently:true});
         ctx.fillStyle="white";ctx.fillRect(0,0,W,H);ctx.drawImage(img,0,y,width,h,0,0,W,H);
         const pixels=ctx.getImageData(0,0,W,H).data;
-        const latin=latinHints.has(language)||language==="und"||!language;
-        const prospects=vertical?[]:latin?FerryPanels.latinSpots(pixels,W,H,language==="es"&&width>=1000):FerryPanels.spots(pixels,W,H,false,script==="ko");
+        const prospects=vertical?[]:latin?FerryPanels.latinSpots(pixels,W,H,language==="es"&&!strip&&width>=1000,strip):FerryPanels.spots(pixels,W,H,false,script==="ko");
         if(script==="ko"&&!vertical)prospects.push(...FerryPanels.spots(pixels,W,H,true,true));
         const flat=script==="ko"&&H<W*.58&&[W+1,2*W-2,(H-2)*W+1,(H-1)*W-2].every(i=>
           Math.min(pixels[i*4],pixels[i*4+1],pixels[i*4+2])>=232);
         const normalized=([a,b,w,hh])=>[a/W,(y+b*h/H)/height,w/W,hh*h/H/height];
-        const clearSpot=spot=>spot.clearMargin&&!(script==="ko"&&spot.soft&&spot.rect[2]<W*.14);
+        const clearSpot=spot=>spot.clearMargin&&!(script==="ko"&&spot.soft&&spot.rect[2]<W*.14)&&
+          !(spot.comic&&spot.soft&&spot.lines.every(([,,w,h])=>w<Math.max(3*h,W*.12)));
         for(const spot of prospects){
           // A partial tile at the panel edge may have a better reading in its overlap.
           if(spot.rect[1]<=2&&y>0||spot.rect[1]+spot.rect[3]>=H-2&&y+h<height)continue;
@@ -419,7 +425,7 @@
             for(const row of retry){
               const located=FerryPanels.locate(row.box,mapping);
               const spot=prospects[located?.group];
-              if(!spot?.cleanEdges)continue;
+              if(!spot?.cleanEdges||spot.comic&&row.confidence>=.60)continue;
               const [,top,,bottom]=located.box;
               const line=spot.lines.find(([,y,,h])=>(top+bottom)/2>=y&&(top+bottom)/2<=y+h);
               if(!line)continue;
@@ -447,12 +453,13 @@
               const spanish=await workerFor("es",false,detailed);check();
               const retry=await timed(spanish.recognize(raster.bytes,{tessedit_pageseg_mode:ws?"6":"11"},{text:true,blocks:true}),
                 18000,"Spanish panel reread timed out.");check();
-              const plain=text=>text.normalize("NFD").replace(/\p{M}/gu,"").trim();
+              const plain=text=>text.normalize("NFD").replace(/\p{M}/gu,"").trim().toLowerCase();
               for(const [i,row] of readLines(retry).entries()){
                 if(raws[i]&&row.confidence>=.72&&/[áéíóúüñ]/iu.test(row.text)&&plain(row.text)===plain(raws[i].text)){
                   raws[i].text=row.text;
                 }
               }
+              language="es";
             }catch{check();}
           }
           if(mapping&&script==="ko"){
@@ -660,7 +667,7 @@
       regions.review=checkLineCoverage(regions,regions.evidence,regions.uncertain);
       if(!forced&&regions.length&&device.identify&&script==="latin"){
         const latin=regions.filter(r=>/^[\p{Script=Latin}\p{N}\P{L}]+$/u.test(r.text));
-        if(latin.length){
+        if(latin.some(row=>row.lang==="und")){
           const guess=await device.call(device.apple?"detect":"identify",{text:latin.map(r=>r.text).join(" ").slice(0,3200)});check();
           if(latinHints.has(base(guess.lang))&&(guess.confidence===undefined||guess.confidence>=.73)){
             for(const row of latin){
@@ -697,14 +704,25 @@
           if(result.signature||!rows.some(r=>r.text)&&!result.review)return result;
         }
       }
-      if(language==="es"&&device.nativeOCR&&page.comic){
+      if(device.nativeOCR&&page.comic&&(language==="es"||bilingual(language)&&!panelVotes.en)){
         // Use the same Spanish-first packs and inverted crops as the web reader.
         try{
           const shared=await recognize(img,language,false,detailed,true);
-          if(shared.length&&!shared.review)return shared;
+          if(!shared.review&&(shared.length||!detailed))return shared;
           const native=await recognize(img,language,false,detailed).catch(()=>null);
           check();
-          return native?.length>shared.length?native:shared;
+          if(!native?.length)return shared;
+          // Only recover missing baselines. Counting native fragments as
+          // extra bubbles can replace an intact speech with a split reading.
+          const extra=native.readings.filter(row=>row.confidence>=.72&&
+            !shared.readings.some(prior=>prior.confidence>=.55&&FerryDialogue.coverage(prior.box,row.box)>.55));
+          if(!extra.length)return shared;
+          const readings=[...shared.readings,...extra];
+          const merged=FerryDialogue.finish(readings,img.naturalWidth,img.naturalHeight,detect,language,forced);
+          merged.evidence=shared.evidence;
+          merged.readings=readings;
+          merged.review=checkLineCoverage(merged,merged.evidence);
+          return merged;
         }catch{check();}
       }
       return recognize(img,language,false,detailed);
@@ -809,7 +827,8 @@
         const l=known||p.siteHint||hint||"und",detailed=options.ocrDetail==="detailed"||!!p.ocrReview;
         // Later panels can switch languages after a cover or a translated introduction.
         const samplePanel=done<=3||done%4===0||possibleRaw;
-        const probe=!forced&&alternative&&!["ko","ja","zh","hi"].includes(known||"")&&samplePanel;
+        const spanishChapter=inferred==="es"&&!possibleRaw;
+        const probe=!forced&&!spanishChapter&&alternative&&!["ko","ja","zh","hi"].includes(known||"")&&samplePanel;
         const cacheKey=JSON.stringify([recognitionVersion,detailed,raw,forced||"",l,probe,device.apple?"vision":device.nativeOCR?"mlkit":"tesseract"]);
         try{
           fetchPanel(i);const bytes=fetches.get(i);fetches.delete(i);
@@ -868,7 +887,7 @@
                       p.regions=FerryDialogue.finish([...p.regions.readings,...retry.readings],p.width,p.height,detect,l,forced);
                     }
                     evidence.push(...(retry.evidence||[]));uncertain.push(...(retry.uncertain||[]));
-                  }else if(!p.promotion&&!p.regions.signature&&(probe&&!p.regions.some(r=>r.paddle)||alternative&&!forced&&!p.regions.length)&&p.height>=100&&(device.nativeOCR||samplePanel)&&
+                  }else if(!p.promotion&&!p.regions.signature&&(probe&&!p.regions.some(r=>r.paddle)||alternative&&!forced&&!p.regions.length&&(!spanishChapter||samplePanel))&&p.height>=100&&(device.nativeOCR||samplePanel)&&
                     !FerryDialogue.spanishPanel(p.regions)&&(done<=3||done%4===0||!p.regions.some(r=>r.lang==="es"&&r.confidence>=.83&&r.text.split(/\s+/u).length>=4))){
                     probes++;
                     const candidate=await recognize(img,"ko",false,false).catch(()=>[]);

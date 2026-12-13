@@ -1,10 +1,10 @@
 /* Find groups of glyphs surrounded by uniform light or dark backgrounds before asking OCR to read them. */
 const FerryPanels = (() => {
-  function spots(pixels, width, height, inverted=false, short=false, allowBrief=short, whitePaper=false) {
+  function spots(pixels, width, height, inverted=false, short=false, allowBrief=short, whitePaper=false, comic=false) {
     if (width < 36 || height < 25) return [];
     const stride = width + 1;
     const paper = new Uint32Array(stride * (height + 1));
-    const tinted = short && !inverted ? new Uint32Array(paper.length) : null;
+    const tinted = (short || comic) && !inverted ? new Uint32Array(paper.length) : null;
     const dark = new Uint8Array(width * height);
     for (let y = 0; y < height; y++) {
       let inRow = 0, tintedInRow = 0;
@@ -12,7 +12,7 @@ const FerryPanels = (() => {
         const i = j * 4, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
         const raw = (77*r+150*g+29*b)>>8;
         const light=inverted?255-raw:raw;
-        if(light<(tinted?132:168)&&pixels[i+3]>=248&&(!whitePaper||Math.max(r,g,b)-Math.min(r,g,b)<48))dark[j]=1;
+        if(light<(short&&tinted?132:168)&&pixels[i+3]>=248&&(!whitePaper&&!comic||Math.max(r,g,b)-Math.min(r,g,b)<48))dark[j]=1;
         // A red glow around white letters is dark in luminance even when its red channel is bright.
         const paperPixel=inverted?raw<=62:light>=226&&Math.min(r,g,b)>=(whitePaper?242:201);
         if(paperPixel&&pixels[i+3]>=248)inRow++;
@@ -74,7 +74,7 @@ const FerryPanels = (() => {
     for (const row of rows) {
       let next;
       for (const g of row.letters.sort((a, b) => a.l - b.l)) {
-        if (next && g.l - next.r > Math.max(7, row.unit * (short ? 1.55 : 1.28))) { add(next); next = null; }
+        if (next && g.l - next.r > Math.max(7, row.unit * (comic ? 1.7 : short ? 1.55 : 1.28))) { add(next); next = null; }
         if (!next) next = {...g, letters:1, unit:row.unit};
         else {
           next.r = Math.max(next.r, g.r);
@@ -90,7 +90,7 @@ const FerryPanels = (() => {
     function add(line) {
       if (line.letters >= (allowBrief?2:3) && line.r - line.l >= Math.max(18, line.unit * (allowBrief?1.15:1.65))) lines.push(line);
     }
-    if (short||whitePaper) {
+    if (short||whitePaper||comic) {
       // Hangul syllables and trailing punctuation may occupy different component rows.
       // Include them in the crop when their ink lies beside a lettering baseline.
       for (const line of lines) {
@@ -148,12 +148,24 @@ const FerryPanels = (() => {
       });
   }
 
-  function latinSpots(pixels, width, height, whitePaper=false) {
+  function latinSpots(pixels, width, height, whitePaper=false, comic=false) {
     // Keep the normal contrast threshold for dark ink, even for two-letter replies.
     const candidates = [
-      ...spots(pixels, width, height, false, false, true,whitePaper),
+      ...spots(pixels, width, height, false, false, true,whitePaper,comic),
       ...spots(pixels, width, height, true, true)
-    ].filter(s => s.clearMargin || !s.inverted && s.letters >= 4);
+    ].filter(s => s.clearMargin || !s.inverted && !s.soft && s.letters >= 4);
+    if(comic){
+      for(const spot of candidates){
+        if(spot.inverted)continue;
+        const [x,y,w,h]=spot.rect;
+        const pad=Math.ceil(spot.lines[0][3]*.45);
+        const left=Math.max(x-pad,0);
+        spot.rect=[left,y,Math.min(width,x+w+pad)-left,h];
+        spot.cleanEdges=true;
+        spot.comic=true;
+      }
+      return candidates;
+    }
     if(whitePaper){
       for(const spot of candidates){
         if(spot.inverted||spot.lines.length!==1)continue;
@@ -201,11 +213,11 @@ const FerryPanels = (() => {
 
   // Rounded balloons can have dark artwork inside the corners of a rectangular
   // crop. Clear only ink connected to its outer edge on the OCR copy.
-  function clearCorners(bytes,stride,start,width,height){
+  function clearCorners(bytes,stride,start,width,height,protectedInk){
     const stack=[];
     function clear(x,y){
       const i=start+y*stride+x;
-      if(bytes[i]>=222)return;
+      if(bytes[i]>=222||protectedInk?.[y*width+x])return;
       bytes[i]=255;
       stack.push(y*width+x);
     }
@@ -217,6 +229,59 @@ const FerryPanels = (() => {
       if(x<width-1)clear(x+1,y);
       if(y)clear(x,y-1);
       if(y<height-1)clear(x,y+1);
+    }
+  }
+
+  // A thin oval can touch the first or last bold letter. Keep thick strokes
+  // near a detected baseline when removing components that run off the crop.
+  function boldInk(bytes,stride,start,spot){
+    const [left,top,width,height]=spot.rect;
+    const ink=new Uint8Array(width*height);
+    for(const [x,y,w,h] of spot.lines){
+      const d=Math.max(2,Math.min(4,Math.round(h*.1)));
+      const first=Math.max(d,x-left-Math.floor(h*.78)),last=Math.min(width-d,x-left+w+Math.ceil(h*.4));
+      for(let row=Math.max(d,y-top);row<Math.min(height-d,y-top+h);row++){
+        for(let col=first;col<last;col++){
+          const i=start+row*stride+col;
+          if(bytes[i]>=120||bytes[i-d]>=120||bytes[i+d]>=120||bytes[i-stride*d]>=120||bytes[i+stride*d]>=120)continue;
+          for(let offset=-d;offset<=d;offset+=d){
+            const center=(row+offset)*width+col;
+            ink[center-d]=ink[center]=ink[center+d]=1;
+          }
+        }
+      }
+    }
+    return ink;
+  }
+
+  function straightenRows(bytes,stride,start,spot){
+    const [left,top,width,height]=spot.rect;
+    const row=new Uint8Array(width);
+    let first=0;
+    for(const [n,[x,y,w,h]] of spot.lines.entries()){
+      const next=spot.lines[n+1];
+      const end=next?Math.round((y+h+next[1])/2)-top:height;
+      // Vertical stems give sharper column peaks when slanted letters are upright.
+      function alignment(slope){
+        const columns=new Uint16Array(width);
+        let score=0;
+        for(let j=first;j<end;j+=2){
+          const shift=Math.round((j+top-y-h/2)*slope);
+          for(let k=Math.max(0,-shift);k<Math.min(width,width-shift);k++){
+            if(bytes[start+j*stride+k]<110)score+=++columns[k+shift];
+          }
+        }
+        return score;
+      }
+      const slope=alignment(.34)>alignment(0)*1.02?.34:0;
+      for(let j=first;j<end;j++){
+        const offset=start+j*stride,shift=Math.round((j+top-y-h/2)*slope);
+        row.set(bytes.subarray(offset,offset+width));
+        bytes.fill(255,offset,offset+width);
+        const from=Math.max(0,-shift,x-left-h),to=Math.min(width,width-shift,x-left+w+Math.ceil(h*1.25));
+        for(let k=from;k<to;k++)if(row[k]<180)bytes[offset+k+shift]=row[k];
+      }
+      first=end;
     }
   }
 
@@ -242,15 +307,19 @@ const FerryPanels = (() => {
         for (let xx=0;xx<cw;xx++) {
           const i=((y+yy)*width+x+xx)*4;
           const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
-          const paper=s.inverted?255-((77*r+150*g+29*b)>>8):Math.min(r,g,b);
+          const paper=s.inverted?255-((77*r+150*g+29*b)>>8):s.comic?Math.max(r,g,b):Math.min(r,g,b);
           // Preserve red lettering and strengthen its contrast against flat paper.
           if(xx+shift<0||xx+shift>=cw)continue;
-          bytes[header.length+(cursor+yy)*w+sx+xx+shift]=s.soft?
+          bytes[header.length+(cursor+yy)*w+sx+xx+shift]=s.comic?Math.max(0,Math.min(255,2*(paper-65))):s.soft?
             Math.max(0,Math.min(255,3*((77*r+150*g+29*b)/256-80))):
             paper<175?Math.max(0,paper-38):paper>220?255:paper;
         }
       }
-      if(s.cleanEdges)clearCorners(bytes,w,header.length+cursor*w+sx,cw,ch);
+      if(s.cleanEdges){
+        const start=header.length+cursor*w+sx;
+        clearCorners(bytes,w,start,cw,ch,s.comic&&boldInk(bytes,w,start,s));
+        if(s.comic)straightenRows(bytes,w,start,s);
+      }
       cursor+=ch+24;
     }
     return {bytes,width:w,height:heightWithGutters,mapping:positions};

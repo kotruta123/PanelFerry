@@ -92,7 +92,7 @@
   const scriptLetters=(text,target)=>(text.match(targetScripts[target.split("-")[0]]||/\p{Script=Latin}/gu)||[]).length;
   function translatedText(value,job,target){
     if(typeof value!=="string"||!["en","ru"].includes(target))return value;
-    if(job.from==="es"&&job.dialogue)return value.replace(/[¡¿]/gu,"").trim();
+    if(job.from==="es"&&job.dialogue)return value.replace(/[¡¿]/gu,"").replace(/\*([^*]+)\*/gu,"$1").trim();
     if(job.from!=="ko")return value;
     // Korean confirmation questions often translate to declarative word order in Russian.
     if(target==="ru"&&job.dialogue&&/잖아(?:요)?[?？]$/u.test(job.text)&&!/[?？]/u.test(value))
@@ -266,7 +266,7 @@
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v7",dialogue,e.from,to,context,position,text]):
+        const key=community?JSON.stringify(["pf29","horde-v8",dialogue,e.from,to,context,position,text]):
           cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,position,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
