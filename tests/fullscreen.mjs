@@ -43,6 +43,9 @@ async function press(code,key,windowsVirtualKeyCode){
 }
 const url="http://127.0.0.1:"+server.address().port+"/";
 const visible='!document.querySelector(".focus-toolbar")?.hidden';
+// The reader restores its anchor on the second animation frame after a
+// fullscreen transition. Wait for that layout before taking hit coordinates.
+const settled=()=>evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
 try{
   chromium=await openChromium(url);
   ({call,evaluate,until}=chromium);
@@ -51,6 +54,7 @@ try{
   await until('!!document.querySelector("[data-do=target]")');
   await evaluate('document.querySelector("[data-do=target][data-val=en]").click()');
   await until('!!document.querySelector(".reader-top [data-do=fullscreen]")');
+  await until('document.querySelector(".reading-content .art > img")?.naturalWidth > 0');
   await evaluate(`(()=>{
     const chapter=document.querySelector(".reading-content"),art=chapter.querySelector(".comic-strip");
     for(let i=3;i<5;i++){
@@ -62,6 +66,7 @@ try{
   })()`);
   await button('.reader-top [data-do="fullscreen"]');
   await until('document.fullscreenElement === document.documentElement');
+  await settled();
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".mast")).display'),"none");
   assert.equal(await evaluate('document.documentElement.hasAttribute("data-reader-fullscreen")'),true);
   await button('[data-do="focusPanelList"]');
@@ -78,12 +83,14 @@ try{
   await until('scrollY > '+before);
   await button('.focus-top [data-do="fullscreen"]');
   await until('!document.fullscreenElement && !document.documentElement.hasAttribute("data-reader-fullscreen")');
+  await settled();
   assert.equal(await evaluate('document.activeElement.matches(".reader-top [data-do=fullscreen]")'),true);
 
   await call("Emulation.setDeviceMetricsOverride",{width:390,height:800,deviceScaleFactor:2,mobile:true});
   await call("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:2});
   await evaluate('Object.defineProperty(document,"fullscreenEnabled",{value:false});scrollTo(0,0)');
   await until('innerWidth===390');
+  await settled();
   await press("KeyF","f",70);
   await until('document.documentElement.hasAttribute("data-reader-fullscreen")');
   assert.equal(await evaluate('!!document.fullscreenElement'),false);
