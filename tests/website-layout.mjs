@@ -19,13 +19,14 @@ const env=vm.createContext({setTimeout:(fn,ms)=>ms===12000?setTimeout(fn,ms).unr
     if(op==="patch")return {applied:payload.patch.ref!==12 && payload.patch.ref!==429};
     return {};
   }
-},FerryDialogue:{visible:()=>true,equivalent:(a,b)=>a===b},FerryLettering:{
+},FerryLettering:{
   panelRegions:(items,i)=>items[i].regions||[],patch:(_,region)=>region.box?{box:region.box,data:"cG5n"}:null,overlay:()=>null
 },Image:class {
   naturalWidth=420;naturalHeight=840;
   set src(value){queueMicrotask(this.onload);}
 }});
 env.window=env;
+vm.runInContext(read("dialogue.js"),env);
 const layout=vm.runInContext(read("website-layout.js")+"\nFerryLayout",env);
 const page={url:"https://fixture.example/chapter",layoutVersion:1,items:Array.from({length:430},(_,ref)=>({
   ref,type:"text",text:"Source "+ref,translated:"Translation "+ref
@@ -71,8 +72,8 @@ env.panelLayoutEvent({ready:true,token:opening.token});
 assert.equal(messages.at(-1).op,"close");
 const comic={url:"https://fixture.example/comic",layoutVersion:1,items:[{
   type:"image",ref:0,src:"media?url=panel",originalURL:"https://fixture.example/panel.png",regions:[
-    {text:"Source one",translated:"Translated one",box:[.25,.38,.3,.09]},
-    {text:"Source two",translated:"Translated two"}
+    {text:"Source one",confidence:.95,translated:"Translated one",box:[.25,.38,.3,.09]},
+    {text:"Source two",confidence:.95,translated:"Translated two"}
   ]
 }]};
 assert.equal(await layout.open(comic,()=>{},()=>{},()=>{},0),true);

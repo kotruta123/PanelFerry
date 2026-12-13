@@ -5,6 +5,9 @@ import org.json.*;
 public final class Bridge {
     final ReaderActivity activity;
     Bridge(ReaderActivity a) { activity = a; }
+    @JavascriptInterface public void language(String locale) {
+        activity.runOnUiThread(() -> activity.russianUI = "ru".equals(locale));
+    }
     @JavascriptInterface public void open(final String url, final String id, final boolean blockAds) {
         activity.runOnUiThread(() -> activity.openPublisher(url, id, false, blockAds));
     }

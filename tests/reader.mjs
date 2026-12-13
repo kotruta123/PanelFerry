@@ -388,6 +388,12 @@ webContext.fetch=async(url,request)=>{
   assert.equal(body.reasoning_effort,"none");
   const {context,lines}=JSON.parse(body.messages[1].content);
   assert.match(context,/Chapter one/);
+  if(lines[0]==="아저씨?"){
+    const english=body.messages[0].content.includes("into concise, natural English");
+    const answers=english?["Dad?","Father","Yuwol wrote both","Cry"]:["Папа?","Папа","Юволь написал всё","Плач"];
+    const content=JSON.stringify({...answers});
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  }
   if(lines[0]==="기특하잖아?"){
     return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:'{"0":"Так ты молодец!"}'}}]})};
   }
@@ -412,6 +418,15 @@ const rhetorical=await webContext.FerryDevice.translate({lang:"ko",items:[{type:
   {text:"기특하잖아?",lang:"ko"}
 ]}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",chapter:"Chapter one"});
 assert.equal(rhetorical.items[0].regions[0].translated,"Так ты молодец?");
+for(const target of ["en","ru"]){
+  const texts=["아저씨?","아저씨","글유월 그림|눈냐","푸하"];
+  const output=await vm.runInContext("FerryHorde",webContext).translate({
+    from:"ko",to:target,dialogue:true,texts,context:"Chapter one"
+  },new AbortController().signal);
+  assert.deepEqual([...output.texts],target==="ru"?
+    ["Аджосси?","Аджосси","Текст — Юволь. Рисунок — Нуння","Фух!"]:
+    ["Mister?","Mister","Story by Yuwol. Art by Nunnya","Phaa!"]);
+}
 const askHorde=chapter=>webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
   {text:"왜?",lang:"ko"}
 ]}]},"ru","",()=>{},()=>{throw Error("Unexpected model download");},()=>true,{engine:"horde",chapter});

@@ -158,6 +158,23 @@ const FerryHorde=(()=>{
     const notes=[];
     const current=texts.join("\n").replace(/[ \t]/gu,"");
     const preceding=String(context||"").split("Scene:\n")[0].split("Next (reference only):")[0].slice(-300);
+    if(/아저씨|언니|오빠/u.test(scene)){
+      notes.push("아저씨 (also playful 아저씨잉) addresses an older man as mister / аджосси. A woman says 언니 to an older woman and 오빠 to an older man. Do not invent family ties. In vocatives use second person for the addressee, even if a title takes 는.");
+    }
+    if(/한설(?:이|은|아|을|에게)|권사라/u.test(scene)){
+      notes.push("Character names: 한설 = Han Seol / Хан Соль, 권사라 = Kwon Sa-ra / Квон Сара. Both are female. Keep a man's replies in the masculine.");
+    }
+    if(/서운/u.test(current))notes.push("서운 expresses hurt feelings (обидно). Preserve this meaning and any unfinished repetitions.");
+    if(/냐고|물어볼/u.test(current))notes.push("Keep indirect questions as questions being reported. 물어볼 거야 means I'll ask / я спрошу. Check who missed whom and who came to see whom.");
+    if(/안싫어/u.test(current))notes.push("안 싫어 is a gentle double negative (I don't mind / Я не против).");
+    if(/(?:자기|마음).*감추/u.test(current))notes.push("When complimenting the listener, 자기를 꽁꽁 감추다 means to hide one's true feelings. 예뻐 addresses her directly: You're beautiful / Ты красивая.");
+    if(/안봐도되/u.test(current))notes.push("For a visit, 보러 오다 means come to see a person, 안 봐도 되다 means no need to see them (видеться, not смотреть). In question and reply check the implied subject: are YOU okay with not seeing her? Yes, I am.");
+    if(/한적없다/u.test(current))notes.push("한 적 없다 denies ever having done the specified action. Preserve 말 (said) and the denial.");
+    if(/그정도.*밖에/u.test(current))notes.push("A hurt speaker asks how little they mean to the other person. Use idiomatic emotional language.");
+    if(/아저씨잉/u.test(scene)&&/붙들|이불/u.test(current))notes.push("The teasing speaker continues addressing the same MAN directly. In Russian use masculine singular past tense for his actions.");
+    if(/모델일/u.test(current))notes.push("모델 일 is a modeling job / работа моделью. 제안한 describes who made the job offer.");
+    if(/(?:잊어줘|놔줘)/u.test(current))notes.push("These are requests in the imperative: 잊어줘 = forget it, 놔줘 = let go. 싫은데 in reply is a refusal.");
+    if(/쓰레기새끼/u.test(current))notes.push("쓰레기 새끼 is a vulgar insult. Avoid a literal translation of either noun.");
     if(possessedKing.test(current)){
       notes.push("Preserve the title 왕 (king / король) and its possessor. A preceding relative clause describes this king. Use the same title throughout the exchange.");
     }
@@ -286,7 +303,7 @@ const FerryHorde=(()=>{
     if(/오욕|원한|한을풀/u.test(scene)){
       notes.push("In a scene about disgrace, 오욕(汚辱) is dishonor, 한 is deep sorrow or resentment, 한을 풀다 means to put a grievance to rest.");
     }
-    if(/새끼|일족/u.test(scene))notes.push("In a family context 새끼들 means offspring or young, 일족 means clan.");
+    if(/새끼들|일족/u.test(scene))notes.push("In a family context 새끼들 means offspring or young, 일족 means clan.");
     if(/잠|졸리/u.test(scene)&&/말똥/u.test(scene))notes.push("말똥 in a sleepless scene describes wide-open eyes.");
     if(/빗소리|비가|내리는비/u.test(scene)&&texts.includes("추적")){
       notes.push("Isolated 추적 as a rain sound effect means the patter of rain (pitter-patter, кап-кап).");
@@ -329,6 +346,77 @@ const FerryHorde=(()=>{
   }
   // Translate a sentence as one unit. Map each divider back to the
   // corresponding balloon. An isolated retry uses the original slots.
+  // Keep short reactions pronounceable and small enough for drawn lettering.
+  const sounds=new Map([
+    ["꾹",["Clench","Сжать"]],["뚜벅",["Tap","Топ"]],["푸하",["Phaa!","Фух!"]],
+    ["쿠궁",["Boom","Бум"]],["찌풀",["Frown","Хм…"]],["흥!!",["Hmph!!","Хм!!"]],
+    ["우읍",["Mmph","Ммф"]],["후읍",["Hup","Хап"]],["우움",["Mmm","Ммм"]],
+    ["츄",["Muah","Чмок"]],["츕",["Mwah","Чмок"]],["츄읍",["Smooch","Чмок"]],
+    ["후읍읍",["Mmmph","Мммф"]],["하웅",["Ahh","Ах"]],["움찔",["Flinch","Вздрог"]]
+  ]);
+  function soundEffect(text,to){
+    const [,stem,ending]=text.match(/^([가-힣]+)([!….~]*)$/u)||[];
+    const pair=sounds.get(text)||sounds.get(stem);
+    if(!pair)return;
+    const word=pair[to==="ru"?1:0];
+    return sounds.has(text)?word:word.replace(/!$/u,"")+ending;
+  }
+  function koreanLettering(text,to){
+    const credits=text.match(/^글\s*[|｜]?\s*([가-힣]{2,6})\s*그림\s*[|｜]?\s*([가-힣]{2,6})$/u);
+    if(!credits)return soundEffect(text,to);
+    const author=spelling(credits[1],syllablesByLanguage[to]);
+    const artist=spelling(credits[2],syllablesByLanguage[to]);
+    return to==="ru"?"Текст — "+author+". Рисунок — "+artist:"Story by "+author+". Art by "+artist;
+  }
+  // Korean often drops the subject. Only repair the perspective when the
+  // original explicitly names the speaker/listener or contains a vocative.
+  function spokenKorean(text,value,to,scene){
+    const line=text.replace(/\s+/gu,""),ru=to==="ru";
+    if(/^(?:나|난|나는)네앞에서만예뻐보이면돼[.!…]*$/u.test(line))
+      return ru?"Мне достаточно быть красивой только для тебя.":"I only want to look pretty for you.";
+    if(/^(?:너한테|네게)(?:있어서)?(?:나는|난|내가)그정도(?:사람)?밖에(?:안돼|되지않는거야)[?？]+$/u.test(line))
+      return ru?"Неужели я так мало для тебя значу?":"Do I really mean so little to you?";
+    if(/^(?:역시[….,]*)?하고싶지않아[.!…]*$/u.test(line)){
+      const afterthought=line.startsWith("역시");
+      if(ru)return afterthought?"Всё-таки… не хочу.":"Не хочу.";
+      return afterthought?"I still… don't want to.":"I don't want to.";
+    }
+    if(!value)return value;
+    value=value.replace(/^\*([^*]+)\*$/u,"$1");
+    if(/^아저씨[~!?…]*$/u.test(line))return line.replace("아저씨",ru?"Аджосси":"Mister");
+    const visitQuestion=/^아저씨[~,.…]*.*안봐도되는거야[?？]+$/u.test(line);
+    const visitReply=/^응[.,…]*.*안봐도되거든/u.test(line)&&/안\s*봐도\s*되는\s*거야/u.test(scene);
+    if(/^언니는(?:그냥)?(?:계속)?입만다물고있어[.!~]*$/u.test(line))
+      return ru?"А ты и дальше помалкивай.":"And you can just keep your mouth shut.";
+    if(/아저씨/u.test(line)&&!/아빠|아버지/u.test(line)){
+      if(ru)value=value.replace(/(^|[^\p{L}])(дяд(?:я|ей|и|ю|е)|пап(?:а|ой|ы|у|е)|аджусси)(?!\p{L})/giu,
+        (_,prefix,word)=>prefix+(/^[А-Я]/u.test(word)?"Аджосси":"аджосси"));
+      else value=value.replace(/\b(?:dad(?:dy)?|uncle|ahjussi)\b/giu,word=>/^[A-Z]/u.test(word)?"Mister":"mister");
+    }
+    if(ru){
+      if(/아저씨잉[~～]/u.test(scene)&&/붙들|이불속|안놓아/u.test(line))
+        value=value.replace(/(прижимал|прижал)ась/giu,"$1ся")
+          .replace(/(прильнул|прилип|держал|отпускал|отпустил|обнимал|схватил)а(?!\p{L})/giu,"$1");
+      if(/재밌게놀게/u.test(line))value=value.replace(/побуду веселиться/iu,"повеселюсь");
+      if(/자기를꽁꽁감추/u.test(line))value=value.replace(/прячешь себя(?: так (?:крепко|старательно))?/iu,"скрываешь свои чувства");
+      if(!/그그/u.test(line))value=value.replace(/(^|\s)(ту|тот|та|того) \2(?!\p{L})/giu,"$1$2");
+      if(visitQuestion&&/언니는/u.test(line)){
+        // «Видеться» requires с + instrumental. Preserve the relative
+        // clause describing the woman, even when the draft uses accusative.
+        value=value.replace(/^Аджосси[~, ]+ту(?: самую)?(?: сестрёнку| сестру| девушку)?, ((?:что|которая) .+?)(?: [—–-] её |, )(?:можно (?:больше )?не видеть(?:ся)?|не надо видеть)(?:, да)?\?$/iu,
+          "Аджосси, тебе точно не нужно видеться с той девушкой, $1?");
+      }
+      if(visitReply)value=value.replace(/с ней теперь можно не видеться/iu,"мне больше незачем с ней видеться")
+        .replace(/теперь можно (?:и )?не видеть/iu,"мне больше не нужно видеть");
+    }else{
+      if(visitQuestion)value=value.replace(/\bdo I (really )?not have to see\b/iu,"are you sure you don't need to see")
+        .replace(/that sister who/iu,"that girl who");
+      if(visitReply)value=value.replace(/\byou don't (?:have|need) to see\b/iu,"I don't need to see");
+      if(/잊어줘/u.test(line))value=value.replace(/forgot it/iu,word=>word[0]+"orget it");
+      if(/자기를꽁꽁감추/u.test(line))value=value.replace(/hide yourself(?: away)? so tightly/iu,"hide your feelings");
+    }
+    return value;
+  }
   function speechUnits(texts,positions,from,join){
     const units=[];
     const continues=from==="ko"?/(?:[,，]|[가-힣](?:을|를|의|가|이|는|은|에|도|고|며|면|서|만|로|던|한|게|데|지|고도|지만|면서|니까|때문에|다음에|봤자|처럼))$/u:
@@ -336,7 +424,9 @@ const FerryHorde=(()=>{
     let start=0;
     for(let i=0;i<texts.length;i++){
       const adjacent=i+1<texts.length&&(!positions||positions[i]+1===positions[i+1]);
-      if(join&&adjacent&&continues.test(texts[i])&&i-start<2)continue;
+      const separate=from==="ko"&&adjacent&&(/(?:을|[갈놀볼할줄될올살둘쓸낼])게$/u.test(texts[i])||
+        soundEffect(texts[i],"en")||soundEffect(texts[i+1],"en"));
+      if(join&&adjacent&&!separate&&continues.test(texts[i])&&i-start<2)continue;
       units.push({start,count:i-start+1,text:texts.slice(start,i+1).join(" | ")});
       start=i+1;
     }
@@ -467,7 +557,9 @@ const FerryHorde=(()=>{
         return parts;
       });
       if(from==="ko"&&["en","ru"].includes(to))values.forEach((draft,i)=>{
-        const value=restoreFragment(texts[i],restoreInitial(texts[i],draft,to),context,to);
+        const lettering=dialogue&&koreanLettering(texts[i],to);
+        const restored=restoreFragment(texts[i],restoreInitial(texts[i],draft,to),context,to);
+        const value=lettering||(dialogue?spokenKorean(texts[i],restored,to,context):restored);
         const invalid=value&&(changedCount(texts[i],value)||lostTitle(texts[i],value,to)||changedPossession(texts[i],value,to));
         values[i]=invalid?null:value;
       });

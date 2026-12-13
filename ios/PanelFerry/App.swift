@@ -280,6 +280,8 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     private var layoutProgress=""
     private var layoutReady=false
     private var layoutTranslated=true
+    private var russianUI=false
+    private func ui(_ english:String,_ russian:String)->String { russianUI ? russian : english }
     private var layoutNear = -1
     private var layoutFirst = -1
     private var layoutOffset = -1.0
@@ -359,6 +361,7 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     }
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
         guard message.webView===shell,message.frameInfo.isMainFrame,message.frameInfo.request.url?.scheme=="panelferry",let e=message.body as? [String:Any],let kind=e["kind"] as? String else{return}
+        if kind=="language" {russianUI=(e["locale"] as? String)=="ru";return}
         if ["open","preload"].contains(kind),let raw=e["url"] as? String,let url=publicURL(raw),let token=e["token"] as? String{
             openSource(url,token,behind:kind=="preload",blockAds:e["blockAds"] as? Bool ?? true);return
         }
@@ -546,10 +549,10 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         }
         switch e["op"] as? String {
         case "configure":
-            let box=UIAlertController(title:"Set DeepL API key",message:"Paste the API key from your account. Panel Ferry will verify it before saving it on this device.",preferredStyle:.alert)
-            box.addTextField { f in f.placeholder="DeepL API key";f.isSecureTextEntry=true;f.autocorrectionType = .no;f.autocapitalizationType = .none }
-            box.addAction(UIAlertAction(title:"Cancel",style:.cancel){_ in reply(["cancelled":true])})
-            box.addAction(UIAlertAction(title:"Verify and save",style:.default){[weak box] _ in
+            let box=UIAlertController(title:ui("Set DeepL API key", "Добавить ключ API DeepL"),message:ui("Paste the API key from your account. Panel Ferry will verify it before saving it on this device.", "Вставьте ключ API из аккаунта DeepL. Panel Ferry проверит ключ и сохранит его на устройстве."),preferredStyle:.alert)
+            box.addTextField { f in f.placeholder=self.ui("DeepL API key", "Ключ API DeepL");f.isSecureTextEntry=true;f.autocorrectionType = .no;f.autocapitalizationType = .none }
+            box.addAction(UIAlertAction(title:ui("Cancel", "Отмена"),style:.cancel){_ in reply(["cancelled":true])})
+            box.addAction(UIAlertAction(title:ui("Verify and save", "Проверить и сохранить"),style:.default){[weak box] _ in
                 let key=box?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
                 box?.textFields?.first?.text=nil
                 guard key.range(of:"^[a-zA-Z0-9._:-]{12,250}$",options:.regularExpression) != nil else{reply(["error":"Paste a key from your DeepL API account."]);return}
@@ -666,12 +669,12 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
             w=WKWebView(frame:.zero,configuration:cfg);reuse=false
         }
         retainedLayout=nil;w.navigationDelegate=self;layout=w
-        let back=UIButton(type:.system);back.setTitle("Reader",for:.normal);back.addTarget(self,action:#selector(returnToReader),for:.touchUpInside)
-        let label=UILabel();label.textAlignment = .center;label.font = .preferredFont(forTextStyle:.footnote);label.text="Opening website…";label.numberOfLines=0
+        let back=UIButton(type:.system);back.setTitle(ui("Reader", "К тексту"),for:.normal);back.addTarget(self,action:#selector(returnToReader),for:.touchUpInside)
+        let label=UILabel();label.textAlignment = .center;label.font = .preferredFont(forTextStyle:.footnote);label.text=ui("Opening website…", "Открываем сайт…");label.numberOfLines=0
         label.setContentCompressionResistancePriority(.defaultLow,for:.horizontal);layoutStatus=label
-        let toggle=UIButton(type:.system);toggle.setTitle("Show original",for:.normal);toggle.addTarget(self,action:#selector(toggleLayout(_:)),for:.touchUpInside)
+        let toggle=UIButton(type:.system);toggle.setTitle(ui("Show original", "Оригинал"),for:.normal);toggle.addTarget(self,action:#selector(toggleLayout(_:)),for:.touchUpInside)
         let fullscreen=UIButton(type:.system);fullscreen.setImage(UIImage(systemName:"arrow.up.left.and.arrow.down.right"),for:.normal)
-        fullscreen.accessibilityLabel="Enter fullscreen"
+        fullscreen.accessibilityLabel=ui("Enter fullscreen", "На весь экран")
         fullscreen.widthAnchor.constraint(greaterThanOrEqualToConstant:44).isActive=true
         fullscreen.addTarget(self,action:#selector(toggleLayoutFullscreen),for:.touchUpInside);layoutFullscreenButton=fullscreen
         let bar=UIStackView(arrangedSubviews:[back,label,toggle,fullscreen]);bar.spacing=6;bar.isLayoutMarginsRelativeArrangement=true
@@ -699,7 +702,7 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         (enabled ? layoutTop : layoutUnderBar)?.isActive=true
         let symbol=enabled ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
         layoutFullscreenButton?.setImage(UIImage(systemName:symbol),for:.normal)
-        layoutFullscreenButton?.accessibilityLabel=enabled ? "Exit fullscreen" : "Enter fullscreen"
+        layoutFullscreenButton?.accessibilityLabel=enabled ? ui("Exit fullscreen", "Выйти из полноэкранного режима") : ui("Enter fullscreen", "На весь экран")
         showLayoutChrome(true)
         setImmersive(enabled)
     }
@@ -741,7 +744,7 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         }
     }
     @objc private func toggleLayout(_ button:UIButton){
-        layoutTranslated.toggle();button.setTitle(layoutTranslated ? "Show original" : "Show translation",for:.normal)
+        layoutTranslated.toggle();button.setTitle(layoutTranslated ? ui("Show original", "Оригинал") : ui("Show translation", "Перевод"),for:.normal)
         applyLayoutMode()
     }
     private func applyLayoutMode(){
@@ -751,8 +754,8 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     }
     private func updateLayoutStatus() {
         guard layoutReady else{return}
-        let status=layoutTranslated ? (layoutProgress.isEmpty ? "Website layout" : layoutProgress) : "Original page"
-        layoutStatus?.text=layoutAds ? status+"\nAd blocker on" : status
+        let status=layoutTranslated ? (layoutProgress.isEmpty ? ui("Website layout", "Вид сайта") : layoutProgress) : ui("Original page", "Оригинал")
+        layoutStatus?.text=layoutAds ? status+ui("\nAd blocker on", "\nБез рекламы") : status
     }
     private func didPrepareLayout(_ w:WKWebView) {
         guard !layoutReady else{return}
@@ -823,8 +826,8 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         if !behind{retainedLayout=nil}
         let cfg=publisherConfiguration(blockAds)
         let w=WKWebView(frame:.zero,configuration:cfg);w.navigationDelegate=self;source=w
-        let cancel=UIButton(type:.system);cancel.setTitle("Cancel",for:.normal);cancel.addTarget(self,action:#selector(cancelSource),for:.touchUpInside)
-        let scan=UIButton(type:.system);scan.setTitle("Read page",for:.normal);scan.addTarget(self,action:#selector(scanNow),for:.touchUpInside)
+        let cancel=UIButton(type:.system);cancel.setTitle(ui("Cancel", "Отмена"),for:.normal);cancel.addTarget(self,action:#selector(cancelSource),for:.touchUpInside)
+        let scan=UIButton(type:.system);scan.setTitle(ui("Read page", "Читать"),for:.normal);scan.addTarget(self,action:#selector(scanNow),for:.touchUpInside)
         let text=UILabel();text.text=url.host;text.textAlignment = .center;text.font = .preferredFont(forTextStyle:.footnote)
         text.lineBreakMode = .byTruncatingMiddle;text.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         let bar=UIStackView(arrangedSubviews:[cancel,text,scan]);bar.spacing=10;bar.isLayoutMarginsRelativeArrangement=true;bar.layoutMargins=UIEdgeInsets(top:3,left:12,bottom:3,right:12)

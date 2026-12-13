@@ -190,6 +190,12 @@ assert.deepEqual([...dialog.translationUnits("ME… ME VUELVO LOCA… MI… MI C
   ["Me… me vuelvo loca…","Mi… mi cuerpo… ¡no me obedece…!"]);
 assert.equal(dialog.promotion("Read Comic 18+ Online For Free"),true);
 assert.equal(dialog.promotion("He reads a comic every night"),false);
+assert.equal(dialog.needsLettering({text:"Sea",translated:"Sea",effect:"title"}),true);
+assert.equal(dialog.needsLettering({text:"Sea",translated:"Sea"}),false);
+assert.equal(dialog.promotionHeader([
+  {text:"EXAMPLE.C0M",box:[.12,.04,.76,.06]},
+  {text:"Read Manga Online in English Free!",box:[.2,.16,.6,.07]}
+],930,1600),.23,"A zero in a scanned domain should not send the banner to the translator.");
 assert.equal(dialog.promotionHeader([
   {text:"EXAMPLE.COM",box:[.12,.04,.76,.06]},
   {text:"Read Manga Online in English Free!",box:[.2,.16,.6,.07]}
@@ -282,6 +288,24 @@ assert.equal(art.inspect(img,korean[0],korean),null,"Changing the decoded image 
 // and below it would copy the surrounding artwork over the two shorter lines.
 const ovalLines=[[263,192,74,28],[210,226,180,28],[263,260,74,28]];
 const relative=([x,y,w,h])=>[x/width,y/height,w/width,h/height];
+// A sloping gray balloon intrudes into the top left of a padded detection.
+// Check the ink itself, since a nonempty canvas alone can still leave it visible.
+{
+  for(let y=116;y<320;y++)for(let x=112;x<500;x++){
+    const letter=x>220&&x<385&&x%20<4&&y>=194&&y<236;
+    const tone=letter?0:x+y<386?42:228;
+    artwork.set([tone,tone,tone,255],(y*width+x)*4);
+  }
+  const box=relative([200,180,200,74]);
+  const region={...korean[0],paddle:true,box,ink:[box]};
+  const layer=art.inspect(img,region,[region]);
+  assert.ok(layer);
+  for(let x=222;x<385;x+=20){
+    const pos=(213-Math.round(layer.box[1]*height))*layer.w+x-Math.round(layer.box[0]*width);
+    assert.ok(layer.rgba[pos*4+3]>245&&layer.rgba[pos*4]>210,"All original strokes are covered with light paper.");
+  }
+  artwork.fill(255);
+}
 for(const paper of [238,42]){
   const outside=255-paper;
   for(let y=150;y<330;y++)for(let x=165;x<435;x++){
@@ -505,7 +529,7 @@ console.log("Bubble grouping, fragment rejection, lettering repair, outline pres
 
 if(chrome){
   const scripts=["vendor/tesseract.min.js","raster.js","panels.js","dialogue.js","hangul.js","linguistics.js","lettering.js"];
-  const assets=new Set([...scripts,"paddle.js","paddle-worker.js","vendor/ort.wasm.min.js","vendor/ort-wasm-simd.wasm",
+  const assets=new Set([...scripts,"paddle.js","paddle-worker.js","handwriting.js","vendor/ort.wasm.min.js","vendor/ort-wasm-simd.wasm",
     "vendor/pp-det.onnx","vendor/pp-ko.onnx","vendor/pp-ko.dict","vendor/worker.min.js","vendor/tesseract-core-lstm.js",
     "vendor/tesseract-core-lstm.wasm","vendor/kor.traineddata","vendor/hangul-raster.bin"]);
   const html='<meta charset="utf-8">'+scripts.map(name=>'<script src="'+name+'"></script>').join("");

@@ -27,6 +27,13 @@ const FerryDialogue=(()=>{
       });
     }
     if(lang==="ko"){
+      result=result.replace(/아저씨[~잉]*\s*\/(?=\s|$)/gu,word=>word.slice(0,-1).trimEnd())
+        .replace(/재었게(?=\s*놀)/gu,"재밌게").replace(/놀께(?=[.!~…]|$)/gu,"놀게")
+        .replace(/월(?=\s*하(?:건|든|는지))/gu,"뭘")
+        .replace(/내않에너(?=\s*지금)/gu,"내 앞에서")
+        .replace(/걸어떻게/gu,"걸 어떻게")
+        .replace(/음침하게다니는그/gu,"음침하게 다니는 그")
+        .replace(/놔놔쥐어/gu,"놔, 놔줘");
       // OCR sometimes preserves only the right edge of a circled age rating.
       result=result.replace(/^(\d{1,2})\s*[)）]\s*세(?=\s*(?:이상|미만))/u,"$1세");
       // Narrow balloons often break a Korean particle or ending across printed lines.
@@ -77,7 +84,7 @@ const FerryDialogue=(()=>{
       return shortWords.has(key(value))&&confidence>=(cropped?.66:.84);
     }
     if(cropped&&confidence>=.68&&/^[aeiou]{2,}…\s*[aeiou]{2,}h[.…!]*$/iu.test(value))return true;
-    if(cropped&&/^헉[.·…!?]*$/u.test(value)&&confidence>=.85)return true;
+    if(cropped&&/^(?:헉|꾹|흠|흥|헐|앗|악|헛|윽|읍|헴|츄|츕)[.·…!?]*$/u.test(value)&&confidence>=.85)return true;
     if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
       (/[!?？！]/u.test(value)||cropped&&/\p{Script=Hangul}/u.test(value));
     // Lengthened cries can be the entire text of a speech balloon.
@@ -131,13 +138,17 @@ const FerryDialogue=(()=>{
   }
   function promotionHeader(rows,width,height){
     if(height<=width)return 0;
-    const top=rows.filter(row=>row.box?.length===4&&row.box[1]+row.box[3]<=Math.min(.42,width*.60/height));
-    if(!top.some(row=>/\b[a-z0-9-]+\s*\.\s*(?:com|net|org|club)\b/i.test(row.text)))return 0;
+    const top=rows.filter(row=>row.box?.length===4&&row.box[1]+row.box[3]<=Math.min(.42,width*.75/height));
+    if(!top.some(row=>/\b[a-z0-9-]+\s*\.\s*(?:c[o0]m|net|org|club)\b/i.test(row.text)))return 0;
     return promotion(top.map(row=>row.text).join(" "))?Math.max(...top.map(row=>row.box[1]+row.box[3])):0;
   }
   function equivalent(a,b,lettering=false){
     if(lettering&&/[¡¿]/u.test(a)!==/[¡¿]/u.test(b))return false;
     return !!key(a)&&key(a)===key(b);
+  }
+  function needsLettering(region){
+    return !!region.translated?.trim()&&!region.translationIssue&&
+      (region.effect==="title"||!equivalent(region.text,region.translated,true));
   }
   function changesKoreanQuestion(source,translated,target){
     const question=(normalize(source).match(/[^!?！？。]+[?？]/gu)||[]).at(0);
@@ -264,5 +275,5 @@ const FerryDialogue=(()=>{
   function visible(region){
     return !!region&&!!normalize(region.text)&&(region.edited||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,translationUnits,changesKoreanQuestion};
+  return {coverage,normalize,clean,sensible,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion};
 })();

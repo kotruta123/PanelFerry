@@ -30,12 +30,14 @@ try{
   await until('typeof FerryFlow!=="undefined" && !!document.querySelector("#openform")');
   const settings='button[data-do="settings"]', home='button[data-do="home"]';
   await click(settings);
-  for(const engine of ["horde","ai"]){
-    await click('[data-pref="engine"][data-val="'+engine+'"]');
-    await until('!!document.querySelector("#accountForm")');
-    assert.equal(await evaluate('!!document.querySelector(\'[data-do="useHorde"],[data-do="useContextAI"]\')'),false);
-    await click('[data-do="close"]');
-  }
+  const engines='Array.from(document.querySelectorAll("[data-pref=engine]"),b=>b.dataset.val)';
+  assert.deepEqual(await evaluate(engines),["device","portable"]);
+  assert.equal(await evaluate('!!document.querySelector("[data-do=cloudVisionOn],[data-do=contextOn]")'),false);
+  await click('#uiLanguages [lang=ru]');
+  await until('document.querySelector("h1").textContent==="Настройки"');
+  assert.deepEqual(await evaluate(engines),["device","portable"]);
+  await click('#uiLanguages [lang=en]');
+  await until('document.querySelector("h1").textContent==="Settings"');
   await click(home);
   await until('!!document.querySelector("#openform")');
   await evaluate(`(()=>{
@@ -95,6 +97,7 @@ try{
 
   await click('[data-do="close"]');
   await click(settings);
+  assert.deepEqual(await evaluate(engines),["device","horde","ai","portable"]);
   await click('[data-do="cloudVisionOn"]');
   await until('document.querySelector("#modal").textContent.includes("Cloudflare")');
   assert.equal(await evaluate("visionTest.requests.length"),0,"opening the consent dialog must not submit an image");

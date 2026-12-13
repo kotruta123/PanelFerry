@@ -23,7 +23,10 @@ const FerryLayout=(()=>{
       state.phase?state.phase:
       state.scanned<state.panels?state.scanned+" / "+state.panels+" panels checked":
       state.target?(state.ready+state.failed+state.partial)+" / "+state.total+" sections processed":"Recognizing text";
-    if(view.status!==message){view.status=message;send("status",{token:view.token,message});}
+    if(view.status!==message){
+      view.status=message;
+      send("status",{token:view.token,message:typeof FerryUI==="undefined"?message:FerryUI.text(message)});
+    }
   }
   function queue(view,i){
     const item=view.doc.items[i];
@@ -33,7 +36,7 @@ const FerryLayout=(()=>{
     const result=item.type==="text"?item.translated||source:"";
     const regions=item.type==="image"?FerryLettering.panelRegions(view.doc.items,i):[];
     const rows=item.promotion?[]:regions.flatMap((r,line)=>
-      FerryDialogue.visible(r)&&r.translated?.trim()&&!FerryDialogue.equivalent(r.translated,r.text,true)?[{line,region:r}]:[]);
+      FerryDialogue.visible(r)&&FerryDialogue.needsLettering(r)?[{line,region:r}]:[]);
     const fingerprint=JSON.stringify([key,result,regions.map(r=>
       [r.box,r.ink,r.confidence,r.text,r.translated,r.cropped,r.incomplete,r.edited,r.uncertainBox,r.seam?.mask])]);
     const previous=view.planned.get(i);

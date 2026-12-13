@@ -92,6 +92,7 @@ a {
 }
 
 .mast-inner {
+  gap:12px;
   max-width:1120px;
   margin:auto;
   height:78px;
@@ -118,6 +119,35 @@ a {
 .topnav,.bottomnav {
   display:flex;
   gap:10px;
+}
+.topnav { margin-left:auto; }
+#uiLanguages {
+  display:flex;
+  padding:3px;
+  background:var(--mint);
+  border-radius:24px;
+}
+#uiLanguages button {
+  width:40px;
+  height:34px;
+  border-radius:20px;
+  font-size:13px;
+  font-weight:700;
+  color:var(--ink);
+}
+#uiLanguages [aria-pressed=true] {
+  color:var(--bg);
+  background:var(--ink);
+}
+html[lang=ru] .topnav .nav {padding-inline:10px;}
+html[lang=ru] .btn {white-space:normal;}
+html[lang=ru] .tabs {flex-wrap:wrap;}
+@media(max-width:900px){
+  html[lang=ru] .topnav .nav {padding-inline:4px;}
+}
+@media(max-width:400px){
+  html[lang=ru] .bottomnav .nav {font-size:10px;padding-inline:1px;}
+  html[lang=ru] .tabs button {padding-inline:8px;}
 }
 
 .nav {

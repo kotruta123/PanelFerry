@@ -119,19 +119,19 @@ final class WebsiteLayout {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(0xfff7f5ed);
         Button back = new Button(activity);
-        back.setText("Reader");
+        back.setText(activity.ui("Reader", "К тексту"));
         back.setAllCaps(false);
         back.setOnClickListener(v -> returnToReader());
         indicator = new TextView(activity);
         indicator.setGravity(Gravity.CENTER);
         indicator.setTextSize(13);
-        indicator.setText("Opening website…");
+        indicator.setText(activity.ui("Opening website…", "Открываем сайт…"));
         Button toggle = new Button(activity);
         toggle.setAllCaps(false);
-        toggle.setText("Show original");
+        toggle.setText(activity.ui("Show original", "Оригинал"));
         toggle.setOnClickListener(v -> {
             translated = !translated;
-            toggle.setText(translated ? "Show original" : "Show translation");
+            toggle.setText(translated ? activity.ui("Show original", "Оригинал") : activity.ui("Show translation", "Перевод"));
             refreshMode();
         });
         bar.addView(back);
@@ -139,7 +139,7 @@ final class WebsiteLayout {
         bar.addView(toggle);
         fullscreenButton = new Button(activity);
         fullscreenButton.setText("⛶");
-        fullscreenButton.setContentDescription("Enter fullscreen");
+        fullscreenButton.setContentDescription(activity.ui("Enter fullscreen", "На весь экран"));
         fullscreenButton.setMinimumWidth(0);
         fullscreenButton.setMinWidth(0);
         fullscreenButton.setOnClickListener(v -> setImmersive(!immersive));
@@ -248,7 +248,7 @@ final class WebsiteLayout {
         if (immersive == enabled) return;
         immersive = enabled;
         fullscreenButton.setText(enabled ? "×" : "⛶");
-        fullscreenButton.setContentDescription(enabled ? "Exit fullscreen" : "Enter fullscreen");
+        fullscreenButton.setContentDescription(enabled ? activity.ui("Exit fullscreen", "Выйти из полноэкранного режима") : activity.ui("Enter fullscreen", "На весь экран"));
         fullscreenButton.clearFocus();
         showChrome(true);
         sizeBrowser();
@@ -310,8 +310,8 @@ final class WebsiteLayout {
 
     private void updateIndicator() {
         if (!ready || indicator == null) return;
-        String state = !translated ? "Original page" : progress.isEmpty() ? "Website layout" : progress;
-        indicator.setText(blockAds ? state + "\nAd blocker on" : state);
+        String state = !translated ? activity.ui("Original page", "Оригинал") : progress.isEmpty() ? activity.ui("Website layout", "Вид сайта") : progress;
+        indicator.setText(blockAds ? state + activity.ui("\nAd blocker on", "\nБез рекламы") : state);
     }
 
     private void patch(JSONObject p, JSONObject reply) {

@@ -1,5 +1,5 @@
 /* PP-OCRv5 mobile text detection and Korean CTC recognition, entirely on the device. */
-importScripts("vendor/ort.wasm.min.js","panels.js");
+importScripts("vendor/ort.wasm.min.js","panels.js","handwriting.js");
 ort.env.wasm.numThreads=1;
 ort.env.wasm.wasmPaths=new URL("vendor/",self.location.href).href;
 ort.env.logLevel="error";
@@ -276,7 +276,13 @@ async function recognize(image,detail,allowGlow){
     const compact=text=>text.replace(/\s/gu,"");
     for(const line of lines){
       let [x,y,w,h]=line;
+      const handwriting=allowGlow&&handLettering(pixels,width,height,line);
+      if(handwriting){rows.push(handwriting);continue;}
       const print=printBounds(pixels,width,height,x,y,w,h);
+      if(print){
+        const close=allowGlow&&handLettering(pixels,width,height,print.box);
+        if(close){rows.push(close);continue;}
+      }
       let reading=await readLine(...line);
       if(print){
         const [l,t,a,b]=print.box;
@@ -378,6 +384,9 @@ async function recognize(image,detail,allowGlow){
         onPaper=white>samples*.64;
       }
       rows.push({...reading,outlined,onPaper,box:[x/width,y/height,w/width,h/height]});
+    }
+    if(allowGlow){
+      for(const kind of ["glow","rose"])rows.push(...colorProposals(pixels,width,height,kind));
     }
     if(glowing.length<2)return rows;
     const clean=new OffscreenCanvas(width,height),cleanCtx=clean.getContext("2d");

@@ -42,6 +42,9 @@
     }
   }
   const translationEngine=engine=>["ai","horde","portable"].includes(engine)?engine:"device";
+  function selectedEngine(){
+    return !FerryAccount.profile()&&["ai","horde"].includes(prefs.engine)?"device":prefs.engine;
+  }
   const prefs = Object.assign({theme : "system", size : 20, mode : "translated", target:"en",quality:"best",engine:"device",scope:"auto",artLanguage:"",ocrDetail:"standard",autoNext:"off",websiteLayout:"on",adBlock:"on",hidePromotions:"on"}, loadPrefs());
   const migratePrefs=prefs.engine!==translationEngine(prefs.engine)||["deepLDefault","lettering","letteringRevision"].some(key=>Object.hasOwn(prefs,key));
   prefs.engine=translationEngine(prefs.engine);
@@ -260,13 +263,14 @@
     esc(rec.key) + '" aria-label="Remove from shelf">' + ic("trash") + '</button>' : '') + '</div>';
   }
   let releaseRows=[],releaseFilter="all",releaseBusy=false,releaseTried=false;
-  const releaseDate=new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",timeZone:"UTC"});
+  window.addEventListener("ferry-language",drawReleases);
   function releasesSection(){
     return '<section class="section releases" aria-labelledby="newChapters"><div class="section-head"><div><h2 id="newChapters">New original chapters</h2><p class="small muted">Recent manga and webtoon releases from their publishers.</p></div>'+
       action("refreshReleases","Refresh","","linkbtn")+'</div><div id="releaseTiles" aria-live="polite"></div></section>';
   }
   function drawReleases(){
     const el=$("#releaseTiles");if(!el)return;
+    const releaseDate=new Intl.DateTimeFormat(document.documentElement.lang,{month:"short",day:"numeric",timeZone:"UTC"});
     const base=FerryReleases.providers, categories=[["all","All"],...base.map(p=>[p.lang,lang(p.lang)])];
     const rows=releaseRows.filter(r=>releaseFilter==="all"||r.lang===releaseFilter).slice(0,10);
     const filters='<div class="tabs" aria-label="Release language">'+categories.map(([id,label])=>'<button data-do="releaseFilter" data-val="'+id+'" aria-pressed="'+(id===releaseFilter)+'">'+esc(label)+'</button>').join("")+'</div>';
@@ -316,8 +320,9 @@
     return '<div class="pref"><div class="pref-info"><strong>' + title + '</strong><p>' + desc + '</p></div>' + ctrl + '</div>';
   }
   function picker(p, options) {
+    const selected=p==="engine"?selectedEngine():prefs[p];
     return '<div class="tabs">' + options.map(([k, v]) => '<button data-do="pref" data-pref="' + p + '" data-val="' + k + '" aria-pressed="' +
-    (String(prefs[p]) === String(k)) + '">' + v + '</button>').join("") + '</div>';
+    (String(selected) === String(k)) + '">' + v + '</button>').join("") + '</div>';
   }
   function settings() {
     main.innerHTML='<section class="single"><h1>Settings</h1><div class="settings-group"><h2>Reading</h2>'+
@@ -329,10 +334,10 @@
       pref("Text size","Applies to the reading text.",picker("size",[[17,"Small"],[20,"Medium"],[24,"Large"]]))+
       '</div><div class="settings-group"><h2>Translation</h2>'+
       pref("Preferred language","Used when opening a chapter.",optionPref("target",Object.entries(FerryTargets).map(([k,v])=>[k,v.native])))+
-      pref("Translation engine","Sign in for free online AI translation. AI Horde uses volunteer servers. Context AI shares a daily cloud allowance.",engineControls())+
-      pref("Context AI in Automatic",contextReady()?"Use Context AI when available, with on-device fallback. A verified account is required.":"Cloud translation is awaiting deployment.",contextReady()?
-        action(prefs.contextAI?"contextOff":"contextOn",prefs.contextAI?"Turn off":"Enable for Automatic"):"")+
-      (contextReady()?pref("Cloud image recognition","Use Context AI to recheck panels that the local scan could not read.",
+      pref("Translation engine",FerryAccount.profile()?"AI Horde uses volunteer servers. Context AI shares a daily cloud allowance.":"Translate on this device.",engineControls())+
+      (FerryAccount.profile()&&contextReady()?pref("Context AI in Automatic","Use Context AI when available, with on-device fallback. A verified account is required.",
+        action(prefs.contextAI?"contextOff":"contextOn",prefs.contextAI?"Turn off":"Enable for Automatic"))+
+      pref("Cloud image recognition","Use Context AI to recheck panels that the local scan could not read.",
         action(prefs.cloudVision?"cloudVisionOff":"cloudVisionOn",prefs.cloudVision?"Turn off":"Enable image recognition")):"")+
       (prefs.engine==="portable"?pref("Offline decoding","Choose the best available offline result or a faster response.",picker("quality",[["best","Best"],["quick","Quick"]])):"")+
       pref("Page content","Story only skips navigation and sidebars when the website identifies its story.",optionPref("scope",[["auto","Automatic"],["all","Whole page"],["story","Story only"]]))+
@@ -359,7 +364,14 @@
   function optionPref(key,values){
     return '<select aria-label="'+esc({artLanguage:"Artwork language",scope:"Page content",target:"Preferred reading language"}[key]||key)+'" data-setting="'+key+'">'+values.map(([code,name])=>'<option value="'+esc(code)+'" '+(prefs[key]===code?"selected":"")+'>'+esc(name)+'</option>').join("")+'</select>';
   }
-  function engineControls(){return picker("engine",[["device","Automatic"],["horde","AI Horde"],...(contextReady()?[["ai","Context AI"]]:[]),["portable","Expanded offline"]]);}
+  function engineControls(){
+    const engines=[["device","Automatic"]];
+    if(FerryAccount.profile()){
+      engines.push(["horde","AI Horde"]);
+      if(contextReady())engines.push(["ai","Context AI"]);
+    }
+    return picker("engine",[...engines,["portable","Expanded offline"]]);
+  }
   const dialogueCount=value=>value+(value===1?" dialogue line":" dialogue lines");
   function chooseView(keepOptions=false){
     const counts=page.items.reduce((n,x)=>{x.type==="image"?n.images++:n.text++;n.lines+=x.regions?.length||0;return n;},{images:0,text:0,lines:0});
@@ -442,8 +454,8 @@
   async function choose(target) {
     const captured = page;
     if (!captured||!FerryTargets[target])return;
-    if(captured.id!==sample.id&&!allowEngine(prefs.engine))return;
-    if(browser&&prefs.engine==="device"&&captured.id!==sample.id){
+    if(captured.id!==sample.id&&!allowEngine(selectedEngine()))return;
+    if(browser&&selectedEngine()==="device"&&captured.id!==sample.id){
       const source=prefs.artLanguage||captured.artLanguages?.[0]||captured.items.find(it=>it.hint)?.hint||sourceOverride||captured.lang;
       FerryDevice.prepareBrowser(source,target);
     }
@@ -458,7 +470,7 @@
       openRecord(prior);
       return;
     }
-    if(options.cloudVision&&current?.doc===captured&&captured.id!==sample.id&&
+    if((options.cloudVision||options.engine==="horde"||options.engine==="ai")&&current?.doc===captured&&captured.id!==sample.id&&
         (captured.comic||captured.items.length===1)&&captured.items.some(it=>it.type==="image"&&!it.promotion))
       return repairChapter(target,sourceOverride);
     change("loading");
@@ -556,7 +568,7 @@
   function bubble(region, itemIndex, index) {
     if(!Array.isArray(region.box)||region.box.length!==4||!region.box.every(Number.isFinite))return "";
     const text=region.translated||"";
-    if(!text||FerryDialogue.equivalent(text,region.text,true))return "";
+    if(!FerryDialogue.needsLettering(region))return "";
     return '<canvas class="ink-repair" hidden aria-hidden="true" data-ink-line="'+index+'"></canvas><button hidden class="overlay" dir="auto" lang="'+
       esc(current.doc.target)+'" data-do="line" data-item="'+itemIndex+'" data-line="'+index+'" aria-label="'+esc(text)+'">'+esc(text)+'</button>';
   }
@@ -878,7 +890,7 @@
     if(d.stage==="translation")await choose(d.target);
   }
   function translationOptions(){
-    const options={engine:translationEngine(prefs.engine),quality:prefs.quality};
+    const options={engine:selectedEngine(),quality:prefs.quality};
     if(contextReady()&&FerryCloudAI.available()){
       if(options.engine==="device"&&prefs.contextAI)options.contextAI=true;
       if(!["portable","horde"].includes(options.engine)&&prefs.cloudVision===true)options.cloudVision=true;
@@ -1007,7 +1019,7 @@
   }
   async function edition(ctx,target,background=false){
     if(live!==ctx||!FerryTargets[target])return;
-    if(!allowEngine(prefs.engine,background))return;
+    if(!allowEngine(selectedEngine(),background))return;
     const f=ctx.flow,doc=f.doc,opts=translationOptions(),stamp=epoch;
     prefs.target=target;savePrefs(!background);notice="";
     try{
@@ -1081,7 +1093,7 @@
   }
   function prepareNext(url){
     if(!url||backgroundLink)return;
-    if(!allowEngine(prefs.engine,true))return;
+    if(!allowEngine(selectedEngine(),true))return;
     if(live?.rec===current&&!live.flow.status().complete){queuedNext=url;showNext();return;}
     upNext=null;const token="next-"+Date.now();backgroundLink={url,token,target:current?.doc.target||prefs.target,context:nextContext(url)};showNext();
     if(!FerryDevice.preload(url,token,prefs.adBlock!=="off")){backgroundLink=null;showNext();toast("Background chapter opening is unavailable.");}
@@ -1513,6 +1525,9 @@
     db = d;
     records = (await transact("readonly", s => s.getAll())).sort((a, b) => b.time-a.time);
     if (screen === "home" || screen === "shelf")render();
-  }).catch (() => { }).finally(()=>FerryAccount.connect({collect:collectSync,apply:applySync,changed:()=>{if(screen==="settings")settings();}}));
+  }).catch (() => { }).finally(()=>FerryAccount.connect({collect:collectSync,apply:applySync,changed:()=>{
+    if(screen==="settings")settings();
+    if(screen==="choose"&&page)chooseView(!!main.querySelector(".scan-details[open]"));
+  }}));
   FerryData.getDraft().then(value=>{if(draftVersion===0){draft=value;if(screen==="home")home();}});
 })();

@@ -36,11 +36,11 @@ final class ContextTranslation {
             EditText field = new EditText(activity);
             field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             field.setSingleLine(true);
-            field.setHint("DeepL API key");
-            AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Set DeepL API key")
-                .setMessage("Paste the API key from your DeepL account. Panel Ferry will verify it before saving it on this device.")
-                .setView(field).setNegativeButton("Cancel", (d, which) -> submit(id, "status", null, null, true))
-                .setPositiveButton("Verify and save", (d, which) -> {
+            field.setHint(activity.ui("DeepL API key", "Ключ API DeepL"));
+            AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(activity.ui("Set DeepL API key", "Добавить ключ API DeepL"))
+                .setMessage(activity.ui("Paste the API key from your DeepL account. Panel Ferry will verify it before saving it on this device.", "Вставьте ключ API из аккаунта DeepL. Panel Ferry проверит ключ и сохранит его на устройстве."))
+                .setView(field).setNegativeButton(activity.ui("Cancel", "Отмена"), (d, which) -> submit(id, "status", null, null, true))
+                .setPositiveButton(activity.ui("Verify and save", "Проверить и сохранить"), (d, which) -> {
                     String supplied = field.getText().toString().trim();
                     field.setText("");
                     submit(id, "save", null, supplied, false);

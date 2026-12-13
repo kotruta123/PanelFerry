@@ -65,8 +65,16 @@ const FerryPaddle=(()=>{
   function regions(rows,width,height){
     const accepted=[],uncertain=[];
     let rescan=false;
+    const lettering=rows.filter(r=>r.effect);
     for(const row of rows){
+      if(row.effect||lettering.some(word=>FerryDialogue.coverage(word.box,row.box)>.4))continue;
       const [x,y,w,h]=row.box;
+      // Tiny lettering under a publisher mark can otherwise block the
+      // adjacent speech and keep a successful scan in the retry queue.
+      if(h*height<width*.055&&w<.17&&(
+        /^뉴(?:엑|엑스|토|툰)[가-힣]{0,3}$/u.test(row.text)||
+        rows.some(other=>/^(?:TOON|TO|ERON)$/iu.test(other.text)&&
+          Math.abs(other.box[0]+other.box[2]/2-x-w/2)<.09&&y>other.box[1]&&y-other.box[1]<h*2.2)))continue;
       if(!row.text&&w>.35&&rows.some(other=>other.outlined&&FerryDialogue.coverage(row.box,other.box)>.3))rescan=true;
       // At high magnification the circles in a groan can be read as
       // punctuation alone. Check the other scale before discarding them.
@@ -117,6 +125,11 @@ const FerryPaddle=(()=>{
         paddleFragment:letters===1&&row.confidence>=(row.text.endsWith("…")?.78:.85),group:"crop-paddle"});
     }
     const result=FerryDialogue.finish(accepted,width,height,()=>"ko","ko");
+    for(const word of lettering){
+      if(result.some(other=>FerryDialogue.coverage(word.box,other.box)>.5))continue;
+      result.push({...word,lang:"ko",cropped:true,ink:[word.box]});
+    }
+    if(lettering.length)result.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
     // Staff credits use aligned columns. A partial OCR pass would translate
     // the artists' names as dialogue and paint over the neighboring column.
     const credits=result.find(r=>/채색\s*\/\s*배경/u.test(r.text)&&/명암|채색\s*보조/u.test(r.text));

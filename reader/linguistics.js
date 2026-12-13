@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=42;
+  const recognitionVersion=43;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -680,16 +680,63 @@
       return regions;
     }
 
-    async function scanPanel(img,language,detailed){
-      if(language==="ko"&&paddle){
+    // A brush-lettered title may yield just its final syllable. Confirm a
+    // separate, broad mark on plain paper above the writer/artist credits,
+    // and use the series name supplied by the chapter instead of that fragment.
+    function titleCard(img,regions){
+      const credits=regions.find(r=>/^글\s*[|｜]?\s*[가-힣]{2,6}\s*그림/u.test(r.text));
+      if(!credits)return;
+      const above=regions.filter(r=>r.box[1]<credits.box[1]&&r.box[3]>credits.box[3]);
+      if(above.length!==1)return;
+      const partial=above[0];
+      const title=page.title.match(/^(.+?)\s+(?:raw\s+)?(?:chapter|episode)\s*[\d.]+/iu)?.[1];
+      if(!title||title.length>80||partial.text.length>4)return;
+      const w=img.naturalWidth,h=img.naturalHeight;
+      const bottom=Math.floor(credits.box[1]*h)-6,top=Math.max(0,bottom-w);
+      if(bottom-top<w*.4)return;
+      const canvas=document.createElement("canvas");
+      canvas.width=w;canvas.height=bottom-top;
+      const ctx=canvas.getContext("2d");
+      ctx.drawImage(img,0,-top);
+      const pixels=ctx.getImageData(0,0,w,canvas.height).data;
+      canvas.width=canvas.height=1;
+      let left=w,right=0,start=bottom,end=top,paper=0;
+      for(let y=top;y<bottom;y++)for(let x=0;x<w;x++){
+        const i=((y-top)*w+x)*4;
+        if(Math.min(pixels[i],pixels[i+1],pixels[i+2])>235)paper++;
+        if(Math.max(pixels[i],pixels[i+1],pixels[i+2])>120)continue;
+        left=Math.min(left,x);right=Math.max(right,x);start=Math.min(start,y);end=Math.max(end,y);
+      }
+      if(paper<w*(bottom-top)*.72||right-left<w*.6||end-start<w*.24||left<5||right>w-6||start<=top||end>=bottom-1)return;
+      const box=[left/w,start/h,(right-left+1)/w,(end-start+1)/h];
+      if(FerryDialogue.coverage(box,partial.box)<.7)return;
+      Object.assign(partial,{text:title,lang:detect(title,"en"),box,ink:[box],effect:"title"});
+    }
+
+    async function scanPanel(img,language,detailed,probeRaw){
+      if((language==="ko"||probeRaw)&&paddle){
         const rows=await paddle.read(img,detailed);check();
-        if(rows){
+        if(rows&&(language==="ko"||rows.some(r=>r.confidence>=.82&&/[가-힣]{3}/u.test(r.text)))){
+          if(page.comic){
+            const banner=FerryDialogue.promotionHeader(rows,img.naturalWidth,img.naturalHeight);
+            if(banner){
+              const edge=Math.max(promotionEdge(img,banner),banner);
+              const kept=FerryPaddle.regions(rows.filter(r=>r.box[1]>=edge),img.naturalWidth,img.naturalHeight);
+              kept.promotionTop=edge;
+              return kept;
+            }
+            if(img.naturalHeight<img.naturalWidth&&rows.some(r=>/^MANGA$/i.test(r.text))&&
+              rows.some(r=>/MANH[UW]A/i.test(r.text))){
+              const skip=[];skip.promotion=true;return skip;
+            }
+          }
           let result=FerryPaddle.regions(rows,img.naturalWidth,img.naturalHeight);
           if(result.review||result.rescan){
             const retry=await paddle.read(img,!detailed);check();
             if(retry)result=FerryPaddle.regions(FerryPaddle.reconcile(rows,retry),img.naturalWidth,img.naturalHeight);
           }
           if(result.length){
+            titleCard(img,result);
             if(rows.some(r=>/[(（][)）]/u.test(r.text)||/^[(（][^가-힣]{0,4}[)）]$/u.test(r.text))){
               const secondary=await recognize(img,language,false,detailed).catch(()=>[]);
               for(const region of result){
@@ -731,7 +778,8 @@
     async function joinBoundary(i,p,blob,detailed){
       const next=page.items[i+1],width=p.width;
       if(!page.comic||!blob||!pending.has(i+1)||next?.type!=="image"||next.promotion||p.promotion||
-        next.layout?.gap||next.layout?.width!==p.layout?.width||next.layout?.offset!==p.layout?.offset||
+        next.layout?.gap>.012||Math.abs((next.layout?.width??1)-(p.layout?.width??1))>.002||
+        Math.abs((next.layout?.offset??0)-(p.layout?.offset??0))>.002||
         width<240||width>1800||p.height<width||typeof FerryLettering==="undefined")return;
       const depth=Math.min(440,Math.round(width*.55));
       const strip=document.createElement("canvas");
@@ -874,7 +922,7 @@
                 const img=await bitmap(src);check();p.width=img.naturalWidth;p.height=img.naturalHeight;
                 ocrIssue="A panel could not be recognized.";
                 if(p.width>=68&&p.height>=38){
-                  p.regions=await scanPanel(img,l,detailed);
+                  p.regions=await scanPanel(img,l,detailed,possibleRaw&&!known&&bilingual(l));
                   p.promotion=!!p.regions.promotion;
                   p.promotionTop=p.regions.promotionTop||0;
                   if(!p.promotion&&!p.regions.length&&l==="ja")p.regions=await recognize(img,"ja",true,detailed);
@@ -887,7 +935,7 @@
                       p.regions=FerryDialogue.finish([...p.regions.readings,...retry.readings],p.width,p.height,detect,l,forced);
                     }
                     evidence.push(...(retry.evidence||[]));uncertain.push(...(retry.uncertain||[]));
-                  }else if(!p.promotion&&!p.regions.signature&&(probe&&!p.regions.some(r=>r.paddle)||alternative&&!forced&&!p.regions.length&&(!spanishChapter||samplePanel))&&p.height>=100&&(device.nativeOCR||samplePanel)&&
+                  }else if(!p.promotion&&!p.promotionTop&&!p.regions.signature&&(probe&&!p.regions.some(r=>r.paddle)||alternative&&!forced&&!p.regions.length&&(!spanishChapter||samplePanel))&&p.height>=100&&(device.nativeOCR||samplePanel)&&
                     !FerryDialogue.spanishPanel(p.regions)&&(done<=3||done%4===0||!p.regions.some(r=>r.lang==="es"&&r.confidence>=.83&&r.text.split(/\s+/u).length>=4))){
                     probes++;
                     const candidate=await recognize(img,"ko",false,false).catch(()=>[]);
@@ -916,7 +964,7 @@
           if(p.regions.readings)p.regions=p.regions.slice();
           check();if(forced)p.regions=p.regions.map(r=>({...r,lang:forced}));
           if(cacheable&&!p.ocrReview&&digest&&digest!==old?.digest)await FerryData.write("recognition",[[cacheKey,{digest,panel:{width:p.width,height:p.height,regions:p.regions,ocrReview:false,promotion:!!p.promotion,promotionTop:p.promotionTop||0}}]]);
-          if(l==="ko"&&page.comic){
+          if((l==="ko"||p.regions.some(r=>r.paddle))&&page.comic){
             const previous=page.items[i-1]?.regions?.filter(r=>r.seam&&r.seam.nextHeight===p.height);
             if(previous?.length)p.regions=p.regions.filter(r=>!previous.some(prior=>FerryDialogue.coverage(prior.seam.nextBox,r.box)>=.5));
             try{await joinBoundary(i,p,retainedBlob,detailed);}catch{check();}

@@ -18,6 +18,8 @@ import org.json.*;
 
 /** Trusted bundled reader and a separate, unprivileged browser for publisher pages. */
 public final class ReaderActivity extends Activity {
+    boolean russianUI;
+    String ui(String english, String russian) { return russianUI ? russian : english; }
     static String HOST = "appassets.androidplatform.net";
     final ContextTranslation contextTranslation=new ContextTranslation(this);
     String browserAgent;
@@ -216,14 +218,14 @@ public final class ReaderActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(17);
         Button cancel = new Button(this);
-        cancel.setText("Cancel");
+        cancel.setText(ui("Cancel", "Отмена"));
         cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finishCapture(message("cancelled", true)); }});
         TextView address = new TextView(this);
         address.setText(Uri.parse(url).getHost());
         address.setGravity(17);
         address.setSingleLine(true);
         Button scan = new Button(this);
-        scan.setText("Read page");
+        scan.setText(ui("Read page", "Читать"));
         scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { startScan(++generation); }});
         bar.addView(cancel);
         bar.addView(address, new LinearLayout.LayoutParams(0, -2, 1f));
