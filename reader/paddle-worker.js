@@ -16,8 +16,39 @@ async function run(model,tensor){
   const output=await model.run({[model.inputNames[0]]:tensor});
   return output[model.outputNames[0]];
 }
-function tensor(ctx,width,height,detect){
+// Drop only the interior of white gutters. Each block starts on the
+// detector's stride so the remaining text keeps its original pixel alignment.
+async function detectText(detector,ctx,width,height,fullPage){
   const pixels=ctx.getImageData(0,0,width,height).data;
+  if(fullPage)return run(detector,tensor(pixels,width,height,true));
+  const stride=32,block=width*stride*4;
+  const blank=[];
+  for(let offset=0;offset<pixels.length;offset+=block){
+    let white=true;
+    for(let i=offset;i<offset+block;i+=4){
+      if(pixels[i]<228||pixels[i+1]<228||pixels[i+2]<228){white=false;break;}
+    }
+    blank.push(white);
+  }
+  const kept=[];
+  for(let y=0;y<blank.length;y++){
+    if(blank[y]&&blank[y-1]!==false&&blank[y+1]!==false)continue;
+    pixels.copyWithin(kept.length*block,y*block,(y+1)*block);
+    kept.push(y);
+  }
+  if(!kept.length)return;
+  const map=await run(detector,tensor(pixels,width,kept.length*stride,true));
+  if(kept.length===blank.length)return map;
+  // Restore coordinates before finding connected components. Both the line
+  // recognizer and the lettering masks use the full, unmodified artwork.
+  const restored=new Float32Array(width*height);
+  const step=width*stride;
+  for(const [i,y] of kept.entries()){
+    restored.set(map.data.subarray(i*step,(i+1)*step),y*step);
+  }
+  return {trimmed:true,data:restored,dims:[1,1,height,width]};
+}
+function tensor(pixels,width,height,detect){
   const count=width*height,values=new Float32Array(count*3);
   const mean=detect?[.485,.456,.406]:[.5,.5,.5],std=detect?[.229,.224,.225]:[.5,.5,.5];
   for(let c=0;c<3;c++){
@@ -77,6 +108,7 @@ function baselines(boxes){
 // A detector can return only the last word or one tall block for a whole
 // balloon. Restore the printed rows when a clear group corroborates the box.
 function completeGroups(lines,pixels,width,height){
+  if(!lines.length)return lines;
   for(const inverted of [false,true]){
     for(const spot of FerryPanels.spots(pixels,width,height,inverted,true)){
       if(!spot.clearMargin||spot.soft)continue;
@@ -302,7 +334,7 @@ function glowingLine(data,width,[x,y,w,h]){
   }
   return dark>w*h*.1&&white>w*h*.012&&edge>white*.16;
 }
-async function recognize(image,detail,allowGlow){
+async function recognize(image,detail,allowGlow,artwork,fullPage=false){
     const {detector,reader,alphabet}=await ready;
     const {width,height}=image;
     const scale=Math.min(1.6,(detail?1728:1472)/Math.max(width,height));
@@ -310,8 +342,8 @@ async function recognize(image,detail,allowGlow){
     const canvas=new OffscreenCanvas(size(width),size(height));
     const ctx=canvas.getContext("2d",{willReadFrequently:true});
     ctx.drawImage(image,0,0,canvas.width,canvas.height);
-    const map=await run(detector,tensor(ctx,canvas.width,canvas.height,true));
-    const detected=baselines(boxes(map,width,height)),rows=[];
+    const map=await detectText(detector,ctx,canvas.width,canvas.height,fullPage);
+    const detected=map?baselines(boxes(map,width,height)):[],rows=[];
     canvas.width=width;canvas.height=height;
     ctx.drawImage(image,0,0);
     const pixels=ctx.getImageData(0,0,width,height).data;
@@ -326,7 +358,8 @@ async function recognize(image,detail,allowGlow){
         ctx.translate(resized/2,24);ctx.scale(resized/w,48/h);ctx.rotate(-angle);
         ctx.drawImage(source,-x-w/2,-y-h/2);
       }else ctx.drawImage(image,x,y,w,h,0,0,resized,48);
-      return decode(await run(reader,tensor(ctx,canvas.width,48,false)),alphabet);
+      const crop=ctx.getImageData(0,0,canvas.width,48).data;
+      return decode(await run(reader,tensor(crop,canvas.width,48,false)),alphabet);
     }
     const compact=text=>text.replace(/\s/gu,"");
     for(const line of lines){
@@ -455,6 +488,13 @@ async function recognize(image,detail,allowGlow){
       }
       rows.push({...reading,outlined,onPaper,box:[x/width,y/height,w/width,h/height]});
     }
+    // A weak, isolated reaction can lose punctuation when the detector sees
+    // less paper. Check the original framing before rejecting the only line.
+    if(map?.trimmed&&allowGlow&&rows.some(r=>/[가-힣]/u.test(r.text))){
+      const usable=rows.some(r=>r.confidence>=.85&&/[가-힣]/u.test(r.text)||
+        r.confidence>=.6&&/[가-힣].*[가-힣]/u.test(r.text));
+      if(!usable)return recognize(image,detail,true,artwork,true);
+    }
     if(allowGlow){
       for(const [x,y,w,h] of displayBands(pixels,width,height)){
         const inside=({box:[l,t,a,b]})=>(l+a/2)*width>=x&&(l+a/2)*width<=x+w&&
@@ -468,8 +508,11 @@ async function recognize(image,detail,allowGlow){
       }
       // The standard pass remains usable on devices with limited canvas memory.
       rows.push(...await FerryTilt.detect(pixels,width,height,lines,readLine).catch(()=>[]));
-      rows.push(...await FerryEffects.detect(pixels,width,height,readLine).catch(()=>[]));
-      for(const kind of ["glow","rose"])rows.push(...colorProposals(pixels,width,height,kind));
+      if(artwork)rows.push(...artwork);
+      else{
+        rows.push(...await FerryEffects.detect(pixels,width,height,readLine,rows).catch(()=>[]));
+        for(const kind of ["glow","rose"])rows.push(...colorProposals(pixels,width,height,kind));
+      }
     }
     if(glowing.length<2)return rows;
     const clean=new OffscreenCanvas(width,height),cleanCtx=clean.getContext("2d");
@@ -495,9 +538,9 @@ async function recognize(image,detail,allowGlow){
     }
     return rows.sort((a,b)=>a.box[1]-b.box[1]);
 }
-self.onmessage=async({data:{image,detail}})=>{
+self.onmessage=async({data:{image,detail,artwork}})=>{
   try{
-    const rows=await recognize(image,detail,true);
+    const rows=await recognize(image,detail,true,artwork);
     self.postMessage({rows});
   }catch(error){self.postMessage({error:error.message});}
   finally{image.close();}

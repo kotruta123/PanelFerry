@@ -8,10 +8,40 @@ import ImageIO
 import UniformTypeIdentifiers
 import Security
 import CryptoKit
+import UserNotifications
 
 @main
 struct PanelFerryApp: App {
+    init() { UNUserNotificationCenter.current().delegate = ReaderNotifications.shared }
     var body: some Scene { WindowGroup { ReaderWindow() } }
+}
+
+// A tap can launch the app before the bundled reader is ready.
+private final class ReaderNotifications: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = ReaderNotifications()
+    @MainActor private weak var shell: WKWebView?
+    @MainActor private var pendingUpdates = false
+
+    @MainActor func connect(_ webView: WKWebView) {
+        shell = webView
+        if pendingUpdates { showUpdates() }
+    }
+
+    @MainActor private func showUpdates() {
+        guard let shell else { pendingUpdates = true; return }
+        pendingUpdates = false
+        shell.evaluateJavaScript("window.panelFerryShowUpdates?.()", completionHandler: nil)
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
+        async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           response.notification.request.content.userInfo["action"] as? String == "updates" {
+            await showUpdates()
+        }
+    }
 }
 
 @MainActor
@@ -136,6 +166,54 @@ private final class ManualRedirects: NSObject, URLSessionTaskDelegate {
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 private enum ReaderError: Error { case unavailable }
+
+private final class ChapterFile {
+    let key = UUID().uuidString
+    let url: URL
+    private let expected: Int
+    private let output: FileHandle
+    private var written = 0
+
+    init(_ message: [String:Any]) throws {
+        guard let name = message["name"] as? String, name.utf8.count <= 240,
+              !name.contains("/"), !name.contains("\\"), name.rangeOfCharacter(from: .controlCharacters) == nil,
+              name.hasSuffix(".pdf") || name.hasSuffix(".txt"),
+              let size = message["size"] as? Int, (1...Int(Int32.max)).contains(size)
+        else { throw ReaderError.unavailable }
+        expected = size
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(key, isDirectory: true)
+        url = directory.appendingPathComponent(name)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        do {
+            guard files.createFile(atPath: url.path, contents: nil) else { throw ReaderError.unavailable }
+            output = try FileHandle(forWritingTo: url)
+        } catch {
+            try? files.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    func write(_ message: [String:Any]) throws {
+        guard message["offset"] as? Int == written, let encoded = message["data"] as? String,
+              encoded.utf8.count <= 349528, let chunk = Data(base64Encoded: encoded),
+              (1...262144).contains(chunk.count), written + chunk.count <= expected
+        else { throw ReaderError.unavailable }
+        try output.write(contentsOf: chunk)
+        written += chunk.count
+    }
+
+    func finish() throws {
+        guard written == expected else { throw ReaderError.unavailable }
+        try output.close()
+    }
+
+    deinit {
+        try? output.close()
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+}
+
 private final class Images {
     private let redirects = ManualRedirects()
     private lazy var session: URLSession = {
@@ -255,8 +333,13 @@ private enum PageOCR {
 }
 
 @MainActor
-private final class ReaderController:UIViewController,WKNavigationDelegate,WKScriptMessageHandler,UIGestureRecognizerDelegate {
+private final class ReaderController:UIViewController,WKNavigationDelegate,WKScriptMessageHandler,UIGestureRecognizerDelegate,UIDocumentPickerDelegate {
     let queue:TranslatorQueue
+    private var incomingChapter: ChapterFile?
+    private var presentedChapter: ChapterFile?
+    private var translationRun: String?
+    private var translationTask: UIBackgroundTaskIdentifier = .invalid
+    private let resumeKey = "interruptedTranslation"
     private var shell: WKWebView!
     private var source: WKWebView?
     private var overlay: UIStackView?
@@ -316,6 +399,8 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         local=LocalContent(assets,images)
         let cfg=WKWebViewConfiguration();cfg.websiteDataStore = .default()
         cfg.setURLSchemeHandler(local,forURLScheme:"panelferry");cfg.userContentController.add(self,name:"panel")
+        prepareResume(cfg.userContentController)
+        NotificationCenter.default.addObserver(self, selector: #selector(extendTranslation(_:)), name: UIApplication.didBecomeActiveNotification, object: nil)
         shell=WKWebView(frame:.zero,configuration:cfg);shell.navigationDelegate=self;shell.scrollView.contentInsetAdjustmentBehavior = .never;pin(shell)
         capture=(try? String(contentsOf:assets.appendingPathComponent("capture.js"),encoding:.utf8)) ?? ""
         publisherCleaner=(try? String(contentsOf:assets.appendingPathComponent("publisher-clean.js"),encoding:.utf8)) ?? ""
@@ -359,14 +444,127 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     private func emit(_ name:String,_ value:[String:Any]){
         shell.callAsyncJavaScript("window[callback]?.(payload)",arguments:["callback":name,"payload":value],in:nil,in:.page,completionHandler:nil)
     }
+
+    // The JS draft stores all progress. Only remember which run was active so a
+    // manual pause does not turn into an automatic restart after termination.
+    private func prepareResume(_ controller: WKUserContentController) {
+        controller.removeAllUserScripts()
+        guard let token = UserDefaults.standard.string(forKey: resumeKey),
+              let data = try? JSONEncoder().encode(token) else { return }
+        let script = "window.interruptedTranslation = " + String(decoding: data, as: UTF8.self)
+        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    @objc private func extendTranslation(_ notification: NSNotification? = nil) {
+        guard translationRun != nil, translationTask == .invalid else { return }
+        translationTask = UIApplication.shared.beginBackgroundTask(withName: "Chapter translation") { [weak self] in
+            self?.endTranslationTask()
+        }
+    }
+
+    private func endTranslationTask() {
+        guard translationTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(translationTask)
+        translationTask = .invalid
+    }
+
+    private func translationWork(_ message: [String:Any]) {
+        guard let run = message["run"] as? String, let running = message["running"] as? Bool,
+              let token = message["token"] as? String, !token.isEmpty, token.utf8.count <= 160 else { return }
+        if running {
+            guard run != translationRun else { return }
+            translationRun = run
+            UserDefaults.standard.set(token, forKey: resumeKey)
+            extendTranslation()
+        } else {
+            guard run == translationRun else { return }
+            translationRun = nil
+            UserDefaults.standard.removeObject(forKey: resumeKey)
+            endTranslationTask()
+        }
+        prepareResume(shell.configuration.userContentController)
+    }
+
+    private func exportChapter(_ message: [String:Any], _ id: String) {
+        let op = message["op"] as? String
+        do {
+            if op == "begin" {
+                let file = try ChapterFile(message)
+                incomingChapter = file
+                emit("panelDeviceReply", ["id": id, "ok": true, "key": file.key])
+                return
+            }
+            guard let file = incomingChapter, message["key"] as? String == file.key else {
+                emit("panelDeviceReply", ["id": id, "ok": false])
+                return
+            }
+            switch op {
+            case "write": try file.write(message)
+            case "cancel": incomingChapter = nil
+            case "share", "save":
+                guard presentedViewController == nil, view.window != nil else { throw ReaderError.unavailable }
+                try file.finish()
+                incomingChapter = nil
+                presentedChapter = file
+                if op == "share" {
+                    let sheet = UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
+                    sheet.popoverPresentationController?.sourceView = view
+                    sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+                    sheet.completionWithItemsHandler = { [weak self] _, _, _, _ in
+                        Task { @MainActor in self?.presentedChapter = nil }
+                    }
+                    present(sheet, animated: true)
+                } else {
+                    let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
+                    picker.delegate = self
+                    present(picker, animated: true)
+                }
+            default: throw ReaderError.unavailable
+            }
+            emit("panelDeviceReply", ["id": id, "ok": true])
+        } catch {
+            incomingChapter = nil
+            emit("panelDeviceReply", ["id": id, "ok": false])
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { presentedChapter = nil }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { presentedChapter = nil }
+
+    private func notifications(_ message: [String:Any], _ id: String) async {
+        let center = UNUserNotificationCenter.current()
+        let op = message["op"] as? String
+        if op == "request" {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        }
+        let settings = await center.notificationSettings()
+        let granted = [UNAuthorizationStatus.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
+        var sent = false
+        if granted, op == "notify", let title = message["title"] as? String, let body = message["body"] as? String {
+            let content = UNMutableNotificationContent()
+            content.title = String(title.prefix(160))
+            content.body = String(body.prefix(600))
+            content.sound = .default
+            if message["action"] as? String == "updates" { content.userInfo = ["action": "updates"] }
+            do {
+                try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+                sent = true
+            } catch {}
+        }
+        emit("panelDeviceReply", ["id": id, "granted": granted, "sent": sent])
+    }
+
     func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
         guard message.webView===shell,message.frameInfo.isMainFrame,message.frameInfo.request.url?.scheme=="panelferry",let e=message.body as? [String:Any],let kind=e["kind"] as? String else{return}
         if kind=="language" {russianUI=(e["locale"] as? String)=="ru";return}
+        if kind=="translationWork" {translationWork(e);return}
         if ["open","preload"].contains(kind),let raw=e["url"] as? String,let url=publicURL(raw),let token=e["token"] as? String{
             openSource(url,token,behind:kind=="preload",blockAds:e["blockAds"] as? Bool ?? true);return
         }
         if kind=="stopPreload",backgroundSource,e["token"] as? String == token{closeSource();return}
         guard let id=e["id"] as? String else{return}
+        if kind=="exportChapter" {exportChapter(e,id);return}
+        if kind=="notifications" {Task {await notifications(e,id)};return}
         if kind=="immersive",let enabled=e["enabled"] as? Bool {
             setImmersive(enabled);emit("panelDeviceReply",["id":id]);return
         }
@@ -615,7 +813,13 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     }
     func webViewWebContentProcessDidTerminate(_ webView:WKWebView) {
         if webView === retainedLayout {retainedLayout=nil;return}
-        if webView === shell {closeLayout();shell.reload()} else if webView === layout {closeLayout("The website layout closed. Reading can continue in Panel Ferry.")} else if webView === source {finish(["error":"The website closed during import. Reopen its link."])}
+        if webView === shell {
+            incomingChapter = nil
+            translationRun = nil
+            endTranslationTask()
+            closeLayout()
+            shell.reload()
+        } else if webView === layout {closeLayout("The website layout closed. Reading can continue in Panel Ferry.")} else if webView === source {finish(["error":"The website closed during import. Reopen its link."])}
     }
 
     private func samePage(_ a:URL?,_ b:URL?)->Bool {
@@ -872,7 +1076,7 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         }
     }
     func webView(_ webView:WKWebView,didFinish navigation:WKNavigation!) {
-        if webView === shell {return}
+        if webView === shell {ReaderNotifications.shared.connect(webView);return}
         if webView === layout {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.65){[weak self,weak webView] in
                 if let webView {self?.startLayout(webView)}

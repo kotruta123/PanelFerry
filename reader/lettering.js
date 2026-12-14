@@ -15,7 +15,8 @@ const FerryLettering=(()=>{
     let box=[x-px,y-py,w+2*px,h+2*py];
     if(region.effect==="illustrated"){
       // Extend the free end of the effect even if the other end is clipped.
-      const left=Math.min(margin/width,x*.9),top=Math.min(margin/height,y*.99);
+      const gradient=region.graphic?.kind==="dye"&&h*height>width*.55;
+      const left=Math.min((gradient?.11:0)*scale+margin/width,x*.9),top=Math.min(margin/height,y*.99);
       box=[x-left,y-top,w+left+Math.min(margin/width,(1-x-w)*.9),h+top+Math.min(margin/height,(1-y-h)*.99)];
     }
     if(box[0]<=0||box[1]<0||box[0]+box[2]>=1||box[1]+box[3]>1)return null;
@@ -24,6 +25,11 @@ const FerryLettering=(()=>{
       if(r===region||!validBox(r.box))continue;
       const [a,b,c,d]=r.box;
       if(box[0]>=a+c||box[0]+box[2]<=a||box[1]>=b+d||box[1]+box[3]<=b)continue;
+      if(region.graphic?.print&&r.graphic?.print&&FerryTilt.separate(region,r,width,height))continue;
+      // Repeated sloped sounds share empty corners. Each mask is rebuilt
+      // from its own stroke seeds, and the lettering is centered inside it.
+      if(region.graphic?.kind==="chalk"&&r.graphic?.kind==="chalk"&&region.text===r.text&&
+        FerryDialogue.coverage(box,r.box)<.08)continue;
       // Staggered lines in touching balloons can share a corner of their
       // bounding boxes. Require actual clearance between all ink strokes.
       if(region.lang!=="es"||!region.cropped||!region.ink?.length||!r.ink?.length)return null;
@@ -725,11 +731,14 @@ const FerryLettering=(()=>{
       const lines=(region.ink?.length?region.ink:[region.box]).map(([l,t,a,b])=>[l*W-x,t*H-y,a*W,b*H]);
       const pixels=ctx.getImageData(0,0,w,h).data;
       if(region.effect==="title"){
+        if(region.caption&&pixels.every(v=>v>230)){
+          return {box:[x/W,y/H,w/W,h/H],w,h,rgba:new Uint8ClampedArray(pixels.length),foreground:"#143763"};
+        }
         const layer=darkTitle(pixels,w,h);
         if(layer)return {box:[x/W,y/H,w/W,h/H],w,h,...layer};
       }
-      if(region.effect==="illustrated"||region.effect==="tilted"){
-        const painter=region.effect==="tilted"?FerryTilt:FerryEffects;
+      if(region.effect==="illustrated"||region.effect==="tilted"||region.graphic?.print){
+        const painter=region.effect==="illustrated"?FerryEffects:FerryTilt;
         const layer=painter.layer(pixels,w,h,region.graphic,lines[0],restorePaper,spread,null,bridgeEdges);
         return layer&&{box:[x/W,y/H,w/W,h/H],w,h,...layer};
       }
@@ -818,10 +827,11 @@ const FerryLettering=(()=>{
       for(const spot of spots){
         for(const [a,b,ww,hh] of FerryPanels.missingLines(spot.lines,lines)){
           const l=x+a,t=y+b,r=l+ww,d=t+hh;
-          // A separate Spanish balloon can share a white border with this one.
-          // Count only a translated, complete baseline in the other balloon.
+          // A burst can share a white border with the next balloon. Its neighbor
+          // may still be in the translation queue when this mask is cached.
           if(region.lang==="es"&&others.some(other=>other!==region&&other.lang==="es"&&
-            other.translated&&!other.incomplete&&!other.translationIssue&&other.ink?.some(([a,b,c,d])=>
+            (other.translated||other.cropped&&other.confidence>=.85&&Math.max(t-bottom,top-d)>lineHeight*.3)&&
+            !other.incomplete&&!other.translationIssue&&other.ink?.some(([a,b,c,d])=>
               Math.min(r,(a+c)*W)-Math.max(l,a*W)>=ww*.72&&Math.min(t+hh,(b+d)*H)-Math.max(t,b*H)>=hh*.55)))continue;
           const overlapLeft=Math.max(l,left),overlapRight=Math.min(r,right);
           if(overlapRight-overlapLeft<Math.min(ww,layer.w)*.34||hh<lineHeight*.35)continue;
@@ -921,8 +931,8 @@ const FerryLettering=(()=>{
         if(!box)continue;
         const layer=sampleRepair(img,source,box,!!extra);
         if(!layer||extra&&!layer.uniform)continue;
-        if(source.effect||layer.tint){
-          result={...layer,frame:layer.box,effect:source.effect};
+        if(source.effect||layer.print||layer.tint){
+          result={...layer,frame:layer.box,effect:layer.print?"tilted":source.effect};
           break;
         }
         const space=balloonSpace(img,layer,source,nearby);
@@ -1114,12 +1124,16 @@ const FerryLettering=(()=>{
     }
     return data&&data.length<=148000?{box,data,width:img.naturalWidth,height:img.naturalHeight}:null;
   }
-  function patch(img,region,others){
-    const text=region.translated?.trim();
+  function artwork(img,region,others){
     if(!FerryDialogue.needsLettering(region))return null;
-    if(region.seam)return encodePatch(seamCanvas(img,region),img,region.box);
-    const layer=inspect(img,region,others);if(!layer)return null;
-    return encodePatch(letteredCanvas(img,layer,text),img,layer.frame);
+    const layer=region.seam?null:inspect(img,region,others);
+    if(!region.seam&&!layer)return null;
+    const canvas=region.seam?seamCanvas(img,region):letteredCanvas(img,layer,region.translated.trim());
+    return canvas?{canvas,box:layer?.frame||region.box}:null;
+  }
+  function patch(img,region,others){
+    const repair=artwork(img,region,others);
+    return repair&&encodePatch(repair.canvas,img,repair.box);
   }
   function letteredCanvas(img,layer,text){
     const [x,y,w,h]=layer.frame,W=img.naturalWidth,H=img.naturalHeight;
@@ -1249,5 +1263,5 @@ const FerryLettering=(()=>{
     }
     Object.assign(mask.style,position(layer.box));mask.hidden=false;
   }
-  return {candidate,flatColor:fillColor,repair,inspect,fit,patch,overlay,panelRegions,seamFrame,printedSeam,effectSeam};
+  return {candidate,flatColor:fillColor,repair,inspect,fit,patch,artwork,overlay,panelRegions,seamFrame,printedSeam,effectSeam};
 })();

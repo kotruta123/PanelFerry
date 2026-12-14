@@ -132,6 +132,30 @@ assert.equal(paddle.regions([credit],690,1600).length,1,"Ordinary short dialogue
 assert.equal(dialog.changesKoreanQuestion("왜?","И что?","ru"),true);
 assert.equal(dialog.changesKoreanQuestion("왜?","Почему?","ru"),false);
 const panels=vm.runInContext("FerryPanels",env);
+// Two vertical columns share a balloon. Reflow starts at the upper right
+// and the OCR line maps back to all of the original ink, even on dark paper.
+for(const paper of [0,255]){
+  const width=320,height=300,pixels=new Uint8ClampedArray(width*height*4).fill(paper);
+  for(let i=3;i<pixels.length;i+=4)pixels[i]=255;
+  for(const left of [110,150])for(let n=0;n<5;n++){
+    const top=50+n*38;
+    for(let y=top;y<top+26;y++)for(let x=left;x<left+26;x++){
+      if(x>=left+4&&x<left+22&&y>=top+4&&y<top+22&&left===110)continue;
+      const start=(y*width+x)*4;
+      pixels.fill(255-paper,start,start+3);
+    }
+  }
+  const columns=panels.cjkSpots(pixels,width,height);
+  assert.equal(columns.length,1);
+  assert.equal(columns[0].letters,10);
+  const row=columns[0].reflow,center=Math.floor(row.height/2);
+  assert.equal(row.pixels[(center*row.width+center)*4],255-paper);
+  assert.equal(row.pixels[(center*row.width+row.width/2+center)*4],paper);
+  const packed=panels.sheet(pixels,width,height,columns,true);
+  assert.deepEqual([...panels.locate([12,12,12+row.width,12+row.height],packed.mapping).box],[110,50,176,228]);
+}
+assert.equal(dialog.clean("私 の 妹 は どこ に いる の","ja"),"私の妹はどこにいるの");
+assert.equal(dialog.clean("我 的 妹妹 在 哪里 呢","zh"),"我的妹妹在哪里呢");
 // The holes of repeated black glyphs span the width of the line but only
 // the top third of its height. Both OCR and repair must use the full ink.
 function counterRow(coreHeight){
@@ -641,8 +665,8 @@ assert.equal(cancelled.items[0].ocr,"pending","A cancelled recognition run canno
 console.log("Bubble grouping, fragment rejection, lettering repair, outline preservation, and atomic replacement passed.");
 
 if(chrome){
-  const scripts=["vendor/tesseract.min.js","raster.js","panels.js","dialogue.js","hangul.js","linguistics.js","effects.js","lettering.js"];
-  const assets=new Set([...scripts,"paddle.js","paddle-worker.js","handwriting.js","tilt.js","vendor/ort.wasm.min.js","vendor/ort-wasm-simd.wasm",
+  const scripts=["vendor/tesseract.min.js","raster.js","panels.js","dialogue.js","hangul.js","linguistics.js","effects.js","tilt.js","lettering.js"];
+  const assets=new Set([...scripts,"paddle.js","paddle-worker.js","handwriting.js","vendor/ort.wasm.min.js","vendor/ort-wasm-simd.wasm",
     "vendor/pp-det.onnx","vendor/pp-ko.onnx","vendor/pp-ko.dict","vendor/worker.min.js","vendor/tesseract-core-lstm.js",
     "vendor/tesseract-core-lstm.wasm","vendor/kor.traineddata","vendor/hangul-raster.bin"]);
   const html='<meta charset="utf-8">'+scripts.map(name=>'<script src="'+name+'"></script>').join("");
@@ -876,6 +900,27 @@ if(chrome){
     assert.deepEqual(brush.art,[99,93,121,255]);
     assert.equal(brush.corner,0);
     assert.equal(brush.painted,true);
+    const print=await browser.evaluate(`(async()=>{
+      const panel=document.createElement("canvas");
+      panel.width=panel.naturalWidth=400;panel.height=panel.naturalHeight=220;panel.complete=true;
+      const ctx=panel.getContext("2d",{willReadFrequently:true});
+      ctx.fillStyle="#a6c4d2";ctx.fillRect(0,0,400,220);
+      for(let i=0;i<5;i++){
+        ctx.fillStyle="#391b21";ctx.fillRect(97+31*i,93-5*i,25,41);
+        ctx.fillStyle="#ff5458";ctx.fillRect(100+31*i,96-5*i,19,35);
+      }
+      const pixels=ctx.getImageData(0,0,400,220).data;
+      const read=confidence=>FerryTilt.readPrint(panel,pixels,"es",async()=>({text:"¡PUM!",confidence}));
+      const uncertain=await read(45),rows=await read(93);
+      const visible=FerryDialogue.finish(rows,400,220,()=>"es","es");
+      const row=visible[0];row.translated="BANG!";
+      return {uncertain:uncertain.length,words:visible.map(r=>r.text),slope:row.graphic.slope,
+        painted:!!FerryLettering.artwork(panel,row,visible)};
+    })()`);
+    assert.equal(print.uncertain,0);
+    assert.deepEqual(print.words,["¡PUM!"]);
+    assert.ok(print.slope<-.1);
+    assert.equal(print.painted,true);
   }finally{
     await browser?.close();
     await new Promise(resolve=>server.close(resolve));

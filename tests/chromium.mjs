@@ -35,8 +35,13 @@ export async function openChromium(url){
     for(const complete of pending.values())complete({error:{message:"Chromium exited"}});
   });
   async function close(){
-    browser.kill();
+    // Let Crashpad release its Windows profile lock before removing the directory.
+    const force=setTimeout(()=>browser.kill(),2500);
+    if(browser.exitCode===null&&browser.stdio[3].writable){
+      call("Browser.close",{},null).catch(()=>browser.kill());
+    }
     await closed;
+    clearTimeout(force);
     rmSync(profile,{recursive:true,force:true,maxRetries:8});
   }
   function call(method,params={},sessionId=session){

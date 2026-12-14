@@ -148,6 +148,84 @@ const FerryPanels = (() => {
       });
   }
 
+  // Vertical manga lettering uses upright glyphs. Reflow the columns in reading
+  // order for the same horizontal recognizer, retaining one source ink box.
+  function verticalSpot(pixels,width,spot){
+    const [top,left,h,w]=spot.rect,unit=Math.max(...spot.lines.map(line=>line[3]));
+    if(!spot.clearMargin||spot.soft||h<w*1.35||h<unit*3.2)return;
+    const cells=[];
+    for(const [,x,,cw] of spot.lines.slice().reverse()){
+      let cell;
+      const start=Math.max(left,x-2),end=Math.min(left+w,x+cw+2);
+      for(let y=top;y<top+h;y++){
+        let l=end,r=start;
+        for(let col=start;col<end;col++){
+          const i=(y*width+col)*4;
+          const light=(77*pixels[i]+150*pixels[i+1]+29*pixels[i+2])>>8;
+          if(spot.inverted?light<125:light>150)continue;
+          l=Math.min(l,col);r=col+1;
+        }
+        if(l>=r)continue;
+        // A kana such as こ may have two separated strokes within one cell.
+        if(!cell||y-cell.b>=Math.max(2,cw*.14)&&(y-cell.t>unit*.8||y-cell.b>unit*.55)){
+          cell={l,r,t:y,b:y+1};
+          cells.push(cell);
+        }else{
+          cell.l=Math.min(cell.l,l);cell.r=Math.max(cell.r,r);cell.b=y+1;
+        }
+      }
+    }
+    const full=cells.filter(c=>c.b-c.t>unit*.46&&c.r-c.l>unit*.43);
+    if(full.length<3||full.length<cells.length*.65||cells.some(c=>c.b-c.t>unit*1.45))return;
+    const side=Math.max(...cells.map(c=>Math.max(c.r-c.l,c.b-c.t)))+3;
+    const rowWidth=side*cells.length;
+    if(rowWidth>2300)return;
+    const row=new Uint8ClampedArray(rowWidth*side*4).fill(spot.inverted?0:255);
+    for(const [index,c] of cells.entries()){
+      const dx=index*side+Math.floor((side-c.r+c.l)/2);
+      const dy=c.b-c.t<side*.7?side-(c.b-c.t)-2:Math.floor((side-c.b+c.t)/2);
+      for(let y=c.t;y<c.b;y++){
+        const from=(y*width+c.l)*4;
+        row.set(pixels.subarray(from,from+(c.r-c.l)*4),((dy+y-c.t)*rowWidth+dx)*4);
+      }
+    }
+    const x=Math.min(...cells.map(c=>c.l)),y=Math.min(...cells.map(c=>c.t));
+    const rect=[x,y,Math.max(...cells.map(c=>c.r))-x,Math.max(...cells.map(c=>c.b))-y];
+    return {rect,lines:[rect],letters:cells.length,rows:1,inverted:spot.inverted,clearMargin:true,
+      reflow:{pixels:row,width:rowWidth,height:side}};
+  }
+  function verticalColumns(transposed,height,width,inverted){
+    const groups=[];
+    for(const spot of spots(transposed,height,width,inverted,true)){
+      if(!spot.clearMargin||spot.soft)continue;
+      const [y,x,h,w]=spot.rect,prior=groups.at(-1);
+      if(prior){
+        const [top,left,span,extent]=prior.rect;
+        const gap=x-left-extent,overlap=Math.min(y+h,top+span)-Math.max(y,top);
+        const unit=spot.lines[0][3];
+        if(gap>=0&&gap<unit*.6&&overlap>.6*Math.min(h,span)&&Math.max(h,span)>unit*3.2){
+          const start=Math.min(y,top);
+          prior.rect=[start,left,Math.max(y+h,top+span)-start,x+w-left];
+          prior.lines.push(...spot.lines);
+          continue;
+        }
+      }
+      groups.push(spot);
+    }
+    return groups;
+  }
+  function cjkSpots(pixels,width,height){
+    const horizontal=[...spots(pixels,width,height),...spots(pixels,width,height,true)];
+    const transposed=new Uint8ClampedArray(pixels.length);
+    const source=new Uint32Array(pixels.buffer,pixels.byteOffset,width*height),target=new Uint32Array(transposed.buffer);
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++)target[x*height+y]=source[y*width+x];
+    const vertical=[...verticalColumns(transposed,height,width,false),...verticalColumns(transposed,height,width,true)]
+      .map(spot=>verticalSpot(pixels,width,spot)).filter(Boolean);
+    // A horizontal pass can read a few adjacent characters across columns.
+    const keep=horizontal.filter(h=>!vertical.some(v=>FerryDialogue.coverage(h.rect,v.rect)>.48));
+    return keep.concat(vertical).sort((a,b)=>a.rect[1]-b.rect[1]||b.rect[0]-a.rect[0]);
+  }
+
   function latinSpots(pixels, width, height, whitePaper=false, comic=false) {
     // Keep the normal contrast threshold for dark ink, even for two-letter replies.
     const candidates = [
@@ -160,7 +238,10 @@ const FerryPanels = (() => {
         const [x,y,w,h]=spot.rect;
         const pad=Math.ceil(spot.lines[0][3]*.45);
         const left=Math.max(x-pad,0);
-        spot.rect=[left,y,Math.min(width,x+w+pad)-left,h];
+        // A detached accent can otherwise touch the crop edge and be
+        // cleared as part of the bubble rim before the OCR sees it.
+        const top=Math.max(0,Math.min(y,spot.lines[0][1]-pad));
+        spot.rect=[left,top,Math.min(width,x+w+pad)-left,h+y-top];
         spot.cleanEdges=true;
         spot.comic=true;
       }
@@ -289,8 +370,8 @@ const FerryPanels = (() => {
     if (!regions.length || !crop) {
       return {width,height,bytes:FerryRaster.pack(pixels,width,height)?.bytes||null, mapping:null};
     }
-    const w = Math.max(...regions.map(s=>s.rect[2])) + 24;
-    const heightWithGutters = regions.reduce((n,s)=>n+s.rect[3]+24,12);
+    const w = Math.max(...regions.map(s=>s.reflow?.width||s.rect[2])) + 24;
+    const heightWithGutters = regions.reduce((n,s)=>n+(s.reflow?.height||s.rect[3])+24,12);
     if (heightWithGutters > 3000 || w * heightWithGutters > 3800000) {
       return {width,height,bytes:FerryRaster.pack(pixels,width,height)?.bytes||null,mapping:null};
     }
@@ -300,13 +381,14 @@ const FerryPanels = (() => {
     let cursor = 12;
     const positions = [];
     for (const [group,s] of regions.entries()) {
-      const [x,y,cw,ch]=s.rect, sx=Math.floor((w-cw)/2);
-      positions.push({x,y,sx,sy:cursor,cw,ch,group,region:s.rect});
+      const [x,y,cw,ch]=s.reflow?[0,0,s.reflow.width,s.reflow.height]:s.rect, sx=Math.floor((w-cw)/2);
+      const data=s.reflow?.pixels||pixels,stride=s.reflow?.width||width;
+      positions.push({x,y,sx,sy:cursor,cw,ch,group,region:s.rect,vertical:!!s.reflow});
       for (let yy=0;yy<ch;yy++) {
         const shift=s.straighten?Math.round((yy-ch/2)*.16):0;
         for (let xx=0;xx<cw;xx++) {
-          const i=((y+yy)*width+x+xx)*4;
-          const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+          const i=((y+yy)*stride+x+xx)*4;
+          const r=data[i],g=data[i+1],b=data[i+2];
           const paper=s.inverted?255-((77*r+150*g+29*b)>>8):s.comic?Math.max(r,g,b):Math.min(r,g,b);
           // Preserve red lettering and strengthen its contrast against flat paper.
           if(xx+shift<0||xx+shift>=cw)continue;
@@ -331,6 +413,10 @@ const FerryPanels = (() => {
     const row = mapping.find(({sy,ch})=>(t+b)/2>=sy&&(t+b)/2<=sy+ch);
     if(!row) return null;
     const {x,y,sx,sy,cw,ch,group,region}=row;
+    if(row.vertical){
+      const [left,top,width,height]=region;
+      return {box:[left,top,left+width,top+height],group,region};
+    }
     const limit=(v,a,b)=>Math.max(a,Math.min(b,v));
     return {box:[x+limit(l-sx,0,cw),y+limit(t-sy,0,ch),x+limit(r-sx,0,cw),y+limit(b-sy,0,ch)],group,region};
   }
@@ -397,5 +483,5 @@ const FerryPanels = (() => {
     if(strokes<2||right-left<width*.55||light.length<w*h*.02||light.length>w*h*.25)return null;
     return {light,mask,left,top,right,bottom};
   }
-  return {spots,latinSpots,sheet,locate,missingLines,outlinedStrokes};
+  return {spots,latinSpots,cjkSpots,sheet,locate,missingLines,outlinedStrokes};
 })();

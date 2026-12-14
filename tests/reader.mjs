@@ -540,6 +540,36 @@ assert.match(stronger.translated,/на полшага сильнее/u);
 assert.match(weaker.translated,/на полшага слабее/u);
 assert.equal(opponent.translated,"Он был тебе не по силам.","A review cannot reverse who was outmatched.");
 assert.equal(comparisons.items[0].regions[3].translated,"Одной такой реплики достаточно.");
+const oldHordeFetch=webContext.fetch,oldDraft=webContext.FerryCloudAI.translate;
+let cloudStarts=0,allRequests=0,alternates=0;
+webContext.FerryCloudAI.translate=async request=>{
+  cloudStarts++;
+  assert.ok(request.context.length<=1600);
+  assert.deepEqual(Array.from(request.texts),["나와 동수이거나,","혹은 반수 위다."]);
+  if(cloudStarts===2)return {error:"Quota exhausted",status:429};
+  return {texts:["Мы равны,","либо он сильнее."]};
+};
+webContext.fetch=async (url,options)=>{
+  if(url.endsWith("/models"))return oldHordeFetch(url,options);
+  allRequests++;
+  const {lines,draft,alternative}=JSON.parse(JSON.parse(options.body).messages[1].content);
+  assert.equal(lines[0],"나와 동수이거나, | 혹은 반수 위다.");
+  if(alternative){
+    alternates++;
+    assert.equal(alternative[0],"Мы равны, | либо он сильнее.");
+    assert.equal(draft[0],"Мы равны, | или он сильнее.");
+  }
+  if(cloudStarts===3)throw new TypeError("Queue disconnected");
+  const content=JSON.stringify({0:draft?"Мы на равных, | или он немного сильнее.":"Мы равны, | или он сильнее."});
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+assert.deepEqual(await teamScene("all","Two drafts"),checkedLines);
+assert.deepEqual(await teamScene("all","Free allowance exhausted"),checkedLines);
+assert.deepEqual(await teamScene("all","Queue unavailable"),["Мы равны,","Топ","либо он сильнее."]);
+assert.equal(alternates,1);
+assert.equal(allRequests,5);
+webContext.fetch=oldHordeFetch;
+webContext.FerryCloudAI.translate=oldDraft;
 reviewReply="abort";
 await assert.rejects(vm.runInContext("FerryHorde",webContext).translate({
   from:"ko",to:"ru",dialogue:true,texts:["나와 동수이거나,","혹은 반수 위다."],positions:[0,1],context:"Round three",mode:"team"

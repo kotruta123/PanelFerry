@@ -897,6 +897,9 @@ input::placeholder {
   gap:7px;
 }
 
+#chapterExport progress { width:100%; accent-color:var(--accent); }
+#exportStatus { overflow-wrap:anywhere; }
+
 .close {
   padding:7px;
   min-width:40px;

@@ -1,6 +1,294 @@
 // Read slanted display type by fitting a baseline through luminous stroke
 // edges. Keep coordinates in the original page for the replacement mask.
 const FerryTilt=(()=>{
+  const redInk=(r,g,b)=>r>174&&r-g>84&&r-b>72&&Math.abs(g-b)<54;
+  const brownInk=(r,g,b)=>r>=90&&r<176&&g>=46&&g<123&&b<100&&r-g>=24&&r-g<=77&&g-b>=7;
+  const RED=1,LABEL=2,SIGN=3;
+  function coloredRows(pixels,width,height){
+    // Separate strong red ink from dark type on yellow or sepia caption paper.
+    // An inexpensive survey avoids allocating a second mask for monochrome art.
+    const warm=i=>pixels[i]>170&&pixels[i+1]>132&&pixels[i]-pixels[i+2]>44&&pixels[i+1]-pixels[i+2]>24;
+    const red=i=>redInk(pixels[i],pixels[i+1],pixels[i+2]);
+    let paper=0,crimson=0;
+    for(let y=2;y<height;y+=5)for(let i=4*(y*width+2),end=4*(y+1)*width;i<end;i+=20){
+      if(warm(i))paper++;
+      if(red(i))crimson++;
+    }
+    if(paper<width*.18&&crimson<width*.026)return [];
+    const mask=new Uint8Array(width*height);
+    for(let n=0,i=0;n<mask.length;n++,i+=4){
+      const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+      if(crimson>=width*.026&&red(i))mask[n]=RED;
+      else if(paper>=width*.18){
+        if(r<115&&g<110&&b<108&&Math.abs(r-g)<26)mask[n]=LABEL;
+        else if(brownInk(r,g,b))mask[n]=SIGN;
+      }
+    }
+    const glyphs=[],queue=new Int32Array(mask.length);
+    for(let n=0;n<mask.length;n++){
+      const kind=mask[n];
+      if(!kind)continue;
+      let l=width,r=0,t=height,b=0,count=1;
+      queue[0]=n;mask[n]=0;
+      for(let k=0;k<count;k++){
+        const index=queue[k],x=index%width,y=(index-x)/width;
+        l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+        for(let j=Math.max(0,y-1);j<=Math.min(height-1,y+1);j++){
+          for(let i=Math.max(0,x-1);i<=Math.min(width-1,x+1);i++){
+            const next=j*width+i;
+            if(mask[next]===kind){mask[next]=0;queue[count++]=next;}
+          }
+        }
+      }
+      r++;b++;
+      const w=r-l,h=b-t;
+      if(l<3||t<3||r>width-3||b>height-3||count<14||h<7||h>width*(kind===RED?.26:.08)||
+         w>h*4||count<w*h*.16)continue;
+      if(kind!==RED){
+        let samples=0;
+        for(let x=l;x<r;x+=2){
+          if(warm(4*((t-3)*width+x)))samples++;
+          if(warm(4*((b+2)*width+x)))samples++;
+        }
+        if(samples<Math.ceil(w/2)*1.10)continue;
+      }
+      glyphs.push({kind,l,t,r,b,w,h,count,x:(l+r)/2,y:(t+b)/2});
+    }
+    // Cluster glyphs along candidate slopes, then fit each baseline to the
+    // letters themselves. Short leading and trailing exclamations skew the fit.
+    const proposals=[];
+    for(const kind of [RED,LABEL,SIGN]){
+      const letters=glyphs.filter(g=>g.kind===kind).sort((a,b)=>a.l-b.l);
+      if(letters.length<3||letters.length>480)continue;
+      for(const slope of kind===LABEL?[0]:[-.48,-.4,-.32,-.24,-.16,-.08,0,.08,.16,.24,.32,.4,.48]){
+        const rows=[];
+        for(const g of letters){
+          const y=g.y-slope*g.x;
+          const line=rows.findLast(c=>g.l-c.r<c.h*(kind===SIGN?.65:1.1)&&g.l>=c.r-g.h*.46&&
+            Math.abs(c.y-y)<=Math.max(c.h,g.h)*.39&&Math.max(c.h,g.h)<2.5*Math.min(c.h,g.h));
+          if(!line){rows.push({kind,l:g.l,r:g.r,t:g.t,b:g.b,h:g.h,y,glyphs:[g]});continue;}
+          line.glyphs.push(g);
+          line.r=Math.max(line.r,g.r);line.t=Math.min(line.t,g.t);line.b=Math.max(line.b,g.b);
+          line.y+=(y-line.y)/line.glyphs.length;
+          line.h+=(g.h-line.h)/line.glyphs.length;
+        }
+        for(const row of rows){
+          const {l,r,t,b,h,glyphs}=row,w=r-l;
+          if(glyphs.length<(kind===RED?3:kind===LABEL?6:2)||w<Math.max(width*.07,h*(kind===RED?2.3:kind===SIGN?4:5)))continue;
+          if(glyphs.reduce((n,g)=>n+g.count,0)<w*h*.17)continue;
+          let x=0,y=0,xx=0,xy=0;
+          const tall=kind===RED?glyphs.filter(g=>g.h>=.85*h):glyphs;
+          if(tall.length<2)continue;
+          for(const g of tall){x+=g.x;y+=g.y;xx+=g.x*g.x;xy+=g.x*g.y;}
+          const n=tall.length,fit=(xy-x*y/n)/(xx-x*x/n);
+          const mid=(l+r)/2,center=y/n+fit*(mid-x/n);
+          if(!Number.isFinite(fit)||Math.abs(fit)>.58||kind===SIGN&&Math.abs(fit)<.10)continue;
+          proposals.push({kind,x:mid,y:center,slope:fit,w,h,rect:[l,t,r,b],n});
+        }
+      }
+    }
+    const result=[];
+    for(const row of proposals.sort((a,b)=>b.n-a.n||b.w-a.w)){
+      if(result.some(other=>other.kind===row.kind&&Math.abs(other.x-row.x)<other.w*.55&&
+        Math.abs(other.y-row.y+other.slope*(row.x-other.x))<other.h*.75))continue;
+      if(row.n<4&&row.kind===SIGN&&!result.some(r=>r.kind===SIGN&&Math.abs(r.slope-row.slope)<.09&&
+          Math.abs(r.x-row.x)<r.w/2&&Math.abs(r.y-row.y)<row.h*2))continue;
+      result.push(row);
+    }
+    return result;
+  }
+
+  function checkPrint(row,data,width){
+    const {kind,x,y,h,slope,rect:[l,t,r,b]}=row;
+    if(kind===LABEL)return 0;
+    if(kind===RED){
+      // A red garment can contain glyph-sized patches. Verify a dark stroke
+      // around the colored cores before paying for another recognition pass.
+      let edge=0,outline=0;
+      for(let j=t;j<b;j++)for(let i=l;i<r;i++){
+        const index=(j*width+i)*4;
+        if(!redInk(data[index],data[index+1],data[index+2]))continue;
+        for(const delta of [-8,8,-8*width,8*width]){
+          const p=index+delta;
+          if(redInk(data[p],data[p+1],data[p+2]))continue;
+          edge++;
+          if(data[p]<110&&data[p+1]<90&&data[p+2]<85)outline++;
+        }
+      }
+      return outline>edge*.46?slope:null;
+    }
+    // Tight serif type can fuse several glyphs. Refine the tilt using the
+    // projection with the strongest separation of text from its surroundings.
+    const points=[];
+    for(let j=t;j<b;j++)for(let i=l;i<r;i++){
+      const p=(j*width+i)*4;
+      if(Math.abs(j-y-slope*(i-x))<h*.87&&brownInk(data[p],data[p+1],data[p+2]))points.push([i-x,j-y]);
+    }
+    let best=0,pitch=slope;
+    const offset=Math.ceil(r-l+2*h),histogram=new Uint16Array(2*offset+1);
+    for(let delta=-8;delta<=8;delta++){
+      const trial=slope+delta/100;
+      histogram.fill(0);
+      for(const [x,y] of points)histogram[offset+Math.round(y-trial*x)]++;
+      const score=histogram.reduce((score,pixels)=>score+pixels*pixels,0);
+      if(score>best){best=score;pitch=trial;}
+    }
+    return pitch;
+  }
+
+  async function readPrint(canvas,data,language,read){
+    const {width,height}=canvas,found=[];
+    for(const row of coloredRows(data,width,height).slice(0,14)){
+      const {kind,x,y,w,h,rect:[l,t,r,b]}=row;
+      const slope=checkPrint(row,data,width);
+      if(slope===null)continue;
+      const angle=Math.atan(slope),length=w/Math.cos(angle);
+      const scale=kind===SIGN?3:1;
+      const crop=document.createElement("canvas");
+      crop.width=Math.round((length+(kind===RED?32:14))*scale);
+      crop.height=Math.round((h*1.10+16)*scale);
+      const ctx=crop.getContext("2d",{willReadFrequently:true});
+      ctx.translate(crop.width/2,crop.height/2);
+      ctx.scale(scale,scale);
+      if(kind===SIGN)ctx.transform(1,0,-.25,1,0,0);
+      ctx.rotate(-angle);
+      ctx.drawImage(canvas,-x,-y);
+      const image=ctx.getImageData(0,0,crop.width,crop.height),pixels=image.data;
+      const bound=kind===SIGN?h*.59:h*1.12;
+      for(let i=0;i<pixels.length;i+=4){
+        const r=pixels[i],g=pixels[i+1];
+        const outside=Math.abs(Math.floor(i/4/crop.width)-crop.height/2)>bound*scale||
+          kind===SIGN&&Math.abs((i/4)%crop.width-crop.width/2)>(length/2+1)*scale;
+        const shade=outside?255:kind===LABEL?2*(r-56):kind===SIGN?3*(g-90):r-g>95?0:255;
+        pixels[i]=pixels[i+1]=pixels[i+2]=shade;
+      }
+      ctx.putImageData(image,0,0);
+      const {text,confidence}=await read(crop,kind===RED?"13":"7");
+      crop.width=crop.height=1;
+      let value=text.trim();
+      if(kind===RED){
+        if(confidence<78||!/^¡?[A-ZÁÉÍÓÚÜÑ]{3,15}[!.?]{0,3}$/u.test(value))continue;
+      }else{
+        if(confidence<82||!/\p{L}{2,}.*\s+\p{L}{2,}/u.test(value)||/[^\p{Script=Latin}\d .,!?¡¿:’'\-]/u.test(value))continue;
+        // Closely set decorative type often merges the zeros with the currency.
+        value=value.replace(/\b(\d+)\s+([O0]{3})(?=[A-Z][a-z])/gu,"$1 000 ");
+        if(language==="es")value=value.replace(/^ALA\s+(?=MEJOR\b|PEOR\b)/u,"A LA ");
+      }
+      const right=kind===LABEL?Math.min(width,r+7):r;
+      const box=[l/width,t/height,(right-l)/width,(b-t)/height];
+      const graphic={print:kind,slope,center:(y-t)/(b-t),depth:h/(b-t)};
+      found.push({text:value,confidence:confidence/100,lang:language,box,ink:[box],cropped:true,graphic,
+        ...(kind===RED?{effect:"tilted"}:{})});
+    }
+    return found;
+  }
+
+  function separate(a,b,width,height){
+    // The enclosing rectangles of adjacent slanted lines may overlap at the
+    // corners. Compare the actual baselines at both ends of the shared span.
+    const baseline=(row,x)=>{
+      const [l,t,w,h]=row.box;
+      const {center,slope}=row.graphic;
+      return (t+h*center)*height+(x-l-w/2)*width*slope;
+    };
+    const left=Math.max(a.box[0],b.box[0]),right=Math.min(a.box[0]+a.box[2],b.box[0]+b.box[2]);
+    const start=baseline(a,left)-baseline(b,left),end=baseline(a,right)-baseline(b,right);
+    const gap=(a.graphic.depth*a.box[3]+b.graphic.depth*b.box[3])*height*.46;
+    return start*end>0&&Math.min(Math.abs(start),Math.abs(end))>gap;
+  }
+
+  function restoreRuling(data,w,h,mask,limit,rgba){
+    // Continue parallel speed lines through the repair only when opposite
+    // margins agree on the same direction, spacing and edge polarity.
+    if(h<48||w<90)return;
+    const edge=(x,y)=>{
+      const i=4*(y*w+x),delta=data[i+4]-data[i-4];
+      return Math.abs(delta)>27?Math.sign(delta):0;
+    };
+    const top=[];
+    for(let x=2;x<w-2;x++){
+      const sign=edge(x,0);
+      if(sign)top.push([x,sign]);
+    }
+    if(top.length<7||top.length>w*.23)return;
+    let best=0,slope=0;
+    for(let shift=-Math.floor(h*.55);shift<h*.55;shift++){
+      const pitch=shift/(h-1);
+      let votes=0;
+      for(const [x,sign] of top){
+        if(x+shift<2||x+shift>=w-2)continue;
+        if([12,h-13,h-1].every(y=>{
+          const xx=Math.round(x+y*pitch);
+          return edge(xx,y)===sign||edge(xx-1,y)===sign||edge(xx+1,y)===sign;
+        }))votes++;
+      }
+      if(votes>best){best=votes;slope=pitch;}
+    }
+    if(best<Math.max(6,top.length*.69))return;
+    for(let i=0;i<mask.length;i++){
+      if(mask[i]>=limit)continue;
+      const x=i%w,y=Math.floor(i/w);
+      // Some strokes enter through the side of the crop.
+      const left=Math.min(w-2,Math.max(0,x-y*slope));
+      const right=Math.min(w-2,Math.max(0,x+(h-y-1)*slope));
+      const top=slope?Math.round(y+(left-x)/slope):0;
+      const bottom=slope?Math.round(y+(right-x)/slope):h-1;
+      if(top>=bottom||top<0||bottom>=h)continue;
+      const a=4*(top*w+Math.floor(left)),b=4*(bottom*w+Math.floor(right));
+      if(mask[a/4]<limit||mask[b/4]<limit)continue;
+      for(let c=0;c<3;c++){
+        const before=data[a+c]+(left%1)*(data[a+c+4]-data[a+c]);
+        const after=data[b+c]+(right%1)*(data[b+c+4]-data[b+c]);
+        rgba[i*4+c]=before+(after-before)*(y-top)/(bottom-top);
+      }
+    }
+  }
+
+  function printedLayer(data,w,h,graphic,box,restorePaper,spread){
+    const [x,y,length,rows]=box,{print,slope}=graphic;
+    const center=y+rows*graphic.center,depth=rows*graphic.depth;
+    const mask=new Uint8Array(w*h).fill(254);
+    const radius=Math.max(2,Math.round(depth*(print===RED?.14:.087)));
+    let count=0,r=0,g=0,b=0;
+    for(let i=0;i<mask.length;i++){
+      const xx=i%w,yy=Math.floor(i/w),p=4*i;
+      if(xx<x-2||xx>x+length+2||
+          Math.abs(yy-center-(xx-x-length/2)*slope)>depth*(print===SIGN?.68:1.04))continue;
+      const a=data[p],green=data[p+1],blue=data[p+2];
+      const hit=print===RED?redInk(a,green,blue):print===LABEL?Math.max(a,green,blue)<147:brownInk(a,green,blue);
+      if(!hit)continue;
+      mask[i]=0;count++;r+=a;g+=green;b+=blue;
+    }
+    if(count<length*depth*.08)return null;
+    spread(mask,w);
+    const background=Array.from({length:h},(_,j)=>data.subarray(j*w*4,j*w*4+3));
+    const rgba=restorePaper(data,w,h,mask,radius,background,true,true);
+    if(print===RED)restoreRuling(data,w,h,mask,2*radius,rgba);
+    for(let i=0;i<mask.length;i++)rgba[i*4+3]=255*(radius*2-mask[i])/radius;
+    const foreground="rgb("+[r,g,b].map(v=>Math.round(v/count)).join(",")+")";
+    return {rgba,print,center,depth,length,angle:Math.atan(slope),foreground};
+  }
+
+  function paintPrinted(canvas,ctx,layer,text){
+    const {w,center,angle,print,depth,length,foreground}=layer;
+    const impact=print===RED;
+    const style=impact?"italic 900 ":print===SIGN?"600 ":"italic 500 ";
+    const font=print===SIGN?"px Georgia, serif":"px system-ui, sans-serif";
+    const extent=length/Math.cos(angle);
+    const max=Math.floor(depth*(impact?1.32:print===LABEL?1.48:1.05));
+    ctx.font=style+max+font;
+    const size=Math.max(6,Math.round(max*Math.max(.7,Math.min(1,extent/ctx.measureText(text).width))));
+    ctx.font=style+size+font;
+    ctx.translate(w/2,center);ctx.rotate(angle);
+    ctx.scale(Math.min(1,extent/ctx.measureText(text).width),1);
+    if(impact){
+      ctx.strokeStyle="#391b21";ctx.lineWidth=size*.09;ctx.lineJoin="round";
+      ctx.strokeText(text,0,0);
+    }
+    ctx.fillStyle=foreground;ctx.fillText(text,0,0);
+    return canvas;
+  }
+
   function hue(r,g,b){
     if(g>b+50&&g>r+55&&g>80&&b<105)return 1;
     if(b>r+85&&b>g+65&&g<90&&r<110)return 2;
@@ -108,6 +396,7 @@ const FerryTilt=(()=>{
   }
 
   function layer(data,w,h,graphic,box,restorePaper,spread){
+    if(graphic.print)return printedLayer(data,w,h,graphic,box,restorePaper,spread);
     const {kind,width,angle,depth,baseline}=graphic;
     const mask=new Uint8Array(w*h),ink=cropInk(data,w,h,kind);
     const [x,y,a]=box,slope=Math.tan(angle);
@@ -149,6 +438,7 @@ const FerryTilt=(()=>{
     const {w,h,rgba,angle,kind,center}=layer;
     const img=ctx.createImageData(w,h);
     img.data.set(rgba);ctx.putImageData(img,0,0);
+    if(layer.print)return paintPrinted(canvas,ctx,layer,text);
     const width=w*.87/Math.cos(angle);
     const color=["","#7cff27","#959aff","#ff66f6"][kind];
     const rim=["","#039735","#2224bd","#851099"][kind];
@@ -164,5 +454,5 @@ const FerryTilt=(()=>{
     ctx.shadowBlur=0;ctx.fillStyle=fill;ctx.fillText(text,0,0);
     return canvas;
   }
-  return {detect,layer,paint};
+  return {detect,layer,paint,readPrint,separate};
 })();

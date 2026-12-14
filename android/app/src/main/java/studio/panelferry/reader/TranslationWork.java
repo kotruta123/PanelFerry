@@ -1,0 +1,114 @@
+package studio.panelferry.reader;
+
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ResultReceiver;
+import android.os.SystemClock;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** All state transitions except the read-only interrupted() bridge run on the main thread. */
+final class TranslationWork {
+    private static final String INTERRUPTED = "running-chapter";
+    private static String latestRequest = "";
+    private final ReaderActivity activity;
+    private JSONObject work;
+    private String run = "";
+    private boolean requested, started;
+    private long lastProgress;
+
+    TranslationWork(ReaderActivity activity) {
+        this.activity = activity;
+    }
+
+    private SharedPreferences preferences() {
+        return activity.getPreferences(Context.MODE_PRIVATE);
+    }
+
+    String interrupted() {
+        return preferences().getString(INTERRUPTED, "");
+    }
+
+    void update(JSONObject status) throws JSONException {
+        if (activity.isDestroyed()) return;
+        String id = status.getString("run");
+        if (!status.getBoolean("running")) {
+            if (id.equals(run)) stop(true);
+            return;
+        }
+        if (id.equals(run)) {
+            if (work == null) return; // A late update after the notification's Pause action.
+            work = status;
+            if (started && SystemClock.elapsedRealtime() - lastProgress >= 1000) showProgress();
+            return;
+        }
+        run = id;
+        work = status;
+        preferences().edit().putString(INTERRUPTED, status.getString("token")).apply();
+        requested = started = false;
+        resume();
+    }
+
+    void resume() {
+        if (work == null || requested || activity.isFinishing()) return;
+        String id = run;
+        // This acknowledgement also has to run if the activity was closed
+        // while Android was still starting the foreground service.
+        ResultReceiver reader = new ResultReceiver(new Handler(Looper.getMainLooper())) {
+            @Override protected void onReceiveResult(int code, Bundle data) {
+                if (!id.equals(latestRequest)) return;
+                if (code == TranslationService.STARTED) {
+                    if (work == null || !id.equals(run)) {
+                        activity.stopService(new Intent(activity, TranslationService.class));
+                        return;
+                    }
+                    started = true;
+                    showProgress();
+                } else if (code == TranslationService.PAUSED && work != null && id.equals(run)) {
+                    stop(true);
+                    activity.emit("panelPauseTranslation", ReaderActivity.message("run", id));
+                } else if (code == TranslationService.DEFERRED) {
+                    requested = started = false;
+                }
+            }
+        };
+        Intent service = new Intent(activity, TranslationService.class)
+            .putExtra("run", run).putExtra("reader", reader)
+            .putExtra("progress", activity.notifications.progress(work));
+        try {
+            activity.startForegroundService(service);
+            latestRequest = run;
+            requested = true;
+        } catch (IllegalStateException | SecurityException deferred) {
+            // Android can restrict starts if the user switched apps during initial setup.
+            // Keep the draft and retry when this activity is visible again.
+        }
+    }
+
+    private void showProgress() {
+        lastProgress = SystemClock.elapsedRealtime();
+        NotificationManager manager = activity.getSystemService(NotificationManager.class);
+        if (manager.areNotificationsEnabled()) {
+            manager.notify(TranslationService.NOTIFICATION_ID, activity.notifications.progress(work));
+        }
+    }
+
+    private void stop(boolean forget) {
+        if (work == null) return;
+        if (forget) preferences().edit().remove(INTERRUPTED).apply();
+        work = null;
+        // A fast cached chapter can finish before startForeground. In that case
+        // the STARTED callback stops the service after Android promotes it.
+        if (started && run.equals(latestRequest)) activity.stopService(new Intent(activity, TranslationService.class));
+        requested = started = false;
+    }
+
+    void close() {
+        stop(activity.isFinishing());
+    }
+}

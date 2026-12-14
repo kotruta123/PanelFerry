@@ -108,6 +108,43 @@ const FerryEffects=(()=>{
   // Normalized 16 x 10 stroke densities handle heavily stretched lettering
   // where isolated syllables are unreadable to the horizontal decoder.
   const shapes=[
+    ["푸쉬~","shine",0.19,2.28,"2333320000000000203000000000000001230003000000000312002101012000023301321100321202332302200003000232020230100030232001323122010000201220301311000000001010000000"],
+    ["으으…","shine",0.07,1.85,"0221010000000000020221200000000002033021000000001102302121010000032330322223320022113333221212103123101222232210121232210000113100000000000001120000000000000031"],
+    ["꼬옥","dye",0.15,1.79,"0001330011023200013222233122020022003322212002101001200303001300000211110201311000010310013323110000020100033133000002300023133100001310003031200000210000000010"],
+    ["척","dye",0.14,0.93,"0000000001331000000000133200000000122333333310000011013332110022001333312221231003310030111320002000002001310000000000222333300000000000132000000000000020000000"],
+    ["밤","chalk",-0.19,0.84,"0021000002101320023100003301320013200013301321111312323311332100213101321321000020001220320111001012210032233100000000001033000000000000023000000000000031000000"],
+    ["두","dye",-0.16,0.79,"0011222233333220333333321100000011101300000000000000320000001000000031002232101100003133311222100000332123330000000012331031000000002210012000000000000002000000"],
+    ["파","chalk",-0.18,1.09,"0000000011100310000002321000330000133311200130000331320310031111320130230013320000033031003300000003113120300000000202330030000000000330001000000000130000000000"],
+    ["바","chalk",0.05,1.16,"0200000000130000230000023032000032000003203100013100001311302210310000230333200031012233033000003123103103100000331000300310000021000030030000000000022002000000"],
+    ["박","chalk",0.16,0.92,"1200000010130000230000023032000032000003113001103100002302322100310122320330000032320031031021003200002003032000210000200233300000000000022031000000000001001200"],
+    ["타","chalk",-0.22,1.09,"0000000001032000000001332013000000133310003312212332000000333100103213310231000000332000033000000033000213100000002302300300000000133300010000000003300000000000"],
+    ["저벅","dye",0.22,1.38,"0001333021000000023333013000000031033013021010010032322303003022022030211333222003001030310313000000002022303220000000001102331000000000001012000000000000002000"],
+    ["졸졸","chalk",0.46,1.08,"1222333210000000003330031000000013112120000000001012233100001100000233112233331200033200133201300000000220112200000000010122331000000000003331000000000000331000"],
+    ["탁","dye",-0.12,1.04,"0000000012000210000001231000130000013310000022000133201220223100231133201320301110013000203131330000310013213232000022023002203100001323001100200000033000000000"],
+    ["크흑…","chalk",0.29,1.11,"0133321121000000011112311200000001123222000220000122231012221000322111323222220000000021101311000000003111231000000003322112310000000011232223310000000032000012"],
+    ["툭툭","chalk",0.48,0.99,"2333333210000000023332000000000003233320000000000331000001222210000000001131211100000000023233000000000003333320000000000333333000000000002333300000000000001200"],
+    ["슥","dye",-0.19,0.73,"0000000023000000000000022000000000000133000000000000132230000000000132332210000000222333332112110223333232211231010122211122122002221012210003001000120000000200"],
+    ["퍼억","dye",-0.3,0.93,"0000001111023000001233210023000023332032013112102023132113331000003133123312000000213321323100000002311133200000001200132130000000000021002000000000001000100000"],
+    ["럭","chalk",0.23,0.72,"0001122233210011222111022100123100112221000132000233100111232000013100111231001003201110131123311333210133223200011000232013200000000010001100000000000001000000"],
+    ["버","chalk",-0.22,0.67,"0000000000000132230000000231033033000000132023103300000033013200330012213333310033232101320230002330000030033000032000013002100000200232000110000000210000000000"],
+    ["휙","chalk",0.32,0.92,"0000000021000000000000130012210000000232321000000000232220000200002312311300212113103200330132112000312331331232000012233203313000000013102202200000000000100200"],
+    ["꺌","dye",0.25,0.96,"0000023320000020012321320011022022000332233123010000132113113310000031003223100000003000332213200000100012333300000000002222110000000000003132000000000000320000"],
+    ["으르릉","dye",-0.11,1.16,"0000000022310000233123322331000033322311133300003331032211321000131002200011000010000000122211100000000012221332000000001131133200000000210002310001200000000110"],
+    ["두","dye",-0.16,0.79,"2223333333333221233223211000000000003200000000000001310000010000000223122321000000033332112222100003321233300000000123210310000000121000210000000000000020000000"],
+    ["둥","dye",-0.21,0.63,"2222232322222111111122000000000000002100000000000002201122210000000223211122111000012222123122200001110013322222000000022233222100000003122222100000000123321000"],
+    ["화들짝","dye",0.41,1.21,"0001200000000000002321000000000013321020000000001332122100000000023223322100000001311021302232100100013331033332000002333011333100000013200033310000001100000100"],
+    ["척","dye",0.14,0.76,"0000000220000000000001210110001000001312321002100000232310012100001221311222200002201312222300222100222222212330000213332232121000000122222312000000000111100100"],
+    ["씰룩","chalk",-0.04,1.03,"0021000000000000012130300012310003030120222132002232030012322210303103201333322211112330023232311001332012022020000013000000000000000110000000000000000111000000"],
+    ["씰룩","chalk",0.22,1.15,"0000220000000000000221201000000000211201200000000222201201222320121221300111132010200221123222100012333003333321000132200223222200013100211322200000000000000200"],
+    ["우우","dye",0.4,0.84,"0001320000000000002312200000000003300130000000003333322110133000221333100231220000331000330013100320000333332211000000012133310000000000133100000000000032000000"],
+    ["쿠","chalk",-0.23,0.9,"0000011223333330012333322123320033210000023300000000000013201111000000013333200000000133333000000002332023100000003310003200000000100001300000000000000100000000"],
+    ["쿠","chalk",-0.33,0.8,"0000000122233320001233332223310033321000023300000000023323201111000132103333200000000023333100000000233103200000001321002300000000110000210000000000000010000000"],
+    ["쿠우우","dye",0.56,0.73,"0000133100000000000132210000000001333200000000003302113100000000000033130000000000013332100000000000330023300010000000033331233000000000320233310000000000003200"],
+    ["빠","chalk",-0.17,0.89,"0013100000000000013200032013002102300033013203200220023003203200021013223303311112223212302321001101201311310000221210100320000011121100000000000022100000000000"],
+    ["꽈악","chalk",0.15,0.97,"0001111120000000112112021111111011102012120131200002022221221212002022132220111000222033211321200000202221210110000212321131210000000022231100000000000013100000"],
+    ["움찔","dye",0.25,1.31,"0022100001220021022021002131103013002100023311202102201013220210302212002131123112132011211122210222223100122121211210200000221000211210000021000003100000000000"],
+    ["타","chalk",-0.21,1.24,"0000000001033000000000232003100000013320003301210233100000333300333200110133100000333320023000000033100003300000003300000310000000110000030000000000000002000000"],
+    ["쿵","dye",-0.24,0.78,"0000000011222332000122332212331013321100013310000000000013211110000000123321100000023323310000000232000323200000000000232022000000001331012310000000232222100000"],
     ["털썩","edge",0.24,1.02,"0100111200000000222210210000000211232220010200212102121022121110322113211212131022222203231113100132212131112110022310100121220001100000000030000000000000003000"],
     ["깨물","ruby",0.28,1,"0000003120000000000011230000000002232233000012301203031201321130302103210031231120300221001332210000000012233330000000000222232200000000003232100000000000320000"],
     ["웅성","violet",0,1.42,"1213100000001100300310000000310030221100130131003222100032313100122300003310310021133300333133320020031030022113020003100012001302001100003100310111000000121100"],
@@ -412,8 +449,167 @@ const FerryEffects=(()=>{
     }
     return rows;
   }
-  function brushContour(data,w,h,graphic,box){
-    const map=darkInk(data,w,h),queue=new Int32Array(w*h);
+  // A single painted syllable can be taller than a speech balloon. Inspect
+  // both connected strokes and close groups so a repeated rumble is not
+  // joined to its neighbors or to a highlight in the background.
+  function paintMask(data,w,h,kind){
+    const map=new Uint8Array(w*h);
+    for(let i=0;i<map.length;i++){
+      const p=i*4,r=data[p],g=data[p+1],b=data[p+2];
+      const bright=Math.min(r,g,b);
+      if(kind==="shine"?bright>235:kind==="chalk"?bright>180:g<115&&(r-g>30||b-g>26||Math.max(r,g,b)<90))map[i]=1;
+    }
+    for(let i=0;i<map.length;i+=w)map[i]=map[i+w-1]=0;
+    return map;
+  }
+
+  function paintGroups(data,w,h,kind,queue){
+    const map=paintMask(data,w,h,kind),parts=[],groups=[],seeds=[],counts=[];
+    const fine=kind==="shine";
+    const area=w*w*(fine?.000024:.00009),thin=w*(fine?.004:.01),short=w*(fine?.004:.012);
+    const gap=Math.round(w*.01);
+    let label=2;
+    const steps=[-1,1,-w,w];
+    for(let start=0;start<map.length;start++){
+      if(map[start]!==1)continue;
+      let {l,t,r,b,count}=mark(map,w,queue,start,label);
+      if(count<area||count>w*w*.18||r-l<thin||b-t<short||r-l>w*.72||b-t>w*.82){
+        for(let i=0;i<count;i++)map[queue[i]]=0;
+        continue;
+      }
+      let edges=0,contrast=0;
+      const d=Math.max(2,Math.round(w*.004));
+      for(let j=0;j<count;j++){
+        const i=queue[j];
+        for(const s of steps){
+          if(map[i+s]===label)continue;
+          edges++;
+          const p=4*(i+d*s);
+          if(kind!=="dye"?data[p+1]<174||data[p]<166||data[p+2]<166:data[p+1]>166)contrast++;
+        }
+      }
+      if(contrast<edges*(fine?.33:.54)){
+        for(let i=0;i<count;i++)map[queue[i]]=0;
+        continue;
+      }
+      seeds[label]=start;
+      counts[label]=count;
+      parts.push({l,t,r,b,parts:[label]});
+      const ids=[label++];
+      if(label>=252)break;
+      for(let j=groups.length-1;j>=0;j--){
+        const other=groups[j];
+        if(l>other.r+gap||r<other.l-gap||t>other.b+gap||b<other.t-gap)continue;
+        if(Math.max(r,other.r)-Math.min(l,other.l)>.76*w||Math.max(b,other.b)-Math.min(t,other.t)>.8*w)continue;
+        l=Math.min(l,other.l);r=Math.max(r,other.r);t=Math.min(t,other.t);b=Math.max(b,other.b);
+        ids.push(...other.parts);
+        groups.splice(j,1);
+      }
+      groups.push({l,t,r,b,parts:ids});
+    }
+    const words=groups.filter(g=>g.parts.length>1&&g.parts.length<=18);
+    // Nearby speed lines can join the bounding boxes of otherwise separate
+    // sounds. Look for tight clusters of strokes of comparable size as well.
+    for(const piece of parts){
+      const size=Math.max(piece.r-piece.l,piece.b-piece.t);
+      if(size<w*.055)continue;
+      const cluster={...piece,parts:piece.parts.slice()};
+      for(const other of parts){
+        if(other===piece)continue;
+        const span=Math.max(other.r-other.l,other.b-other.t);
+        if(span>size*1.6||span<size*.3)continue;
+        if(Math.max(other.l-piece.r,piece.l-other.r,other.t-piece.b,piece.t-other.b)>size*.12)continue;
+        // Two-character effects often sit against a field of motion
+        // lines. Test a pair independently if both strokes have real weight.
+        if(piece.l<other.l&&size>w*.1&&span>=size*.55&&span<=size*1.5&&
+          counts[piece.parts[0]]>.1*(piece.r-piece.l)*(piece.b-piece.t)&&
+          counts[other.parts[0]]>.1*(other.r-other.l)*(other.b-other.t)){
+          words.push({l:Math.min(piece.l,other.l),r:Math.max(piece.r,other.r),
+            t:Math.min(piece.t,other.t),b:Math.max(piece.b,other.b),parts:[piece.parts[0],other.parts[0]]});
+        }
+        cluster.l=Math.min(cluster.l,other.l);
+        cluster.r=Math.max(cluster.r,other.r);
+        cluster.t=Math.min(cluster.t,other.t);
+        cluster.b=Math.max(cluster.b,other.b);
+        cluster.parts.push(other.parts[0]);
+      }
+      if(cluster.parts.length>1&&cluster.parts.length<=10&&!words.some(a=>a.l===cluster.l&&a.t===cluster.t&&a.r===cluster.r&&a.b===cluster.b))words.push(cluster);
+    }
+    words.push(...parts);
+    return {map,counts,seeds,words:words.filter(g=>g.r-g.l>w*.075&&g.b-g.t>w*(fine?.029:.055))};
+  }
+
+  async function paintedWords(data,w,h,kind,queue,readLine,lines){
+    const {map,counts,seeds,words}=paintGroups(data,w,h,kind,queue);
+    const hits=[],unknown=[];
+    const weak=readLine&&kind!=="shine"?lines.filter(row=>!row.effect&&row.confidence<.60):[];
+    for(const word of words){
+      const ratio=(word.r-word.l+1)/(word.b-word.t+1);
+      if(ratio<.46||ratio>2.6)continue;
+      const shape=descriptor(map,w,word);
+      if(shape.density<.04||shape.density>.62)continue;
+      const reading=classify(shape,kind);
+      if(reading?.confidence>=.80){
+        hits.push({...reading,...word});
+        continue;
+      }
+      if(!weak.length||word.parts.length<2||shape.density<.08||shape.density>.42||
+        ratio<1||word.b-word.t<w*.095||word.b-word.t>w*.45)continue;
+      const wide=word.r-word.l+1,tall=word.b-word.t+1;
+      const matches=weak.some(({box:[x,y,a,b]})=>
+        Math.abs((x+a/2)*w-word.l-wide/2)<wide*.17&&Math.abs((y+b/2)*h-word.t-tall/2)<tall*.17&&
+        Math.abs(a*w-wide)<wide*.27&&Math.abs(b*h-tall)<tall*.33);
+      if(matches)unknown.push(word);
+    }
+    // Let OCR read unfamiliar shapes from clean silhouettes. Require both
+    // a matching detector box and agreement at two different letter widths.
+    const matched=new Set(hits.flatMap(hit=>hit.parts));
+    let attempts=0;
+    for(const word of unknown){
+      if(attempts===2)break;
+      if(word.parts.some(id=>matched.has(id)))continue;
+      attempts++;
+      const reading=await decode(map,w,word,readLine);
+      if(reading){
+        hits.push({...reading,...word});
+        word.parts.forEach(id=>matched.add(id));
+      }
+    }
+    const used=new Set(),results=[];
+    const rank=word=>word.confidence+.015*Math.min(6,word.parts.length);
+    for(const word of hits.sort((a,b)=>rank(b)-rank(a))){
+      const {parts,l,r,t,b,text,angle,confidence}=word;
+      if(parts.some(id=>used.has(id)))continue;
+      const graphic={kind,angle,width:w,count:0,seeds:[]};
+      for(const id of parts){
+        used.add(id);
+        const start=seeds[id];
+        graphic.seeds.push([start%w-l,Math.floor(start/w)-t]);
+        graphic.count+=counts[id];
+      }
+      const box=[l/w,t/h,(r-l+1)/w,(b-t+1)/h];
+      results.push({text,confidence,box,effect:"illustrated",graphic});
+    }
+    // A wide shout can be split around a character's face. Letter the
+    // whole word once, keeping the transparent gap between its strokes.
+    for(const first of results.filter(r=>r.text==="버")){
+      const [x,y,a,b]=first.box;
+      const second=results.find(r=>r.text==="럭"&&r.box[0]>=x+a&&Math.abs(r.box[1]-y)<b*.3);
+      if(!second)continue;
+      const [l,t,c,d]=second.box;
+      const top=Math.min(y,t);
+      const seeds=[first,second].flatMap(part=>part.graphic.seeds.map(([dx,dy])=>
+        [Math.round(dx+(part.box[0]-x)*w),Math.round(dy+(part.box[1]-top)*h)]));
+      first.text="버럭";
+      first.box=[x,top,l+c-x,Math.max(y+b,t+d)-top];
+      first.graphic={kind,width:w,seeds,angle:0,count:first.graphic.count+second.graphic.count};
+    }
+    return results.filter(r=>r.text!=="버"&&r.text!=="럭");
+  }
+
+  function seededContour(data,w,h,graphic,box){
+    const queue=new Int32Array(w*h);
+    const map=graphic.kind==="brush"?darkInk(data,w,h):paintMask(data,w,h,graphic.kind);
     let count=0;
     for(const [x,y] of graphic.seeds){
       const start=Math.round(box[1]+y)*w+Math.round(box[0]+x);
@@ -422,10 +618,34 @@ const FerryEffects=(()=>{
     }
     if(Math.abs(count-graphic.count)>graphic.count*.12)return null;
     for(let i=0;i<map.length;i++)map[i]=map[i]===2?1:0;
+    // A colored gradient may lighten well before a brush tip. Continue
+    // through saturated blue inside the white rim, stopping at highlights
+    // or a sudden change in hue. Limit the growth against the original ink.
+    if(graphic.kind==="dye"||graphic.kind==="chalk"){
+      let total=0;
+      for(let i=0;i<map.length;i++){
+        if(!map[i]||data[i*4+2]<data[i*4]+35)continue;
+        queue[total++]=i;
+      }
+      const start=total;
+      for(let j=0;j<total;j++){
+        const i=queue[j];
+        for(const next of [i-1,i+1,i-w,i+w]){
+          if(map[next]||next<w||next>=map.length-w||next%w===0||(next+1)%w===0)continue;
+          const p=next*4,r=data[p],g=data[p+1],b=data[p+2];
+          if(b-r<43||b-g<31||b<105||Math.abs(data[i*4+1]-g)>48)continue;
+          map[next]=1;queue[total++]=next;
+        }
+        if(total-start>count*.42){
+          for(let k=start;k<total;k++)map[queue[k]]=0;
+          break;
+        }
+      }
+    }
     return map;
   }
 
-  async function detect(data,w,h,readLine){
+  async function detect(data,w,h,readLine,unreadable=[]){
     const step=Math.max(2,Math.floor(w/160));
     let warm=0,cool=0,dark=0;
     for(let y=0;y<h;y+=step)for(let x=0;x<w;x+=step){
@@ -443,6 +663,12 @@ const FerryEffects=(()=>{
     if(!kinds.length&&!readLine)return [];
     const queue=new Int32Array(w*h);
     const out=readLine?await outlinedWords(data,w,h,queue,readLine):[];
+    if(warm>40||cool>50||dark>24){
+      for(const kind of ["dye","chalk"])out.push(...await paintedWords(data,w,h,kind,queue,readLine,unreadable));
+    }
+    if(unreadable.some(r=>r.confidence<.62&&r.box[2]>.09&&r.box[3]*h>w*.04)){
+      out.push(...await paintedWords(data,w,h,"shine",queue));
+    }
     let attempts=0;
     for(const kind of kinds){
       const mask=cores(data,w,h,kind,w);
@@ -528,7 +754,15 @@ const FerryEffects=(()=>{
 
   // Close the entire outline before splitting it back into separate images.
   function contour(data,w,h,graphic,box,spread){
-    if(graphic?.kind==="brush")return brushContour(data,w,h,graphic,box);
+    if(graphic?.seeds){
+      const mask=seededContour(data,w,h,graphic,box);
+      if(mask&&["chalk","shine"].includes(graphic.kind)){
+        for(let i=0;i<mask.length;i++)mask[i]=mask[i]?0:254;
+        spread(mask,w);
+        fillStrokes(mask,w,h,Math.max(1,Math.round(graphic.width*.003)));
+      }
+      return mask;
+    }
     if(!graphic?.core)return null;
     const {kind,width}=graphic;
     const map=cores(data,w,h,kind,width);
@@ -617,7 +851,7 @@ const FerryEffects=(()=>{
     const {kind,angle,width}=graphic;
     const mask=Uint8Array.from(strokes,value=>value?0:254);
     spread(mask,w);
-    const radius=Math.max(3,Math.round(width*({brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012)));
+    const radius=Math.max(3,Math.round(width*({chalk:.010,dye:.009,brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012)));
     const rows=Array.from({length:h},(_,y)=>data.slice(y*w*4,y*w*4+3));
     // On dark panels the red glow can extend well beyond the outline.
     if(kind==="ink"&&rows.reduce((sum,c)=>sum+c[1],0)<h*72){
@@ -651,13 +885,14 @@ const FerryEffects=(()=>{
         if(mask[i]<radius*2)rgba.fill(side[x],i*4,i*4+3);
       }
     }
-    if(kind==="ink"||kind==="edge")texture(data,w,h,mask,2*radius,rgba);
+    if(kind==="ink"||kind==="edge"||kind==="dye"||kind==="chalk")texture(data,w,h,mask,2*radius,rgba);
     const colors=[0,0,0];
     let count=0;
+    const sample=kind==="neon"||kind==="chalk"||kind==="shine"?Math.round(radius*.55):0;
     for(let i=0;i<mask.length;i++){
       if(mask[i]>=2*radius)continue;
       rgba[i*4+3]=255*(radius*2-mask[i])/radius;
-      if(kind==="neon"?mask[i]===Math.round(radius*.55):mask[i]===0){
+      if(mask[i]===sample){
         for(let c=0;c<3;c++)colors[c]+=data[i*4+c];
         count++;
       }
@@ -730,13 +965,13 @@ const FerryEffects=(()=>{
     const a=m.actualBoundingBoxLeft+m.actualBoundingBoxRight;
     const b=m.actualBoundingBoxAscent+m.actualBoundingBoxDescent;
     if(!a||!b)return null;
-    const vertical=kind==="ink"?3.2:kind==="edge"?2.1:1.15;
+    const vertical=kind==="ink"?3.2:kind==="edge"?2.1:["chalk","dye"].includes(kind)?Math.min(3,Math.max(1,h*a*.78/(w*b))):1.15;
     const sine=Math.abs(Math.sin(angle)),cosine=Math.cos(angle);
     const scale=.90*Math.min(w/(a*cosine+vertical*b*sine),h/(a*sine+vertical*b*cosine));
     ctx.scale(scale,scale*vertical);
     const x=(m.actualBoundingBoxLeft-m.actualBoundingBoxRight)/2;
     const y=(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2;
-    const rim=kind==="edge",glow=kind==="neon"||kind==="ruby";
+    const rim=kind==="edge",glow=kind==="neon"||kind==="ruby"||kind==="chalk"||kind==="shine";
     ctx.shadowColor=glow?layer.accent:kind==="ink"?"#f40052":"#fff";
     ctx.shadowBlur=Math.max(3,size*scale*(glow?.18:.08));
     ctx.lineJoin="round";

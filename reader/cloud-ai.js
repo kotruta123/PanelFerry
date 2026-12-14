@@ -35,8 +35,8 @@ const FerryCloudAI=(()=>{
       return {status:0,error:"Context AI could not be reached."};
     }finally{clearTimeout(timer);signal?.removeEventListener("abort",abort);session?.removeEventListener("abort",abort);}
   }
-  async function translate({from,to,texts,context,dialogue}){
-    const {result,...reply}=await request({from,to,texts,context,dialogue,partial:true});
+  async function translate({from,to,texts,context,dialogue},signal){
+    const {result,...reply}=await request({from,to,texts,context,dialogue,partial:true},signal);
     if(reply.error)return reply;
     if(!Array.isArray(result?.texts)||result.texts.length!==texts.length||result.texts.some(value=>value!==null&&typeof value!=="string"))
       return {status:422,error:"Context AI returned an incomplete translation."};

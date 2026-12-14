@@ -5,6 +5,24 @@ import org.json.*;
 public final class Bridge {
     final ReaderActivity activity;
     Bridge(ReaderActivity a) { activity = a; }
+    @JavascriptInterface public void exportChapter(final String raw) { activity.chapterExport.handle(raw); }
+    @JavascriptInterface public void notifications(final String raw) {
+        if (raw.length() > 8192) return;
+        activity.runOnUiThread(() -> {
+            try { activity.notifications.handle(new JSONObject(raw)); }
+            catch (JSONException ignored) {}
+        });
+    }
+    @JavascriptInterface public void translationWork(final String raw) {
+        if (raw.length() > 1024) return;
+        activity.runOnUiThread(() -> {
+            try { activity.translationWork.update(new JSONObject(raw)); }
+            catch (JSONException ignored) {}
+        });
+    }
+    @JavascriptInterface public String interruptedTranslation() {
+        return activity.translationWork.interrupted();
+    }
     @JavascriptInterface public void language(String locale) {
         activity.runOnUiThread(() -> activity.russianUI = "ru".equals(locale));
     }

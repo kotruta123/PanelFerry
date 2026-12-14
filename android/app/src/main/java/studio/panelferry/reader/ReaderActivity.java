@@ -20,6 +20,8 @@ import org.json.*;
 public final class ReaderActivity extends Activity {
     boolean russianUI;
     String ui(String english, String russian) { return russianUI ? russian : english; }
+    final ReaderNotifications notifications = new ReaderNotifications(this);
+    final TranslationWork translationWork = new TranslationWork(this);
     static String HOST = "appassets.androidplatform.net";
     final ContextTranslation contextTranslation=new ContextTranslation(this);
     String browserAgent;
@@ -48,10 +50,12 @@ public final class ReaderActivity extends Activity {
     final WebsiteLayout website = new WebsiteLayout(this);
     final ComicModels comicModels = new ComicModels(this);
     final AccountBridge accounts = new AccountBridge(this);
+    final ChapterExport chapterExport = new ChapterExport(this);
     private android.webkit.ValueCallback<android.net.Uri[]> files;
     private int fileRequest() { return 483; }
     @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
         super.onActivityResult(request,result,data);
+        if (chapterExport.result(request,result,data)) return;
         if(request!=fileRequest()||files==null)return;
         android.webkit.ValueCallback<android.net.Uri[]> callback=files;
         files=null;
@@ -59,8 +63,13 @@ public final class ReaderActivity extends Activity {
         if(selected!=null)for(android.net.Uri uri:selected)if(!"content".equals(uri.getScheme())){selected=null;break;}
         callback.onReceiveValue(selected);
     }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        chapterExport.saveState(state);
+        super.onSaveInstanceState(state);
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        chapterExport.restoreState(state);
         requestWindowFeature(1);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         getWindow().setStatusBarColor(0xfff7f5ed);getWindow().setNavigationBarColor(0xfff7f5ed);
@@ -82,6 +91,7 @@ public final class ReaderActivity extends Activity {
         });
         setContentView(root);
         reader = makeBrowser();
+        reader.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         browserAgent=reader.getSettings().getUserAgentString();
         reader.addJavascriptInterface(new Bridge(this), "PanelHost");
         reader.setWebViewClient(new Assets(this));
@@ -105,6 +115,19 @@ public final class ReaderActivity extends Activity {
         }
         catch (IOException | JSONException e) { throw new IllegalStateException(e); }
         reader.loadUrl("https://" + HOST + "/index.html");
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        translationWork.resume();
+    }
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        notifications.openUpdates();
+    }
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        notifications.permissionResult(code);
     }
     void setReaderImmersive(boolean enabled) {
         if (readerImmersive == enabled) return;
@@ -322,10 +345,12 @@ public final class ReaderActivity extends Activity {
         });
     }
     @Override public void onDestroy() {
+        translationWork.close();
         website.close(null);
         website.discardRetained();
         comicModels.close();
         accounts.close();
+        chapterExport.close();
         contextTranslation.close();
         closePublisher();
         handler.removeCallbacksAndMessages(null);
@@ -365,6 +390,9 @@ final class Publisher extends PublisherSafeClient {
 final class Assets extends WebViewClient {
     final ReaderActivity activity;
     Assets(ReaderActivity a) { activity = a; }
+    @Override public void onPageFinished(WebView w, String url) {
+        activity.notifications.readerReady();
+    }
     static String mime(String path) {
         if (path.endsWith(".js")) return "application/javascript";
         if (path.endsWith(".css")) return "text/css";

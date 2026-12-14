@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=45;
+  const recognitionVersion=46;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -234,7 +234,8 @@
     // Use bilingual recognition until the artwork establishes its own language.
     const bilingual=lang=>page.comic&&!forced&&(!lang||lang==="en"||lang==="und");
     const appleVision=p=>device.apple&&!p.localImage&&!hooks.localBlob?.(p)&&
-      !bilingual(p.hint||p.siteHint||hint)&&!["ko","es"].includes(forced||p.hint||p.siteHint||hint)&&options.ocrDetail!=="detailed";
+      !(page.comic&&["ja","zh"].includes(forced||p.hint||p.siteHint||hint))&&
+      !bilingual(p.hint||p.siteHint||hint)&&!["ko","es","en"].includes(forced||p.hint||p.siteHint||hint)&&options.ocrDetail!=="detailed";
     function fetchPanel(i){if(i==null||fetches.has(i))return;
       const p=page.items[i];if(appleVision(p))return;
       const promise=(async()=>{
@@ -353,7 +354,9 @@
         const ctx=canvas.getContext("2d",{willReadFrequently:true});
         ctx.fillStyle="white";ctx.fillRect(0,0,W,H);ctx.drawImage(img,0,y,width,h,0,0,W,H);
         const pixels=ctx.getImageData(0,0,W,H).data;
-        const prospects=vertical?[]:latin?FerryPanels.latinSpots(pixels,W,H,language==="es"&&!strip&&width>=1000,strip):FerryPanels.spots(pixels,W,H,false,script==="ko");
+        const cjk=script==="ja"||script==="zh";
+        const prospects=vertical?[]:cjk?FerryPanels.cjkSpots(pixels,W,H):
+          latin?FerryPanels.latinSpots(pixels,W,H,language==="es"&&!strip&&width>=1000,strip):FerryPanels.spots(pixels,W,H,false,script==="ko");
         if(script==="ko"&&!vertical)prospects.push(...FerryPanels.spots(pixels,W,H,true,true));
         const flat=script==="ko"&&H<W*.58&&[W+1,2*W-2,(H-2)*W+1,(H-1)*W-2].every(i=>
           Math.min(pixels[i*4],pixels[i*4+1],pixels[i*4+2])>=232);
@@ -373,7 +376,7 @@
         }
         const packed=prospects.length&&!flat?FerryPanels.sheet(pixels,W,H,prospects,true):null;
         const ws=packed?.mapping?packed:null;
-        await new Promise(resolve=>setTimeout(resolve,0));
+        if(!device.nativeOCR||!globalThis.document?.hidden)await new Promise(resolve=>setTimeout(resolve,0));
         check();
         let raws=[],mapping=null,incoming=null,raster=null;
         if(device.nativeOCR&&!nativeError&&(nativeScripts.has(language)||language==="und"||!language)){
@@ -385,6 +388,7 @@
                 (a+w/2)*W>=lx&&(a+w/2)*W<=lx+ww&&(b+h/2)*H>=ty&&(b+h/2)*H<=ty+hh);
             };
             raws=found.lines.map(row=>({...row,spot:associate(row)}));incoming="native";usedNative=true;
+            if(ws&&cjk)raws=raws.filter(row=>!prospects[row.spot]?.reflow);
             if(ws){
               const letters=script==="ko"?hangul:/\p{L}/u;
               const strength=row=>(row.confidence||0)*scriptCount(row.text,letters);
@@ -602,6 +606,10 @@
           }
           const shape=locate(raw.box);if(!shape)continue;
           const spot=prospects[shape.group??raw.spot];
+          if(spot?.reflow&&scriptCount(raw.text,/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u)<spot.letters*.7){
+            unread.push(normalized(spot.rect));
+            continue;
+          }
           if(spot&&script==="ko"&&incoming==="wasm"){
             const [,top,,cropHeight]=spot.rect,bottom=top+cropHeight,shared=overlap*H/h;
             // Prefer a complete reread when a crop is cut by an internal scan boundary.
@@ -656,6 +664,7 @@
             FerryHangul.includePunctuation(pixels,W,H,originalBox,!!spot?.inverted):originalBox;
           const ellipsis=fromSheet&&spot?.ellipsisLeft!==undefined;
           decoded.push({text:ellipsis?"… "+actualText:actualText,localBox:[ellipsis?spot.ellipsisLeft:a,b,c,d],confidence:reading.confidence||0,lang:raw.lang,
+            vertical:!!spot?.reflow,
             uncertainBox:uncertain?shape.box:null,clearMargin:spot&&clearSpot(spot),inverted:!!spot?.inverted,
             group:shape.group!==undefined?"crop"+tile+":"+shape.group:raw.spot>=0?"crop"+tile+":"+raw.spot:raw.group!==undefined?"row"+tile+":"+raw.group:undefined,
             cropped:recovered||fromSheet||flat||raw.spot>=0});
@@ -675,6 +684,22 @@
             Object.assign(result,{text:match.text,confidence:match.confidence,cropped:true});
           }
           out.push(result);
+        }
+        // A dialogue-only sheet excludes sound effects and colored signs.
+        // Deskew promising lines from the same pixels before releasing the tile.
+        if(!vertical&&["en","es","und",""].includes(language)&&typeof FerryTilt!=="undefined"){
+          const printed=await FerryTilt.readPrint(canvas,pixels,language,async(crop,mode)=>{
+            const engine=await workerFor(language,false,detailed);check();
+            const answer=await timed(engine.recognize(crop,{tessedit_pageseg_mode:mode},{text:true}),12000,
+              "Display lettering timed out.");
+            check();return answer.data;
+          }).catch(()=>[]);
+          check();
+          for(const row of printed){
+            const [a,b,w,hh]=row.box;
+            const box=normalized([a*W,b*H,w*W,hh*H]);
+            out.push({...row,box,ink:[box]});
+          }
         }
         canvas.width=canvas.height=1;if(y+h>=height)break;
       }
@@ -755,6 +780,28 @@
     // separate, broad mark on plain paper above the writer/artist credits,
     // and use the series name supplied by the chapter instead of that fragment.
     function titleCard(img,regions){
+      // Logos split over two strips cannot be safely erased. Use the clear
+      // space between an artist credit and the matching episode heading.
+      const byline=regions.find(r=>r.box[1]<.16&&/^그림.+각색.+원작/u.test(r.text));
+      const series=page.publisherTitle?.match(/^(.{2,80}?)\s+[-–|]\s*(\d+)\s*화/u);
+      if(byline&&series&&/[가-힣]/u.test(series[1])){
+        const heading=regions.find(r=>r.text.replace(/\s/gu,"")==="제"+series[2]+"화");
+        const w=img.naturalWidth,h=img.naturalHeight;
+        const top=Math.ceil((byline.box[1]+byline.box[3])*h+w*.03);
+        const gap=Math.floor(heading?.box[1]*h-w*.03)-top;
+        if(gap>w*.07&&gap<w*.4){
+          const strip=document.createElement("canvas");
+          strip.width=w;strip.height=gap;
+          const ctx=strip.getContext("2d");
+          ctx.drawImage(img,0,-top);
+          const paper=ctx.getImageData(0,0,w,gap).data;
+          if(paper.every(v=>v>235)){
+            const box=[.1,top/h,.8,gap/h];
+            regions.splice(regions.indexOf(heading),0,{text:series[1],box,ink:[box],lang:"ko",
+              paddle:true,cropped:true,confidence:1,effect:"title",caption:true});
+          }
+        }
+      }
       const credits=regions.find(r=>/^글\s*[|｜]?\s*[가-힣]{2,6}\s*그림/u.test(r.text));
       if(!credits)return;
       const above=regions.filter(r=>r.box[1]<credits.box[1]&&r.box[3]>credits.box[3]);
@@ -1046,13 +1093,20 @@
                     if(candidate.some(r=>r.lang==="ko")){
                       evidence.push(...(candidate.evidence||[]));uncertain.push(...(candidate.uncertain||[]));
                     }
-                    if(!p.regions.length&&probes<=2&&p.height<p.width*1.8){
-                      const candidate=await recognize(img,"ja",false,false).catch(()=>[]);
-                      p.regions=candidate.filter(row=>row.lang==="ja"&&row.confidence>=.72&&/[\u3040-\u30ff]/u.test(row.text));
-                      if(!p.regions.length){
-                        const candidate=await recognize(img,"zh",false,false).catch(()=>[]);
-                        p.regions=candidate.filter(row=>row.lang==="zh"&&row.confidence>=.72&&
+                    // Weak Latin fragments from a column of kana are not a script identification.
+                    const ambiguous=p.regions.every(row=>row.confidence<.72&&(row.lang==="und"||row.lang==="en"));
+                    if(ambiguous&&probes<=2&&p.height<p.width*1.8){
+                      let scan=await recognize(img,"ja",false,false).catch(()=>[]);
+                      let readings=scan.filter(row=>row.lang==="ja"&&row.confidence>=.72&&/[\u3040-\u30ff]/u.test(row.text));
+                      if(!readings.length){
+                        scan=await recognize(img,"zh",false,false).catch(()=>[]);
+                        readings=scan.filter(row=>row.lang==="zh"&&row.confidence>=.72&&
                           /\p{Script=Han}{2}/u.test(row.text)&&!/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(row.text));
+                      }
+                      if(readings.length){
+                        p.regions=readings;
+                        evidence=scan.evidence||[];
+                        uncertain=scan.uncertain||[];
                       }
                     }
                   }

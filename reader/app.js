@@ -4,6 +4,7 @@
   const main = $("#main"), modal = $("#modal");
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&" : "&amp;", "<" : "&lt;", ">" : "&gt;", '"' : "&quot;", "'" : "&#39;"}[c]));
   const paths = {
+    bell : "M18 9a6 6 0 0 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 20a2 2 0 0 0 4 0M12 2v1",
     book : "M3 5c4-1 6 0 9 2 3-2 5-3 9-2v14c-4-1-7 0-9 2-2-2-5-3-9-2zm9 2v14", shelf : "M4 4h4v16H4z M10 4h3v16h-3z M15 5l3-1 4 15-3 1z",
     settings : "M4 7h8m4 0h4M4 17h3m4 0h9 M14 4v6M9 14v6", arrow : "M4 12h15m-6-6 6 6-6 6",
     link : "M9 15l6-6m-5-3 2-2a5 5 0 0 1 7 7l-3 3M14 18l-2 2a5 5 0 0 1-7-7l3-3",
@@ -47,8 +48,10 @@
   }
   const prefs = Object.assign({theme : "system", size : 20, mode : "translated", target:"en",quality:"best",engine:"device",scope:"auto",artLanguage:"",ocrDetail:"standard",autoNext:"off",websiteLayout:"on",adBlock:"on",hidePromotions:"on"}, loadPrefs());
   const migratePrefs=prefs.engine!==translationEngine(prefs.engine)||["deepLDefault","lettering","letteringRevision"].some(key=>Object.hasOwn(prefs,key));
+  prefs.notifyUpdates??="off";
+  prefs.notifyReady??="off";
   prefs.engine=translationEngine(prefs.engine);
-  if(!["fast","team"].includes(prefs.hordeMode))prefs.hordeMode="standard";
+  if(!["fast","team","all"].includes(prefs.hordeMode))prefs.hordeMode="standard";
   delete prefs.deepLDefault;
   delete prefs.lettering;
   delete prefs.letteringRevision;
@@ -255,12 +258,44 @@
     notice = "";
     render();
   }
+  function followButton(doc,key=""){
+    if(!FerryCatalog.canFollow(doc))return "";
+    const active=FerryCatalog.isFollowing(doc),label=active?"Unfollow series":"Follow series";
+    return '<button class="'+(key?"mini":"btn")+'" data-do="followWebsite" data-key="'+esc(key)+'" aria-pressed="'+active+
+      '" aria-label="'+label+'" title="'+label+'">'+ic(active?"check":"bell")+(key?"":label)+'</button>';
+  }
+  function refreshFollows(){
+    const buttons=main.querySelectorAll('[data-do="followWebsite"]');
+    if(!buttons.length)return;
+    const saved=new Map(records.map(rec=>[rec.key,rec.doc]));
+    for(const button of buttons){
+      const key=button.dataset.key,doc=key?saved.get(key):current?.doc;
+      if(doc)button.outerHTML=followButton(doc,key);
+    }
+  }
+  async function toggleFollow(button){
+    const key=button.dataset.key,doc=key?records.find(r=>r.key===key)?.doc:current?.doc;
+    if(!doc||button.disabled)return;
+    button.disabled=true;
+    try{
+      const following=await FerryCatalog.toggleWebsite(doc);
+      if(following&&!key)FerryCatalog.markWebsite(doc);
+      refreshFollows();
+      toast(following?"Following this series. See Updates in Library.":"Unfollowed this series.");
+    }catch(error){
+      if(button.isConnected)addFeedDialog(async url=>{
+        await FerryCatalog.addFeed(url,doc);
+        if(!key)FerryCatalog.markWebsite(doc);
+        refreshFollows();
+      },doc.url,error.message);
+    }finally{button.disabled=false;}
+  }
   function row(rec) {
     const thumb = rec.doc.id === sample.id ? '<img class="thumb" alt="" src="' + esc(art("harbor.webp")) + '">' : '<span class="thumb icon">' +
     ic("page") + '</span>';
     return '<div class="saved-row"><button class="rowbtn" data-do="openRecord" data-key="' + esc(rec.key) + '">' + thumb + '<span class="meta"><strong>' +
     esc(rec.doc.translatedTitle || rec.doc.title) + '</strong><small>' + esc(lang(rec.doc.target)) + ' · ' + esc(slimUrl(rec.doc.url)) +
-    (rec.offline ? ' · Offline' : '') + '</small></span>' + ic("arrow") + '</button>' + (screen === "shelf" ? '<button class="mini" data-do="deleteRecord" data-key="' +
+    (rec.offline ? ' · Offline' : '') + '</small></span>' + ic("arrow") + '</button>' + (screen === "shelf" ? followButton(rec.doc,rec.key)+'<button class="mini" data-do="deleteRecord" data-key="' +
     esc(rec.key) + '" aria-label="Remove from shelf">' + ic("trash") + '</button>' : '') + '</div>';
   }
   let releaseRows=[],releaseFilter="all",releaseBusy=false,releaseTried=false;
@@ -325,6 +360,66 @@
     return '<div class="tabs">' + options.map(([k, v]) => '<button data-do="pref" data-pref="' + p + '" data-val="' + k + '" aria-pressed="' +
     (String(selected) === String(k)) + '">' + v + '</button>').join("") + '</div>';
   }
+  const notificationDenied="Allow notifications in your browser or device settings.";
+  async function notificationPermission(request){
+    if(!browser){
+      const result=await FerryDevice.call("notifications",{op:request?"request":"status"});
+      return result.granted===true;
+    }
+    if(!window.Notification?.requestPermission)return false;
+    if(request&&Notification.permission==="default")return (await Notification.requestPermission())==="granted";
+    return Notification.permission==="granted";
+  }
+  async function checkNotifications(){
+    const status=$("#notificationStatus");
+    if(!status)return;
+    if(browser&&!window.Notification?.requestPermission){
+      status.textContent="Notifications are unavailable in this browser.";
+      return;
+    }
+    const enabled=prefs.notifyUpdates==="on"||prefs.notifyReady==="on";
+    status.textContent=enabled&&!await notificationPermission(false)?notificationDenied:"";
+  }
+  async function setNotification(key,value){
+    const controls=$("#notifications");
+    if(!controls)return;
+    const buttons=controls.querySelectorAll("button");
+    buttons.forEach(b=>b.disabled=true);
+    try{
+      if(value==="on"&&!await notificationPermission(true)){
+        controls.querySelector("#notificationStatus").textContent=browser&&!window.Notification?.requestPermission?
+          "Notifications are unavailable in this browser.":notificationDenied;
+        return;
+      }
+      prefs[key]=value;
+      savePrefs(false);
+      if(screen==="settings")settings();
+    }catch{toast(notificationDenied);}
+    finally{buttons.forEach(b=>b.disabled=false);}
+  }
+  async function notify(key,label,text){
+    if(prefs[key]!=="on")return;
+    const title=FerryUI.text(label),body=String(text||"").slice(0,240);
+    const action=key==="notifyUpdates"?"updates":"";
+    try{
+      if(!browser){
+        await FerryDevice.call("notifications",{op:"notify",title,body,...(action?{action}:{})});
+        return;
+      }
+      if(window.Notification?.permission!=="granted")return;
+      const options={body,icon:art("icon-192.png"),data:{action}};
+      const registration=await navigator.serviceWorker?.getRegistration();
+      if(registration?.active&&registration.showNotification){
+        await registration.showNotification(title,options);
+        return;
+      }
+      const notice=new Notification(title,options);
+      notice.onclick=()=>{
+        notice.close();window.focus();
+        if(action==="updates")window.panelFerryShowUpdates();
+      };
+    }catch{if(!document.hidden)toast(title+" · "+body);}
+  }
   function settings() {
     main.innerHTML='<section class="single"><h1>Settings</h1><div class="settings-group"><h2>Reading</h2>'+
       pref("Appearance","Choose the reader’s colors.",picker("theme",[["system","Device"],["paper","Paper"],["night","Night"]]))+
@@ -344,8 +439,13 @@
       pref("Page content","Story only skips navigation and sidebars when the website identifies its story.",optionPref("scope",[["auto","Automatic"],["all","Whole page"],["story","Story only"]]))+
       pref("Recognition detail","Detailed uses larger lettering models for the identified script. Its first scan may take longer.",picker("ocrDetail",[["standard","Standard"],["detailed","Detailed"]]))+
       pref("Artwork language","Set a known language to focus recognition on lettering.",optionPref("artLanguage",[["","Detect automatically"],...Object.keys(languageNames).filter(k=>k!=="und").map(k=>[k,lang(k)])]))+
+      '</div><div class="settings-group" id="notifications"><h2>Notifications</h2>'+
+      pref("New chapters","Notify me about followed series while the app is open and when I return.",picker("notifyUpdates",[["on","On"],["off","Off"]]))+
+      pref("Translation ready","Notify me when a chapter finishes processing.",picker("notifyReady",[["on","On"],["off","Off"]]))+
+      '<p class="small muted" role="status" id="notificationStatus"></p>'+
       '</div><div class="settings-group"><h2>Account</h2>'+cloudAccountControls()+
       '</div><div class="settings-group"><h2>Offline translation packs</h2><p class="small muted">The reader prepares the models it needs on the first translation and reuses them. Larger expanded offline packs appear here after installation.</p><div id="packs"></div></div><div class="settings-group"><h2>Reading data</h2><p class="small muted">Your shelf and reading position are saved on this device. Use Save offline to keep a chapter’s illustrations.</p>'+action("clearMemory","Clear translation & OCR cache")+'</div>'+msg(notice)+'</section>';
+    checkNotifications();
     const area=$("#packs");
     Promise.all(Object.keys(FerryPacks).map(async pair=>[pair,await FerryDevice.installed(pair)])).then(rows=>{
       if(!area.isConnected)return;
@@ -360,7 +460,7 @@
     " import notes") + '</summary><ul>' + doc.warnings.map(w => '<li>' + esc(w) + '</li>').join("") + '</ul></details>' : "";
   }
   function targetOptions(value){
-    return Object.entries(FerryTargets).map(([code,t])=>'<option value="'+code+'" '+(code===value?"selected":"")+'>'+esc(t.native===t.name?t.name:t.native+" · "+t.name)+'</option>').join("");
+    return Object.entries(FerryTargets).map(([code,t])=>'<option value="'+code+'" '+(code===value?"selected":"")+'>'+esc(t.native===FerryUI.text(t.name)?t.native:t.native+" · "+t.name)+'</option>').join("");
   }
   function optionPref(key,values){
     return '<select aria-label="'+esc({artLanguage:"Artwork language",scope:"Page content",target:"Preferred reading language"}[key]||key)+'" data-setting="'+key+'">'+values.map(([code,name])=>'<option value="'+esc(code)+'" '+(prefs[key]===code?"selected":"")+'>'+esc(name)+'</option>').join("")+'</select>';
@@ -376,10 +476,11 @@
     const help={
       standard:"Uses the preferred available translator with chapter context.",
       fast:"Sends one request to the first available compatible model. Queue times vary.",
-      team:"A second online model checks the draft against the original when available. This takes longer."
+      team:"A second online model checks the draft against the original when available. This takes longer.",
+      all:"AI Horde and Context AI draft in parallel. Another available model checks disagreements. Context AI needs a verified email and available quota."
     };
     return '<div class="horde-options">'+tabs+'<p class="field">AI Horde mode</p>'+
-      picker("hordeMode",[["standard","Standard"],["fast","Fast"],["team","AI team"]])+
+      picker("hordeMode",[["standard","Standard"],["fast","Fast"],["team","AI team"],["all","All AI"]])+
       '<p class="small muted">'+help[prefs.hordeMode]+'</p></div>';
   }
   const dialogueCount=value=>value+(value===1?" dialogue line":" dialogue lines");
@@ -615,14 +716,22 @@
     return mode === "compare" ? '<div class="compare"><div><div class="eyebrow">Original</div>' + orig + '</div><div><div class="eyebrow">' +
     esc(lang(current.doc.target)) + '</div>' + tr + '</div></div>' : mode === "original" ? orig : tr;
   }
-  let fitPending = false;
-  function fit() {
+  let fitPending=false,fitAll=false;
+  const pendingPieces=new Set();
+  function fit(piece) {
+    // Panel updates arrive one at a time. Avoid forcing layout for every
+    // earlier speech balloon as each image or draft arrives.
+    if(piece?.classList?.contains("read-piece"))pendingPieces.add(piece);
+    else fitAll=true;
     if (fitPending)return;
     fitPending = true;
     requestAnimationFrame(() => {
       fitPending = false;
+      const overlays=fitAll?main.querySelectorAll(".overlay"):
+        [...pendingPieces].filter(piece=>main.contains(piece)).flatMap(piece=>[...piece.querySelectorAll(".overlay")]);
+      pendingPieces.clear();fitAll=false;
       const placements=new Map();
-      for(const el of main.querySelectorAll(".overlay")){
+      for(const el of overlays){
         const i=Number(el.dataset.item);
         if(!current?.doc.items[i])continue;
         const art=el.parentElement,img=art.querySelector("img");
@@ -667,8 +776,10 @@
     k + '" aria-pressed="' + (k === mode) + '">' + n + '</button>').join("") + '</div><div class="saved-tools">' + mini("bookmark", current.bookmark ? "Remove bookmark" : "Bookmark", "bookmark", current.bookmark) +
     mini("offline", current.offline ? "Available offline" : "Save offline", current.offline ? "check" : "download", current.offline) +
     (d.originalOnly ? "" : mini("language", "Change translation language", "swap")) + '</div></div><div class="chapter-tools">'+action("fullscreen","Fullscreen","expand")+action("findChapter","Find in chapter")+(d.next?action("prepareNext","Prepare next","download"):"")+(d.items.some(it=>it.type==="image")?action("jumpPanels","Jump to panel"):"")+(d.items.some(it=>it.type==="image")&&!d.originalOnly?action("chapterDialogue","Dialogue"):"")+
+      (d.originalOnly?"":action("exportChapter","Download or share","download"))+
       (d.layoutVersion&&FerryLayout.available&&!d.originalOnly?action("websiteLayout","Website layout","globe"):"")+
       (browser&&!d.local&&d.id!==sample.id?action("originalSite","Publisher site","globe"):"")+
+      followButton(d)+
       '</div></div>'+(live?.rec&&current===live.rec?liveInfo():d.aiIssue||d.visionIssue?'<aside class="live-info"><div><strong>'+(!d.visionIssue&&!needsReview(d)?"Completed with on-device fallback":"Context AI needs review")+'</strong><small>'+esc(d.visionIssue||d.aiIssue)+'</small></div>'+action("language","Translation choices","swap")+'</aside>':"")+'<div id="chapterNotes">'+warnings(d)+legacyArtNote(d)+'</div>'+
       '<div class="reading-content'+(continuous?' continuous':'')+'">'+d.items.map((it,i)=>readerPiece(it,i,mode,continuous)).join("")+'</div>' +
     '<div id="nextProgress" class="next-card" hidden></div><div class="spread footline"><span class="small muted">End of this page</span>' + (d.next ? action("prepareNext","Prepare next chapter","download")+action("next", "Read next page", "arrow") : action("shelf", "Your shelf", "shelf")) +
@@ -712,6 +823,12 @@
     if(live?.rec!==rec&&!live?.flow.status().complete&&live){live.flow.pause();remember(live);}
     change("read");
     current=rec;
+    // Older copies of the sample included the balloon borders in the text boxes.
+    if(rec.doc.id===sample.id)rec.doc.items.forEach((item,i)=>item.regions?.forEach((region,j)=>{
+      const source=sample.items[i]?.regions?.[j];
+      if(source&&source.text===region.text)region.box=source.box.slice();
+    }));
+    FerryCatalog.markWebsite(rec.doc);
     const synced=readingSync.get(safeCatalogChapter(rec.doc.catalog));
     if(synced?.time>(rec.positionTime||rec.time)){rec.progress=synced.progress;rec.anchor=null;rec.bookmark=synced.bookmark;rec.positionTime=synced.time;}
     page = rec.doc;sourceOverride=rec.doc.sourceOverride||"";
@@ -889,6 +1006,15 @@
     draftWrites=draftWrites.catch(()=>{}).then(()=>FerryData.setDraft(value)).then(()=>{if(version===draftVersion&&screen==="home")home();});
     return draftWrites;
   }
+  let recordsReady=false;
+  function resumeInterrupted(){
+    // Let authentication restore the saved engine before resuming an interrupted
+    // native run. A manual pause clears the native token and keeps the draft.
+    if(!recordsReady||epoch||draftVersion||modal.firstChild||draft?.stage!=="live"||!draft.target||!draft.token)return;
+    const token=window.PanelHost?.interruptedTranslation?.()||window.interruptedTranslation;
+    if(token!==draft.token||JSON.stringify(draft.options)!==JSON.stringify(translationOptions()))return;
+    if(allowEngine(draft.options.engine,true))resumeDraft();
+  }
   async function resumeDraft(){
     const d=draft;if(!d)return;
     if(d.stage==="live"){
@@ -905,7 +1031,7 @@
     if(options.engine==="horde"&&prefs.hordeMode!=="standard")options.hordeMode=prefs.hordeMode;
     if(contextReady()&&FerryCloudAI.available()){
       if(options.engine==="device"&&prefs.contextAI)options.contextAI=true;
-      if((options.hordeMode==="team"||!["portable","horde"].includes(options.engine))&&prefs.cloudVision===true)options.cloudVision=true;
+      if((["team","all"].includes(options.hordeMode)||!["portable","horde"].includes(options.engine))&&prefs.cloudVision===true)options.cloudVision=true;
     }
     return options;
   }
@@ -952,7 +1078,7 @@
     if(old?.complete&&old.naturalWidth&&incoming&&renderedMode!=="compare")incoming.replaceWith(old);
     el.replaceChildren(hold.content);el.hidden=!!hidePromotion(item,renderedMode);attachLocal(el);
     if(above){const diff=el.getBoundingClientRect().height-before.height;if(diff)scrollBy(0,diff);}
-    if(el.querySelector(".overlay"))fit();
+    if(el.querySelector(".overlay"))fit(el);
   }
   function liveStatus(){
     const ctx=live;if(!ctx)return;const s=ctx.flow.status();
@@ -1014,6 +1140,7 @@
           if(prior.offline&&sameArtwork){ctx.rec.offline=true;ctx.rec.blobs=prior.blobs||{};}
         }
         await storeRecord(ctx.rec);
+        if(live===ctx)notify("notifyReady",needsReview(d)?"Translation needs review":"Translation ready",d.translatedTitle||d.title);
         if(live!==ctx)return;await draftWrite(null);await f.forget();if(live!==ctx)return;
         const warningsBox=$("#chapterNotes");if(viewing(ctx)&&warningsBox)warningsBox.innerHTML=warnings(d);
         if(ctx.queuedSave&&viewing(ctx))offline();
@@ -1073,8 +1200,7 @@
   }
   function showLive(ctx){
     change("read");current=ctx.rec;page=ctx.flow.doc;reader();liveStatus();
-    const info=page.catalog,t=info&&FerryCatalog.title(info.titleId);
-    if(t)FerryCatalog.mark(t,info.url,true);
+    FerryCatalog.markWebsite(page);
     if(ctx.rec.progress||ctx.rec.anchor)requestAnimationFrame(()=>{if(viewing(ctx))restorePosition(ctx.rec);});
     if(!page.local&&!page.comic&&page.layoutVersion&&prefs.websiteLayout==="on"&&FerryLayout.available)
       requestAnimationFrame(()=>{if(viewing(ctx))showWebsiteLayout();});
@@ -1186,7 +1312,9 @@
         savePrefs(false);
       }else if(key.startsWith("follow:")&&typeof value==="boolean"){
         const t=FerrySources.titles.find(t=>t.id===key.slice(7));
-        if(t&&!!FerryCatalog.state.follows[t.id]!==value)FerryCatalog.setFollow(t,value,false).then(()=>{if(screen==="library")FerryLibrary.update();});
+        if(t&&!!FerryCatalog.state.follows[t.id]!==value)FerryCatalog.setFollow(t,value,false).then(()=>{
+          if(screen==="library")FerryLibrary.update();else refreshFollows();
+        });
       }else if(key.startsWith("read:")&&value&&key.length>5&&safeCatalogChapter(value)===key.slice(5)&&typeof value.chapter==="string"&&Number.isFinite(value.progress)){
         readingSync.set(key.slice(5),{...value,url:key.slice(5),progress:Math.min(1,Math.max(0,value.progress))});
       }
@@ -1199,11 +1327,11 @@
     const hits=[...readingSync.values()].filter(r=>!known.has(r.url)&&(filter!=="saved"||r.bookmark)&&r.chapter.toLowerCase().includes(query.toLowerCase())).sort((a,b)=>b.time-a.time).slice(0,60);
     return hits.map(r=>'<div class="saved-row"><button class="rowbtn" data-do="readCloud" data-val="'+esc(r.url)+'"><span class="thumb icon">'+ic("page")+'</span><span class="meta"><strong>'+esc(r.chapter)+'</strong><small>Synced · '+Math.round(r.progress*100)+'% read</small></span>'+ic("arrow")+'</button></div>').join("");
   }
-  function addFeedDialog(add){
-    dialog("Add a series feed",'<p>Use the publisher’s HTTPS RSS or Atom feed to follow new chapters.</p><form id="feedForm"><label class="field" for="feedUrl">Feed URL</label><input id="feedUrl" type="url" autocapitalize="off" placeholder="https://…" required><p class="error" id="feedError" role="alert"></p><button class="btn primary" type="submit">Add and follow</button></form>');
+  function addFeedDialog(add,url="",issue=""){
+    dialog("Add a website",'<p>Paste a public HTTPS link to a chapter, series page, RSS or Atom feed.</p><form id="feedForm"><label class="field" for="feedUrl">Website URL</label><input id="feedUrl" type="url" autocapitalize="off" placeholder="https://…" value="'+esc(url)+'" required><p class="error" id="feedError" role="alert">'+esc(issue)+'</p><button class="btn primary" type="submit">Add and follow</button></form>');
     $("#feedForm").onsubmit=async e=>{
       e.preventDefault();const button=e.target.querySelector("button"),error=$("#feedError"),url=$("#feedUrl").value;button.disabled=true;
-      try{await add(url);closeModal();toast("Feed added.");}catch(err){error.textContent=err.message;}finally{button.disabled=false;}
+      try{await add(url);if(button.isConnected)closeModal();toast("Following this series. See Updates in Library.");}catch(err){error.textContent=err.message;}finally{button.disabled=false;}
     };
   }
   function isOwner(){return !!FerryAccount.profile()?.owner;}
@@ -1267,7 +1395,14 @@
     if (a === "close")return closeModal();
     if (a === "sample")return sampleOpen();
     if(a==="testWebChapter"&&browser)return openLink(new URL("fixtures/korean-chapter.html",document.baseURI).href);
+    if(a==="exportChapter"&&current&&!current.doc.originalOnly){
+      const record=current;
+      return FerryExport.open(record,{dialog,closeModal,toast,action,panelBlob,
+        getImage:i=>current===record&&main.querySelector("#piece-"+i+" .art > img"),
+        getBlob:i=>live?.rec===record?live.flow.getBlob(i):null,hidePromotions:prefs.hidePromotions==="on"});
+    }
     if(a==="originalSite"&&browser&&current)return FerryDevice.call("catalog",{op:"external",url:current.doc.url});
+    if(a==="followWebsite")return toggleFollow(b);
     if(a==="contextOn"&&contextReady()){
       if(!FerryCloudAI.available()){
         toast("Sign in and verify your email to enable Context AI.");
@@ -1297,6 +1432,12 @@
     if(a==="cloudVisionOff"||a==="cloudVisionConfirm"){
       if(a==="cloudVisionConfirm"&&!allowEngine("ai"))return;
       prefs.cloudVision=a==="cloudVisionConfirm";savePrefs(false);closeModal();settings();return;
+    }
+    if(a==="useAllAI"){
+      if(selectedEngine()!=="horde"||!allowEngine("horde"))return;
+      prefs.hordeMode="all";savePrefs(false);closeModal();
+      if(screen==="choose")chooseView(true);else settings();
+      return;
     }
     if(a==="useContextAI"||a==="useHorde"){
       const engine=a==="useHorde"?"horde":"ai";
@@ -1424,8 +1565,13 @@
     if(a==="confirmPack"){try{await FerryDevice.remove(b.dataset.val);closeModal();settings();}catch{toast("Could not remove this pack.");}return;}
     if (a === "pref") {
       const k = b.dataset.pref;
+      if(k==="notifyUpdates"||k==="notifyReady")return setNotification(k,b.dataset.val);
       if(k==="engine"&&!allowEngine(b.dataset.val))return;
       if(k==="hordeMode"&&(selectedEngine()!=="horde"||!allowEngine("horde")))return;
+      if(k==="hordeMode"&&b.dataset.val==="all"&&prefs.hordeMode!=="all"){
+        return dialog("Use all AI?",'<p>AI Horde volunteers and Cloudflare receive recognized text and chapter context. With a verified email, Context AI can propose a second draft within its free allowance. AI Horde continues when the allowance runs out.</p>'+
+          '<div class="actions">'+action("useAllAI","Use all AI","","btn primary")+action("close","Cancel")+'</div>');
+      }
       if(k==="engine"&&b.dataset.val==="horde"&&prefs.engine!=="horde"){
         return dialog("Use AI Horde?",'<p>Free online translation with no daily chapter cap in Panel Ferry. Processing time depends on the volunteer queue.</p>'+
           '<p>Volunteer operators can read the chapter title, recognized text, nearby dialogue and earlier translations. AI Horde receives text only.</p>'+
@@ -1515,9 +1661,44 @@
     progressTimer = setTimeout(flushProgress, 400);
   }, {passive : true});
   window.addEventListener("resize", fit);
-  main.addEventListener("load", fit, true);
+  main.addEventListener("load",event=>{
+    const piece=event.target.closest?.(".read-piece");
+    if(piece?.querySelector(".overlay"))fit(piece);
+  },true);
   window.addEventListener("pagehide", flushProgress);
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)flushProgress();else{FerryLibrary.foreground();FerryAccount.foreground();}});
+  FerryCatalog.onUpdate((series,rows)=>notify("notifyUpdates",rows.length===1?"New chapter":"New chapters",
+    series.title+" · "+(rows.length===1?rows[0].name:FerryUI.text(rows.length+" new"))));
+  window.panelFerryShowUpdates=()=>{
+    if(modal.firstChild){toast("See new chapters in Library under Updates.");return;}
+    if(screen==="loading"||live&&!live.flow.status().complete){
+      // Opening the library during a live translation would pause the current job.
+      const items=FerryCatalog.all().filter(t=>FerryCatalog.state.follows[t.id]?.news.length)
+        .map(t=>'<li>'+esc(t.title)+' · '+FerryCatalog.state.follows[t.id].news.length+' new</li>').join("");
+      dialog("Updates",(items?'<ul>'+items+'</ul><p>See new chapters in Library under Updates.</p>':
+        '<p>You’re caught up. Follow series to get new chapter updates.</p>')+action("close","Close"));
+      return;
+    }
+    FerryLibrary.updates();
+    go("library");
+  };
+  if(browser){
+    navigator.serviceWorker?.addEventListener("message",event=>{
+      if(event.data?.type==="ferry-updates")window.panelFerryShowUpdates();
+    });
+    if(location.hash==="#updates"){
+      history.replaceState(history.state,"",location.pathname+location.search);
+      FerryLibrary.updates();
+      screen="library";
+    }
+  }
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden)flushProgress();
+    else{
+      FerryLibrary.foreground();
+      FerryAccount.foreground();
+      if(screen==="settings")checkNotifications();
+    }
+  });
   window.addEventListener("online",()=>{FerryLibrary.foreground();FerryAccount.foreground();});
   window.addEventListener("pageshow",()=>FerryLibrary.foreground());
   window.ferryBack = () => {
@@ -1537,10 +1718,15 @@
   connectDB().then(async d => {
     db = d;
     records = (await transact("readonly", s => s.getAll())).sort((a, b) => b.time-a.time);
+    recordsReady=true;
     if (screen === "home" || screen === "shelf")render();
+    resumeInterrupted();
   }).catch (() => { }).finally(()=>FerryAccount.connect({collect:collectSync,apply:applySync,changed:()=>{
+    resumeInterrupted();
     if(screen==="settings")settings();
     if(screen==="choose"&&page)chooseView(!!main.querySelector(".scan-details[open]"));
   }}));
-  FerryData.getDraft().then(value=>{if(draftVersion===0){draft=value;if(screen==="home")home();}});
+  FerryData.getDraft().then(value=>{
+    if(draftVersion===0){draft=value;if(screen==="home")home();resumeInterrupted();}
+  });
 })();

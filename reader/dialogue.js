@@ -9,6 +9,9 @@ const FerryDialogue=(()=>{
     let result=normalize(s).replace(/(?:\.(?: *\.)* *)?…+(?: *\.)*|\.(?: *\.){2,}/gu,"…")
       .replace(/\s*([,.!?:;…])/gu,"$1").replace(/…(?=[\p{L}¡¿])/gu,"… ");
     if(lang==="en")result=result.replace(/^\|(?=\s+(?:am|was|do|did|have|had|can|will|would|should|could)(?:n['’]t)?\b)/iu,"I");
+    if(lang==="ja"||lang==="zh"){
+      result=result.replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー。！？、，])/gu,"$1");
+    }
     if(lang==="es"){
       // A detached accent or decoration may be read as a full stop between
       // a short Spanish function word and its continuation on the next line.
@@ -41,6 +44,13 @@ const FerryDialogue=(()=>{
         .replace(/(만질)\s*\(?[펄펠]\)\s*수/gu,"$1(팰) 수")
         .replace(/(영혼을)\s*팔(?=\s*수\s*있다\s*해도\s*영혼\s*자체를\s*소멸)/gu,"$1 팰")
         .replace(/높들(?=을\s*죽)/gu,"놈들")
+        .replace(/높을(?=\s*(?:쉽게\s*)?제압)/gu,"놈을")
+        .replace(/깊아주(?=마|지|리|겠)/gu,"갚아주")
+        .replace(/(약조하(?:시지)?\s*않았습니)[.…]$/u,"$1까…")
+        .replace(/^(뭐|뭘)[.·]\s*라고\?$/u,"$1…라고?")
+        .replace(/네명에(?=\s*복종)/gu,"네 명에")
+        .replace(/어떨\s*게냐(?=[?？])/gu,"어쩔 게냐")
+        .replace(/[①-⑳]$/u,(ch,index,s)=>s.includes("(?)")?"":ch)
         .replace(/(남아있는|살아있는|죽을것같은)\s*높들/gu,"$1 놈들")
         .replace(/(같지)\s+니까(?=[.?!])/gu,"$1 뭡니까")
         .replace(/살려\s*뒤야(?=\s*[한할해하])/gu,"살려둬야")
@@ -103,6 +113,8 @@ const FerryDialogue=(()=>{
     }
     if(cropped&&confidence>=.68&&/^[aeiou]{2,}…\s*[aeiou]{2,}h[.…!]*$/iu.test(value))return true;
     if(cropped&&/^(?:헉|꾹|흠|흥|헐|앗|악|헛|윽|읍|헴|츄|츕)[.·…!?]*$/u.test(value)&&confidence>=.85)return true;
+    if(cropped&&confidence>=.86&&/^(?:그|으|어|저|아|음|뭐|왜)[.…]{1,6}$/u.test(value))return true;
+    if(cropped&&confidence>=.91&&/^[何誰私俺僕君你我他她好是没无行来走不嗯啊えあおうん][!?！？…。]+$/u.test(value))return true;
     if(cropped&&confidence>=.94&&/^[가-힣][!?]$/u.test(value))return true;
     if(cropped&&confidence>=.84&&/^…\s*(?:네|예|응)[.?!]?$/u.test(value))return true;
     if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
@@ -138,6 +150,8 @@ const FerryDialogue=(()=>{
     return a.includes(b)||b.includes(a);
   }
   function affinity(a,b,height){
+    // A reflowed line already represents the complete vertical balloon.
+    if(a.vertical||b.vertical)return -1;
     const A=a.box,B=b.box;
     const dx=Math.min(A[0]+A[2],B[0]+B[2])-Math.max(A[0],B[0]);
     const gap=(B[1]-A[1]-A[3])*height;
@@ -208,10 +222,19 @@ const FerryDialogue=(()=>{
   function finish(rows,width,height,detect,hint="",force=""){
     // An English site can host Spanish pages. Keep continuations in the opening line's language.
     const spanish=!force&&(!hint||hint==="und"||hint==="en")&&spanishPanel(rows);
+    // Keep independently deskewed lettering intact across retries and native
+    // fallback merges. Native OCR can also report fragments of the same words.
+    const printed=[];
+    for(const row of rows){
+      if(!row.graphic?.print||!validBox(row.box)||!visible(row))continue;
+      if(printed.some(prior=>prior.text===row.text&&coverage(prior.box,row.box)>.7))continue;
+      printed.push({...row,lang:force||detect(row.text,spanish?"es":row.lang||hint)});
+    }
     const dedup=[];
     for(const row of rows){
       const text=normalize(row.text);
       if(!validBox(row.box)||!text||text.length>900||row.box[2]*width<7||row.box[3]*height<6)continue;
+      if(row.graphic?.print||printed.some(r=>coverage(r.box,row.box)>.6))continue;
       const lang=force||detect(text,spanish?"es":row.lang||hint);
       if(!row.paddleFragment&&!sensible(text,row.confidence,!!row.cropped)&&(!(row.cropped||row.group!==undefined)||
           (text.match(/\p{L}/gu)||[]).length<2||row.confidence<.42)) continue;
@@ -229,7 +252,12 @@ const FerryDialogue=(()=>{
     }
 
     const bubbles=[];
-    for(const row of dedup.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0])){
+    dedup.sort((a,b)=>{
+      const gap=a.box[1]-b.box[1];
+      if(a.vertical&&b.vertical&&Math.abs(gap)<Math.min(a.box[3],b.box[3])*.2)return b.box[0]-a.box[0];
+      return gap||a.box[0]-b.box[0];
+    });
+    for(const row of dedup){
       let cluster,score=-1;
       for(const bubble of bubbles){
         if(bubble.lines.length>=14)continue;
@@ -257,6 +285,10 @@ const FerryDialogue=(()=>{
         ...(lines.every(r=>r.outlined)?{outlined:true}:{}),
         ...(lines.some(r=>r.glowing)?{glowing:true}:{}),
         ...(lang==="ko"&&lines.length>1?{sourceLines:lines.map(r=>clean(r.text,lang))}:{})});
+    }
+    if(printed.length){
+      results.push(...printed);
+      results.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
     }
     return results.slice(0,120);
   }

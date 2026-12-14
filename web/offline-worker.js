@@ -18,6 +18,20 @@ self.addEventListener("activate",event=>{
     await Promise.all(keys.filter(key=>key.startsWith(prefix)&&key!==cacheName).map(key=>caches.delete(key)));
   })());
 });
+self.addEventListener("notificationclick",event=>{
+  event.notification.close();
+  const updates=event.notification.data?.action==="updates";
+  event.waitUntil((async()=>{
+    const windows=await self.clients.matchAll({type:"window",includeUncontrolled:true});
+    const app=windows.find(client=>{
+      const url=new URL(client.url),page=url.origin+url.pathname;
+      return page===self.registration.scope||page===shell;
+    });
+    if(!app)return self.clients.openWindow(self.registration.scope+(updates?"#updates":""));
+    await app.focus();
+    if(updates)app.postMessage({type:"ferry-updates"});
+  })());
+});
 self.addEventListener("fetch",event=>{
   const {request}=event;
   if(request.method!=="GET")return;

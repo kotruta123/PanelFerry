@@ -2,6 +2,9 @@
 const FerryPaddle=(()=>{
   const brokenSyllable=/[ㄱ-ㅎㅏ-ㅣ][가-힣]|[가-힣][ㄱ-ㅎㅏ-ㅣ]/u;
   function scanner(){
+    // A second detector scale uses the same original pixels for illustrated
+    // effects. Keep these readings for the retry while the image is alive.
+    const artwork=new WeakMap();
     let worker,failed=false,rejectPending,timer;
     function close(){
       clearTimeout(timer);
@@ -22,8 +25,9 @@ const FerryPaddle=(()=>{
             if(data.error)reject(Error(data.error));else resolve(data.rows);
           };
           worker.onerror=event=>{clearTimeout(timer);reject(Error(event.message));};
-          worker.postMessage({image,detail},[image]);
+          worker.postMessage({image,detail,artwork:artwork.get(img)},[image]);
         });
+        artwork.set(img,rows.filter(r=>["illustrated","glow","rose"].includes(r.effect)));
         return rows;
       }catch{
         failed=true;close();
@@ -103,11 +107,14 @@ const FerryPaddle=(()=>{
         continue;
       }
       const letters=row.text.match(/[가-힣]/gu)?.length||0;
+      // Vertical speed lines often decode as a row of identical strokes.
+      // Retain genuine stammers with punctuation or a confident reading.
+      if(!row.outlined&&row.confidence<.74&&/^[이일영]?[이]{2,}$/u.test(row.text)&&h*height<width*.07)continue;
       if(letters>=2&&brokenSyllable.test(row.text))rescan=true;
       // Outlined, one-syllable reactions can initially look like a digit and punctuation.
       if(letters<=1&&row.confidence<.90&&/[!?？！]/u.test(row.text)&&
           h*height<=width*.13&&w*width<=h*height*3)rescan=true;
-      const emphasis=(letters>=2||row.display)&&/[!?？！]/u.test(row.text);
+      const emphasis=(letters>=2||row.display||letters===1&&row.onPaper&&row.confidence>=.94)&&/[!?？！]/u.test(row.text);
       if(emphasis&&row.confidence<.82)rescan=true;
       // A slanted shout can fill a burst balloon. Require both a strong
       // recognition and a light paper background at this size.
@@ -121,6 +128,10 @@ const FerryPaddle=(()=>{
       if(!letters||h*height>width*maxHeight||w*width<.72*h*height)continue;
       if(h*height>width*.13&&row.confidence<.94&&/^([가-힣])\1+$/u.test(row.text))continue;
       if(row.confidence<.60){
+        // A repeating border pattern at a panel edge can be decoded as
+        // several identical syllables. Keep punctuation and outlined cries.
+        if(!row.outlined&&!row.onPaper&&row.confidence<.48&&(x===0||x+w>=.999)&&
+          w*width>h*height*4&&/^([가-힣])\1{2,}[가-힣]?$/u.test(row.text))continue;
         // Isolated oversized effects next to a bubble are not another horizontal dialogue line.
         if(letters>=2&&h*height>=width*.10&&row.confidence<.45&&!emphasis)rescan=true;
         else if(letters>=2&&(h*height<width*.12||w*width>h*height*1.7))uncertain.push(row.box);

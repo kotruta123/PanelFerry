@@ -67,6 +67,25 @@ const FerryFlow=(()=>{
     // Keep the original exchange even when OCR omitted spaces or a title
     // or a school name now follows the name instead of a particle.
     const current=dialogue.map(row=>row.text.replace(/\s/gu,"")).join("\n");
+    // Japanese and Chinese frequently have no space on either side of a
+    // name. Keep the first earlier use of a recurring two-glyph
+    // term even when it appeared well before the current exchange.
+    const characters=/[\p{Script=Han}\p{Script=Katakana}]/u;
+    const recurring=[];
+    if(characters.test(current)){
+      const terms=new Set();
+      for(const token of current.match(/[\p{Script=Han}\p{Script=Katakana}ー]{2,}/gu)||[]){
+        for(let i=0;i<token.length-1;i++)terms.add(token.slice(i,i+2));
+      }
+      for(const row of previous){
+        if(!characters.test(row.text))continue;
+        const shared=[...terms].filter(term=>row.text.includes(term));
+        if(!shared.length)continue;
+        recurring.push(row);
+        shared.forEach(term=>terms.delete(term));
+        if(recurring.length===3||!terms.size)break;
+      }
+    }
     const addressed=dialogue.flatMap(row=>Array.from(row.text.matchAll(/([가-힣]{2,5})\s+(?:[가-힣]{1,4})?님/gu),m=>m[1]));
     const introductions=[],namedReferences=new Map();
     for(const row of previous){
@@ -91,7 +110,7 @@ const FerryFlow=(()=>{
     }
     const history=new Map();
     let remaining=1050-heading.length;
-    for(const row of [...previous.slice(-4).reverse(),...introductions.slice(0,3),...namedReferences.values(),...previous.slice(-10,-4).reverse(),
+    for(const row of [...previous.slice(-4).reverse(),...introductions.slice(0,3),...namedReferences.values(),...recurring,...previous.slice(-10,-4).reverse(),
       ...earlier,...references.slice(-5).reverse(),...previous.slice(0,2).reverse()]){
       const pair=row.text+" → "+row.translated;
       if(history.has(pair)||pair.length+1>remaining)continue;
@@ -106,7 +125,7 @@ const FerryFlow=(()=>{
     const doc=FerryLanguage.describe(snapshot,scanOptions),token=saved?.token||("chapter-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9));
     if(saved&&saved.recognition!==doc.recognition)saved={...saved,titleDone:false,translatedTitle:"",engines:[]};
     const keys=doc.items.map((_,i)=>token+"/"+i),dirty=new Map(),engines=new Set(saved?.engines||[]),images=new Map();
-    const retryEdits=new Map(),visionAttempts=new Set();
+    const retryEdits=new Map(),visionAttempts=new Set(),busyRetries=new Set();
     const artworkEdition=doc.comic||doc.items.length===1&&doc.items[0].type==="image";
     let target=saved?.target||"",options=saved?.options||{},override=saved?.override||"",priority=saved?.priority??0;
     let running=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",phase="",complete=false,bytes=0;
@@ -166,8 +185,76 @@ const FerryFlow=(()=>{
     function flush(){
       clearTimeout(timer);timer=null;if(dirty.size){const rows=[...dirty];dirty.clear();writes=writes.catch(()=>{}).then(()=>FerryData.write("session",rows));}return writes;
     }
-    function saveItem(i){const it=doc.items[i];dirty.set(keys[i],{...it,regions:it.regions?.map(r=>({...r}))});if(!timer)timer=setTimeout(flush,100);}
-    function changed(i){saveItem(i);events.item?.(i);events.status?.();}
+    // Let the native shell protect only the active translation. A retry or a
+    // restored chapter has its own run so a delayed Pause cannot stop it.
+    let run="",lastProgress="";
+    function sendWork(data){
+      const message={token,run,...data};
+      try{
+        if(globalThis.PanelHost?.translationWork)PanelHost.translationWork(JSON.stringify(message));
+        else globalThis.webkit?.messageHandlers?.panel?.postMessage({kind:"translationWork",...message});
+      }catch{} // The chapter is still usable if the host is detaching.
+    }
+    function reportWork(){
+      if(!run)return;
+      const {scanned,panels,ready,partial,failed,total}=getStatus();
+      const processed=ready+partial+failed,progress=[scanned,processed,total].join("/");
+      if(progress===lastProgress)return;
+      lastProgress=progress;
+      sendWork({running:true,scanned,panels,processed,total});
+    }
+    function pauseFromNotification(request){
+      if(!run||request?.run!==run||complete)return;
+      pause();events.header?.();
+    }
+    function saveHidden(){
+      if(globalThis.document?.hidden&&!complete){flush();events.header?.();}
+    }
+    function startWork(){
+      if(!target||complete||run||!(globalThis.PanelHost?.translationWork||globalThis.webkit?.messageHandlers?.panel))return;
+      run=token+"-"+pass+"-"+Math.random().toString(36).slice(2);
+      globalThis.panelPauseTranslation=pauseFromNotification;
+      globalThis.document?.addEventListener?.("visibilitychange",saveHidden);
+      reportWork();
+    }
+    function stopWork(){
+      if(!run)return;
+      sendWork({running:false});
+      run=lastProgress="";
+      if(globalThis.panelPauseTranslation===pauseFromNotification)delete globalThis.panelPauseTranslation;
+      globalThis.document?.removeEventListener?.("visibilitychange",saveHidden);
+    }
+    function saveItem(i){
+      const it=doc.items[i];dirty.set(keys[i],{...it,regions:it.regions?.map(r=>({...r}))});
+      if(run&&globalThis.document?.hidden){
+        if(dirty.size===1)Promise.resolve().then(flush);
+      }
+      else if(!timer)timer=setTimeout(flush,100);
+    }
+    function changed(i){saveItem(i);reportWork();events.item?.(i);events.status?.();}
+    // Let the reader see recognized sounds and validated first drafts
+    // immediately. Only the final translation sets outputTarget.
+    function showDraft(i,rows){
+      const item=doc.items[i];
+      if(!item.regions||!rows)return;
+      let updated=false;
+      item.regions=item.regions.map((r,j)=>{
+        const draft=rows[j];
+        if(r.edited||draft?.text!==r.text||!draft.translated||draft.translated===r.translated)return r;
+        updated=true;
+        return {...r,translated:draft.translated};
+      });
+      if(updated)events.item?.(i);
+    }
+    function showSounds(i){
+      const item=doc.items[i];
+      if(!target||!item.regions?.length||typeof FerryHorde==="undefined")return;
+      for(const row of item.regions){
+        if(row.incomplete||row.edited||!row.effect)continue;
+        const text=FerryHorde.soundEffect(row.text,target,true);
+        if(text)row.translated=text;
+      }
+    }
     function header(){return {stage:"live",token,snapshot,scanOptions,recognition:doc.recognition,target,options,override,priority,titleDone,translatedTitle:doc.translatedTitle||"",sourceRevision:doc.sourceRevision||"",engines:[...engines],
       pendingEdits:retryEdits.size?[...retryEdits]:undefined};}
     const valid=stamp=>!disposed&&running&&pass===stamp;
@@ -191,9 +278,9 @@ const FerryFlow=(()=>{
             retryEdits.delete(i);
             if(target===previous.target&&it.digest===previous.digest)it.regions=preserveCorrections(it.regions,previous.regions);
           }
-          changed(i);pump(stamp);
+          showSounds(i);changed(i);pump(stamp);
         }});
-      }catch(e){if(valid(stamp)){error=e.message;events.status?.();}}
+      }catch(e){if(valid(stamp)){error=e.message;pause();}}
       finally{if(pass===stamp){recognizing=false;scanCancel=null;scanPhase="";events.status?.();pump(stamp);}}
     }
     function ordered(){return doc.items.map((_,i)=>i).sort((a,b)=>(a<priority)-(b<priority)||a-b);}
@@ -235,6 +322,16 @@ const FerryFlow=(()=>{
         while(valid(stamp)&&!error){
           const ids=ordered().filter(i=>state(i)==="translate");
           const horde=options.engine==="horde"&&typeof FerryHorde!=="undefined"?FerryHorde:null;
+          // A short outage can affect several queued panels. Once the queue
+          // accepts work again, revisit those panels once in reading order.
+          if(!ids.length&&!recognizing&&horde?.canRetry?.()){
+            doc.items.forEach((item,i)=>{
+              if(busyRetries.has(i)||!item.translationIssue?.startsWith("AI Horde is busy"))return;
+              busyRetries.add(i);
+              delete item.outputTarget;
+              ids.push(i);
+            });
+          }
           const fallback=override||doc.lang;
           // Headings have their own translation context. Start that request
           // while the first images are still being scanned, without pulling
@@ -246,8 +343,8 @@ const FerryFlow=(()=>{
           const imageAI=ids.find(needsVision);
           const openingPanel=doc.comic&&!firstArtwork?ids.find(i=>doc.items[i].type==="image"&&doc.items[i].regions?.length):undefined;
           if(!intro&&doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined&&imageAI===undefined)break;
-          const limit=horde?.maxLines||8;
-          let selected;
+          const limit=options.hordeMode==="all"?8:horde?.maxLines||8;
+          let selected,heldFragment=false;
           if(imageAI!==undefined)selected=[imageAI];
           else if(intro){
             const firstImage=doc.items.findIndex(it=>it.type==="image");
@@ -278,22 +375,28 @@ const FerryFlow=(()=>{
             // Avoid cutting a sentence between requests when it spans panels.
             // Only defer a trailing fragment if the next panel has dialogue.
             const following=ids[selected.length];
-            if(following!==undefined&&selected.length>1&&doc.items[following].regions?.length){
+            const lastSelected=selected.at(-1);
+            const nextPending=recognizing&&doc.items[lastSelected+1]?.ocr==="pending";
+            if(selected.length>1&&(doc.items[following]?.regions?.length||nextPending)){
               const boundary=selected.findLastIndex(i=>{
                 const text=doc.items[i].regions?.findLast(r=>!knownSound(r))?.text||"";
                 // A period after a Korean topic can mark a dramatic pause.
                 // Keep its following action in the same request.
                 return /[.!?。！？…][”’»"']*$/u.test(text)&&!/[가-힣][은는]\.$/u.test(text);
               });
-              if(boundary>=0&&boundary<selected.length-1)selected.length=boundary+1;
+              if(boundary>=0&&boundary<selected.length-1){
+                const complete=contextRows(selected.map(i=>doc.items[i])).length>=8;
+                selected.length=boundary+1;
+                heldFragment=complete;
+              }
             }
           }
           const first=selected[0]??0,last=selected.at(-1)??0;
           const lookahead=doc.items.slice(last+1,last+(contextAI?5:3));
           // Use spare capacity when scanning is ahead, but never hold a
           // full eight-line scene waiting for extra panels.
-          if(!intro&&imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
-            contextRows(selected.map(i=>doc.items[i])).length<8)break;
+          if(!intro&&!heldFragment&&imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
+            contextRows(selected.map(i=>doc.items[i])).length<(firstArtwork?8:4))break;
           const includeTitle=imageAI===undefined&&(openingPanel===undefined||contextAI)&&!titleDone&&!!fallback&&fallback!=="und";
           if(imageAI!==undefined){
             await enhance(imageAI,stamp);
@@ -314,7 +417,9 @@ const FerryFlow=(()=>{
           phase="Translating text and dialogue";events.status?.();
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{
             if(valid(stamp)){phase=t&&d?p+" · "+d+" / "+t:p;events.status?.();}
-          },events.packs,()=>valid(stamp),{...options,neighbors,chapter,retrying});
+          },events.packs,()=>valid(stamp),{...options,neighbors,chapter,retrying,preview:items=>{
+            if(valid(stamp))selected.forEach((i,j)=>showDraft(i,items[j].regions));
+          }});
           if(!valid(stamp))return;
           phase="";
           if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}
@@ -333,22 +438,30 @@ const FerryFlow=(()=>{
             dest.aiIssue=dest.type==="text"?out.aiIssue||"":dest.regions.find(r=>r.aiIssue)?.aiIssue||"";
             changed(i);
           });
-          await new Promise(ok=>setTimeout(ok,0));
+          // Hidden WebViews throttle timers. The next native/network request
+          // already yields to the event loop while the reader is off screen.
+          if(!globalThis.document?.hidden)await new Promise(ok=>setTimeout(ok,0));
         }
-      }catch(e){if(valid(stamp)){error=e.message;events.status?.();}}
+      }catch(e){if(valid(stamp)){error=e.message;pause();}}
       finally{if(pass===stamp){translating=false;phase="";events.status?.();
         if(valid(stamp)&&!error&&titleDone&&!recognizing&&doc.items.every((_,i)=>["ready","failed","partial","skipped"].includes(state(i)))){
-          complete=true;doc.aiIssue=getStatus().aiIssue;doc.visionIssue=visionIssue;events.status?.();await flush();if(valid(stamp))await events.finished?.();
+          complete=true;doc.aiIssue=getStatus().aiIssue;doc.visionIssue=visionIssue;events.status?.();
+          try{await flush();if(valid(stamp))await events.finished?.();}
+          catch(e){if(valid(stamp)){complete=false;error=e.message;pause();}}
+          finally{if(pass===stamp)stopWork();}
         }
       }}
     }
     function start(){
       if(disposed)return;running=true;error="";const stamp=pass;
+      busyRetries.clear();
+      startWork();
       if(doc.items.some(it=>it.ocr==="pending"))recognize(stamp);
       pump(stamp);events.status?.();
     }
     function pause(){
       running=false;pass++;recognizing=false;translating=false;phase="";scanPhase="";
+      stopWork();
       scanCancel?.();scanCancel=null;
       if(visionAbort){visionAttempts.delete(visionAbort.i);visionAbort.controller.abort();visionAbort=null;}
       FerryDevice.cancel();flush();events.status?.();
@@ -367,7 +480,11 @@ const FerryFlow=(()=>{
         titleDone=false;firstArtwork=false;engines.clear();visionAttempts.clear();visionIssue="";visionPausedUntil=0;
         doc.translatedTitle="";doc.aiIssue="";doc.visionIssue="";
       }
-      target=to;doc.target=to;doc.sourceOverride=source;options=settings;override=source;complete=false;start();
+      target=to;doc.target=to;doc.sourceOverride=source;options=settings;override=source;complete=false;
+      doc.items.forEach((item,i)=>{
+        if(item.ocr==="ready"&&!item.outputTarget&&item.regions?.some(r=>r.effect)){showSounds(i);events.item?.(i);}
+      });
+      start();
     }
     // A repair rebuilds the snapshot, which can change its chapter ID even
     // for the same artwork. Keep edits aside until OCR verifies the bytes.

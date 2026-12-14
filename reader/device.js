@@ -26,7 +26,8 @@
   function call(kind,payload) {
     if(browser&&kind==="catalog")return browser.catalog(payload);
     if(browser&&kind==="account"&&typeof FerryWebAccount!=="undefined")return FerryWebAccount.handle(payload);
-    const key=id(),wait=kind==="catalog"?35000:kind==="account"?38000:kind==="ocr"?150000:kind==="compact"?210000:kind==="vision"?30000:kind==="cloud"?120000:ios?180000:20000;
+    const key=id(),wait=kind==="catalog"?35000:kind==="account"?38000:kind==="ocr"?150000:kind==="compact"?210000:kind==="vision"?30000:kind==="cloud"?120000:
+      ios||kind==="notifications"&&payload.op==="request"?180000:20000;
     return new Promise(resolve=>{
       let left=wait,at=Date.now();
       const timer=setInterval(()=>{const now=Date.now(),delta=now-at;at=now;
@@ -136,6 +137,8 @@
   function usable(value,job,target){
     if(typeof value!=="string"||!value.trim()||value.length>9000||!/\p{L}/u.test(value))return false;
     if(target!=="en"&&target!=="ru")return true;
+    if(job.dialogue&&["ja","zh","zh-Hans","zh-Hant"].includes(job.from)&&
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(value))return false;
     if(job.dialogue&&finalQuestion.test(job.text)&&!finalQuestion.test(value))return false;
     if(job.dialogue&&job.from==="ko"&&FerryDialogue.changesKoreanQuestion(job.text,value,target))return false;
     if(job.dialogue&&job.from==="es"){
@@ -213,7 +216,7 @@
   async function translate(page,to,override,progress,confirm,active,options={}){
     const quality=options.quality==="quick"?"quick":"best",deepL=options.engine==="cloud",fallbackOnly=options.engine==="portable";
     const community=options.engine==="horde",onlineOnly=community||options.engine==="ai";
-    const hordeMode=community&&["fast","team"].includes(options.hordeMode)?options.hordeMode:"standard";
+    const hordeMode=community&&["fast","team","all"].includes(options.hordeMode)?options.hordeMode:"standard";
     const ai=onlineOnly||options.engine==="device"&&options.contextAI===true;
     const aiName=community?"AI Horde":"Context AI";
     const cloud=deepL||ai,shared=deepL&&options.relay===true;
@@ -288,7 +291,7 @@
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v12",hordeMode,dialogue,e.from,to,context,position,text]):
+        const key=community?JSON.stringify(["pf29","horde-v13",hordeMode,dialogue,e.from,to,context,position,text]):
           cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,position,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
@@ -332,25 +335,39 @@
           try{
             // Retry missing keys in smaller sets. Limit the final pass to
             // isolated failures instead of fanning out a failed whole batch.
-            for(const limit of [FerryHorde.maxLines,6,3,1]){
+            const firstLimit=hordeMode==="all"&&aiReady?8:FerryHorde.maxLines;
+            for(const limit of [firstLimit,6,3,1]){
               const missing=pendingJobs();
               if(!missing.length||limit===1&&missing.length>3)break;
               // If the worker truncated an entire large reply, two half
               // batches usually suffice. Skip this pass for individual gaps.
               if(limit===6&&missing.length<8)continue;
-              const revision=limit<FerryHorde.maxLines;
+              const revision=limit<firstLimit;
               for(const batch of cloudBatches(missing,true,true,limit)){
                 check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);
                 const request={from,to,context,dialogue:batch[0].dialogue,texts:batch.map(j=>j.text),
                   positions:batch.map(j=>j.position),mode:hordeMode,revision,finalPass:limit===1};
                 const result=await FerryHorde.translate(request,controller.signal,seconds=>
                   progress("AI Horde is busy · retrying in "+seconds+"s",done,entries.length),
-                  ()=>progress("Checking the draft with a second model",done,entries.length));
+                  (values,sameModel)=>{
+                    progress(sameModel?"Checking the draft":"Checking the draft with a second model",done,entries.length);
+                    if(!options.preview||!request.dialogue||!valid(values,batch.length))return;
+                    const drafts=new Map();
+                    for(const [i,job] of batch.entries()){
+                      const text=translatedText(values[i],job,to);
+                      if(!usable(text,job,to))return;
+                      drafts.set(job,text);
+                    }
+                    for(const [rec,refs] of links){
+                      if(refs.every(job=>drafts.has(job)))rec.translated=refs.map(job=>drafts.get(job)).join(" ");
+                    }
+                    options.preview(doc.items);
+                  });
                 check();
                 // Choose one complete version of a sentence. Mixing halves
                 // can move a name or a negation into the wrong balloon.
                 const sizes=new Map(result.groups);
-                let reviewed=0;
+                let reviewed=0,fromContext=0;
                 for(let start=0;start<batch.length;){
                   const count=sizes.get(start)||1;
                   const complete=values=>values&&batch.slice(start,start+count).every((job,i)=>
@@ -358,12 +375,18 @@
                   if(complete(result.review)){
                     result.texts.splice(start,count,...result.review.slice(start,start+count));
                     reviewed+=count;
-                  }else if(!complete(result.texts))result.texts.fill(null,start,start+count);
+                  }else if(!complete(result.texts)){
+                    if(complete(result.alternative)){
+                      result.texts.splice(start,count,...result.alternative.slice(start,start+count));
+                      fromContext+=count;
+                    }else result.texts.fill(null,start,start+count);
+                  }
                   start+=count;
                 }
                 if(reviewed)engines.add("AI Horde review");
-                const save=hordeMode!=="team"||!request.dialogue||reviewed===batch.length;
-                await accept(batch,result.texts,aiName,save?"key":null);
+                if(result.alternative?.some(Boolean))engines.add("Context AI");
+                const save=!["team","all"].includes(hordeMode)||!request.dialogue||reviewed===batch.length||result.agreement;
+                await accept(batch,result.texts,fromContext===batch.length?"Context AI":aiName,save?"key":null);
               }
             }
           }finally{if(communityRequest===controller)communityRequest=null;}
