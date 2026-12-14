@@ -5,19 +5,31 @@ const FerryHorde=(()=>{
   const preferred=["Qwen/Qwen4-35B-A3B",flash,"koboldcpp/Qwen4-35B-A3B",
     "koboldcpp/gemma-4-12B-it","koboldcpp/gemma-4-E4B-it"];
   let chosen,alternate,expires=0,waitUntil=0,busyResponses=0;
-  let candidates=[];
+  let candidates=[],basicUntil=0;
   const slowUntil=new Map();
   const responsive=card=>card&&!(slowUntil.get(card.id)>Date.now());
   async function request(path,signal,payload){
     const headers={"X-Title":"Panel Ferry"};
     if(payload)headers["Content-Type"]="application/json";
-    const response=await fetch(base+path,{method:payload?"POST":"GET",headers,
+    const response=await fetch(base+path,{method:payload?"POST":"GET",headers,cache:"no-store",
       body:payload?JSON.stringify(payload):undefined,signal,credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
-    if(response.status===502&&payload&&response.json){
+    if(payload&&[400,404,502,503].includes(response.status)&&response.json){
       const failure=await response.json().catch(()=>null);
+      const code=failure?.error?.code;
+      if(code==="no_eligible_worker")expires=0;
+      // The model card aggregates different workers. A listed feature
+      // can disappear while a chapter is in flight. These refusals happen
+      // before generation, so refresh once with a plain JSON instruction.
+      if(response.status===404&&["no_worker_supports_features","model_not_found"].includes(code)||
+        response.status===400&&code==="no_worker_supports_limit"){
+        expires=0;basicUntil=Date.now()+90000;
+        const error=Error("AI Horde could not accept this batch. Retry remaining shortly.");
+        error.refresh=true;
+        throw error;
+      }
       // A worker can refuse a particular schema or run out of context.
       // Rebuild this scene in smaller groups instead of blocking the chapter.
-      if(["ChatRequestFaulted","ChatRequestNoGeneration"].includes(failure?.error?.code)){
+      if(["ChatRequestFaulted","ChatRequestNoGeneration"].includes(code)){
         return {choices:[]};
       }
     }
@@ -44,7 +56,7 @@ const FerryHorde=(()=>{
     candidates=preferred.map(id=>cards.find(card=>card.id===id)).filter(Boolean);
     [chosen,alternate]=candidates;
     if(!chosen)throw Error("AI Horde has no compatible translator online. Retry remaining later.");
-    expires=Date.now()+5*60000;
+    expires=Date.now()+60000;
     return chosen;
   }
   // Extra JSON keys cost output tokens. Only pack more than eight
@@ -789,7 +801,7 @@ const FerryHorde=(()=>{
     // Keep the current scene in place during a short cooldown, including
     // one inherited from a paused request. After three busy responses, only
     // a successful probe after the deadline re-enables automatic waits.
-    let waits=0;
+    let waits=0,refreshed=false;
     for(;;){
       const delay=waitUntil-Date.now();
       if(delay>0){
@@ -809,6 +821,10 @@ const FerryHorde=(()=>{
         busyResponses=0;
         return answer;
       }catch(error){
+        if(error.refresh&&!refreshed&&!signal.aborted){
+          refreshed=true;
+          continue;
+        }
         if(!error.retryAt||signal.aborted||busyResponses>=3)throw error;
       }
     }
@@ -825,16 +841,29 @@ const FerryHorde=(()=>{
       const primary=first?.reviewer||await select(combined);
       const team=mode==="team"||mode==="all";
       const preferFlash=mode==="team"&&alternate?.id===flash&&responsive(alternate);
-      const useAlternate=alternate&&(preferFlash?!revision:finalPass);
-      const model=!first&&useAlternate?alternate:primary;
+      const useAlternate=responsive(alternate)&&(preferFlash?!revision:finalPass);
+      let model=!first&&useAlternate?alternate:primary;
+      const fast=mode==="fast";
+      if(!first&&(fast||team)&&!responsive(model)){
+        model=candidates.find(responsive)||model;
+      }
       // When volunteers are slow, use the next suitable reviewer. A fresh
       // pass by the primary can still compare a cloud draft in All AI.
       const reviewer=!first&&team?
         candidates.find(card=>card!==model&&responsive(card))||(mode==="all"&&responsive(model)?model:undefined):undefined;
-      // In Fast mode let the queue dispatch one job to the first available
-      // compatible worker. Only ask for features supported by both models.
-      const race=mode==="fast"&&!revision&&alternate?.id===flash;
-      const features=(model.supported_parameters||[]).filter(key=>!race||alternate.supported_parameters?.includes(key));
+      // Keep just one job in the queue, even when Flash goes offline.
+      // If every worker has been slow, let the first compatible one answer.
+      let pool=[model];
+      if(fast){
+        const suitable=candidates.filter(card=>card===model||card.context_length>=8192);
+        const available=suitable.filter(card=>responsive(card)&&
+          (card.x_horde?.queued||0)<=1024*(card.x_horde?.workers||1));
+        pool=available.length?available:suitable;
+        if(!pool.includes(model))model=pool[0];
+        pool.sort((a,b)=>Number(b.id===flash)-Number(a.id===flash));
+      }
+      const features=Date.now()<basicUntil?[]:(model.supported_parameters||[]).filter(key=>
+        pool.every(card=>card.supported_parameters?.includes(key)));
       const source=FerryTargets[from]?.name||from||"the original language";
       const target=FerryTargets[to]?.name||to;
       const join=dialogue&&!revision&&positions&&["ko","es","en","zh","ja"].includes(from)&&["ru","en"].includes(to)&&!texts.some(t=>t.includes("|"));
@@ -902,13 +931,17 @@ const FerryHorde=(()=>{
       const format=model.id.startsWith("Qwen/")?
         {type:"json_schema",json_schema:{name:"translations",schema}}:{type:"json_object"};
       const answer=await request("chat/completions",combined,{
-        ...(race?{models:[flash,primary.id]}:{model:model.id}),temperature:.1,max_tokens:512,
+        ...(pool.length>1?{models:pool.map(card=>card.id)}:{model:model.id}),temperature:.1,max_tokens:512,
         ...(features.includes("reasoning_effort")?{reasoning_effort:"none"}:{}),
         ...(features.includes("response_format")?{response_format:format}:{}),
         messages:[{role:"system",content:task},{role:"user",content:JSON.stringify({context,positions:starts,lines,draft,alternative,notes:notes||undefined})}]
       });
       const reply=answer.choices?.[0];
-      if(!race&&Date.now()-started>8000)slowUntil.set(model.id,Date.now()+90000);
+      const served=answer.model||(pool.length===1?model.id:null);
+      if(served&&Date.now()-started>12000){
+        slowUntil.set(served,Date.now()+90000);
+        expires=Math.min(expires,Date.now()+15000);
+      }
       if(reply?.finish_reason!=="stop")return {texts:[]};
       const output=parse(reply.message?.content,input);
       // Missing and extra dividers can both shift later answers by a slot.

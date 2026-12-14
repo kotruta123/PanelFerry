@@ -570,6 +570,31 @@ assert.equal(alternates,1);
 assert.equal(allRequests,5);
 webContext.fetch=oldHordeFetch;
 webContext.FerryCloudAI.translate=oldDraft;
+const replacementModel="koboldcpp/gemma-4-12B-it";
+let refusals=0,refreshes=0,routed;
+webContext.fetch=async (url,options)=>{
+  if(url.endsWith("/models")){
+    refreshes++;
+    return {ok:true,json:async()=>({data:[reviewModel,replacementModel].map(id=>({
+      id,context_length:16384,supported_parameters:["response_format","reasoning_effort"],
+      top_provider:{max_completion_tokens:1024}
+    }))})};
+  }
+  if(!refusals++){
+    return {ok:false,status:404,json:async()=>({error:{code:"no_worker_supports_features"}})};
+  }
+  routed=JSON.parse(options.body);
+  const content=JSON.stringify({0:"Мы равны, | или он сильнее."});
+  return {ok:true,json:async()=>({model:replacementModel,choices:[{finish_reason:"stop",message:{content}}]})};
+};
+assert.deepEqual(await teamScene("fast","Changed worker capabilities"),draftLines);
+assert.equal(refreshes,1);
+assert.equal(refusals,2);
+assert.deepEqual(routed.models,[reviewModel,replacementModel]);
+assert.equal(routed.reasoning_effort,undefined);
+assert.equal(routed.response_format,undefined);
+clock+=6*60000;
+webContext.fetch=oldHordeFetch;
 reviewReply="abort";
 await assert.rejects(vm.runInContext("FerryHorde",webContext).translate({
   from:"ko",to:"ru",dialogue:true,texts:["나와 동수이거나,","혹은 반수 위다."],positions:[0,1],context:"Round three",mode:"team"

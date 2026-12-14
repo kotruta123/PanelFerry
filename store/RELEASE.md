@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.11.14 (build 37) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.11.15 (build 38) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -25,6 +25,11 @@ Panel Ferry 2.11.14 (build 37) is a free testing build. GitHub Actions prepares 
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.11.15 release notes
+
+- Fast mode can use more compatible online workers and avoids slow queues when other models are available.
+- If the live worker pool loses a required feature, the reader refreshes availability and sends the scene again with a plain JSON instruction.
 
 ## 2.11.14 release notes
 
