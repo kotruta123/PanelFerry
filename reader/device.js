@@ -288,7 +288,7 @@
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v11",hordeMode,dialogue,e.from,to,context,position,text]):
+        const key=community?JSON.stringify(["pf29","horde-v12",hordeMode,dialogue,e.from,to,context,position,text]):
           cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,position,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
@@ -332,9 +332,12 @@
           try{
             // Retry missing keys in smaller sets. Limit the final pass to
             // isolated failures instead of fanning out a failed whole batch.
-            for(const limit of [FerryHorde.maxLines,3,1]){
+            for(const limit of [FerryHorde.maxLines,6,3,1]){
               const missing=pendingJobs();
               if(!missing.length||limit===1&&missing.length>3)break;
+              // If the worker truncated an entire large reply, two half
+              // batches usually suffice. Skip this pass for individual gaps.
+              if(limit===6&&missing.length<8)continue;
               const revision=limit<FerryHorde.maxLines;
               for(const batch of cloudBatches(missing,true,true,limit)){
                 check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);

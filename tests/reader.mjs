@@ -501,7 +501,8 @@ webContext.fetch=async(url,request)=>{
   modelsUsed.push(models||model);
   if(lines[0].startsWith("나와 동수이거나 반수")){
     const reply=draft?"Ты был не по силам ему.":"Он был тебе не по силам.";
-    const content=JSON.stringify(["Мы на равных, | или на полшага слабее.",reply]);
+    const agreement=draft?"Один такой реплики достаточно.":"Одной такой реплики достаточно.";
+    const content=JSON.stringify(["Мы на равных, | или на полшага слабее.",reply,agreement]);
     return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
   }
   assert.equal(lines[0],"나와 동수이거나, | 혹은 반수 위다.");
@@ -532,12 +533,13 @@ reviewReply="offline";
 assert.deepEqual(await teamScene("team","Round two"),draftLines);
 assert.equal(modelsUsed.length,7,"An incomplete review can be attempted again.");
 const comparisons=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:
-  ["나와 동수이거나 반수 위,","혹은 반수 아래다.","네가 어찌할 수 있는 놈이 아니었다."].map(text=>({text,lang:"ko"}))
+  ["나와 동수이거나 반수 위,","혹은 반수 아래다.","네가 어찌할 수 있는 놈이 아니었다.","그 한마디면 충분해."].map(text=>({text,lang:"ko"}))
 }]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",chapter:"A close fight",hordeMode:"team"});
 const [stronger,weaker,opponent]=comparisons.items[0].regions;
 assert.match(stronger.translated,/на полшага сильнее/u);
 assert.match(weaker.translated,/на полшага слабее/u);
 assert.equal(opponent.translated,"Он был тебе не по силам.","A review cannot reverse who was outmatched.");
+assert.equal(comparisons.items[0].regions[3].translated,"Одной такой реплики достаточно.");
 reviewReply="abort";
 await assert.rejects(vm.runInContext("FerryHorde",webContext).translate({
   from:"ko",to:"ru",dialogue:true,texts:["나와 동수이거나,","혹은 반수 위다."],positions:[0,1],context:"Round three",mode:"team"

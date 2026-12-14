@@ -129,8 +129,9 @@ const FerryHorde=(()=>{
       /(?:^|[^а-яё])(?:сво[яюеёий]|собственн|(?:от|пере|при)?да(?:ть|ёт|ет|л|ст)|пожертв)/iu.test(value);
   }
   function russianAgreementError(value){
-    // In a direct noun phrase these soft-sign nouns are feminine. Reject
-    // an obvious neuter adjective or a parenthesized gender placeholder.
+    // Reject conflicting determiners and agreement before accepting a
+    // review. The previous draft can still be correct.
+    if(/(?:^|[^а-яё])(?:один такой (?:реплики|фразы|мысли|истории)|в будущему|каче мне)(?![а-яё])/iu.test(value))return true;
     return /[а-яё]л\(а\)|[а-яё]{2}\([а-яё]{2,}\)[а-яё]{2}|[а-яё](?:ое|ее)\s+(?:смерть|жизнь|боль|мысль|помощь|силу)(?![а-яё])/iu.test(value);
   }
   // Syllable hints for uncommon names. Leave inflection and established
@@ -342,6 +343,10 @@ const FerryHorde=(()=>{
       const line=text.replace(/\s/gu,"");
       if(/^(?:네|니|너|내|제)가어찌할수있는.+아니/u.test(line))
         notes.push("Line "+i+": the first pronoun is the person unable to handle the opponent. The opponent is beyond that person's abilities. 네가 = beyond YOUR power / тебе не по силам.");
+      if(/왜.*겠[냐나소지]/u.test(line))
+        notes.push("Line "+i+" asks for a reason rhetorically. Preserve why would I…? / зачем мне…? when 내가 marks the speaker.");
+      if(/승패를장담할수없/u.test(line))
+        notes.push("Line "+i+": the outcome is uncertain. Neither side is assured of victory / никто не может быть уверен в победе.");
       if(/(?:에게|한테)(?:고마워|감사)/u.test(line)&&/아니라/u.test(scene))
         notes.push("Line "+i+": the contrast X가 아니라 Y에게 고마워하다 identifies who deserves thanks. In Russian use благодарить with the accusative for BOTH X and Y.");
       if(/저렇게웃으시/u.test(line)&&/하하/u.test(scene))
@@ -551,6 +556,8 @@ const FerryHorde=(()=>{
       return afterthought?"I still… don't want to.":"I don't want to.";
     }
     if(!value)return value;
+    if(!ru&&/,\s+(?:isn|aren|wasn|weren|didn|don|doesn|won|wouldn|couldn|shouldn|can)['’]t (?:i|you|he|she|it|we|they)\.$/iu.test(value))
+      value=value.slice(0,-1)+"?";
     // In "X was beyond your abilities", the listener is dative in
     // Russian. A reviewer sometimes reverses the two people here.
     if(/^(?:네|니|너)가어찌할수있는.+아니/u.test(line)){
@@ -788,7 +795,7 @@ const FerryHorde=(()=>{
           }
         }
       }
-      const values=units.flatMap(({count},i)=>{
+      const values=units.flatMap(({start,count},i)=>{
         const value=output[i];
         if(value&&from==="ko"&&["en","ru"].includes(to)&&lostMeasurement(sentences[i],value))return Array(count).fill(null);
         // A title can move across a divider along with its relative clause.
@@ -796,6 +803,12 @@ const FerryHorde=(()=>{
         if(count===1)return [value?.includes("|")&&!input[i].includes("|")?null:value];
         const parts=value?.split("|").map(s=>s.trim());
         if(parts?.length!==count||parts.some(part=>!/[\p{L}]/u.test(part)))return Array(count).fill(null);
+        // A lower-case object clause continues the verb in the first
+        // balloon, even when the source marks the pause with a period.
+        if(from==="ko"&&count===2&&/(?:보여|알려|말해)[가-힣 ]+\.$/u.test(texts[start])&&/[^.]\.$/u.test(parts[0])){
+          if(to==="en"&&/^(?:what|who|where|why|when|how|whether|that)\b/u.test(parts[1]))parts[0]=parts[0].slice(0,-1);
+          if(to==="ru"&&/^(?:что|кто|где|почему|когда|как|зачем)(?!\p{L})/u.test(parts[1]))parts[0]=parts[0].slice(0,-1)+",";
+        }
         // The case of the contrasted pronoun depends on the later verb.
         // Korean marks the recipient with 에게, Russian uses the accusative.
         if(from==="ko"&&to==="ru"&&/^내가아니라[…\.]+\|[^|]+(?:에게|한테)고마워/u.test(input[i].replace(/\s/gu,""))){

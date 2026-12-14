@@ -515,7 +515,7 @@ env.fetch=async(url,{body})=>{
   const {lines,context}=JSON.parse(JSON.parse(body).messages[1].content);
   assert.deepEqual(Object.values(lines),[linkedDialogue.slice(0,2).join(" | "),linkedDialogue.slice(2).join(" | ")]);
   assert.match(context,/Spoken reactions .*하하하\./u);
-  const content=JSON.stringify(["Не меня… | Благодари этого ребёнка.","Тогда я сам покажу, | что собирался сделать."]);
+  const content=JSON.stringify(["Не меня… | Благодари этого ребёнка.","Тогда я сам покажу. | что собирался сделать."]);
   return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
 };
 const linked=await env.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:
@@ -523,6 +523,16 @@ const linked=await env.FerryDevice.translate({lang:"ko",items:[{type:"image",reg
 }]},"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
 assert.deepEqual(Array.from(linked.items[0].regions,r=>r.translated),
   ["Ха-ха-ха.","Не меня…","Благодари этого ребёнка.","Тогда я сам покажу,","что собирался сделать."]);
+
+env.fetch=async()=>{
+  const content=JSON.stringify(["I'll tell you. | what happened.","You're a good person, aren't you."]);
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const pause=await env.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:
+  ["말해 줄게.","무슨 일이 있었는지.","좋은 사람이군."].map(text=>({text,lang:"ko"}))
+}]},"en","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.deepEqual(Array.from(pause.items[0].regions,r=>r.translated),
+  ["I'll tell you","what happened.","You're a good person, aren't you?"]);
 
 // Two drawn sounds interrupt a single sentence. The first draft changes
 // the measurement, so only the split sentence is sent for revision.
@@ -600,3 +610,15 @@ const longScene=Array.from({length:9},(_,i)=>({lang:"es",text:"Esperaremos aquí
 await env.FerryDevice.translate({lang:"es",items:[{type:"image",regions:longScene}]},
   "en","",()=>{},()=>false,()=>true,{engine:"horde"});
 assert.deepEqual(packets.map(p=>Object.keys(p.lines).length),[8,1],"Leave room for long translated lines in the response.");
+const retrySizes=[];
+env.fetch=async(url,{body})=>{
+  const {lines}=JSON.parse(JSON.parse(body).messages[1].content);
+  retrySizes.push(Object.keys(lines).length);
+  const content=JSON.stringify(Object.values(lines).map(line=>line.replace("Escena","Scene")));
+  return {ok:true,json:async()=>({choices:[{finish_reason:retrySizes.length===1?"length":"stop",message:{content}}]})};
+};
+const cutOff=await env.FerryDevice.translate({lang:"es",items:[{type:"image",regions:
+  shortLines.map(text=>({text,lang:"es"}))
+}]},"en","",()=>{},()=>false,()=>true,{engine:"horde",chapter:"A truncated reply"});
+assert.deepEqual(retrySizes,[12,6,6]);
+assert.deepEqual(Array.from(cutOff.items[0].regions,r=>r.translated),shortLines.map(line=>line.replace("Escena","Scene")));
