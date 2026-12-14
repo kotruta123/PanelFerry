@@ -207,7 +207,8 @@ const FerryWeb=(()=>{
       }
     }
     const story=content.querySelector(storySelector)||content.querySelector("article,main");
-    const title=(content.querySelector("title")?.textContent||story?.querySelector("h1")?.textContent||new URL(url).hostname).trim().slice(0,200);
+    const comicTitle=story?.id==="toonLayer"&&publisherTitle;
+    const title=(comicTitle||content.querySelector("title")?.textContent||story?.querySelector("h1")?.textContent||new URL(url).hostname).trim().slice(0,200);
     const rootLang=(/<html\b[^>]*?\slang\s*=\s*["']?([A-Za-z-]{2,20})(?=[\s"'>])/i.exec(source.body.slice(0,4000))||[])[1]||"";
     const items=[],seen=new Set();
     let buffer="",lastLang="",secondary=false,level=0;
@@ -224,6 +225,7 @@ const FerryWeb=(()=>{
         return;
       }
       if(node.nodeType!==1||node.tagName==="TITLE"||node.tagName==="LINK"||node.tagName==="META"||node.tagName==="BASE")return;
+      if(node.matches("#toonLayer .viewerGnb"))return;
       if(/display\s*:\s*none|visibility\s*:\s*hidden/i.test(node.getAttribute("style")||""))return;
       const {tagName}=node;
       const nextState={lang:node.getAttribute("lang")||state.lang,level:/^H[1-6]$/.test(tagName)?1:state.level,

@@ -61,6 +61,20 @@ for(const paper of [0,255]){
   for(let row=0;row<5;row++)for(let col=0;col<4;col++)stroke(80+col*20,10+row*21,14,15);
   const recovered=scanWorker.completeGroups([[112,91,46,22]],sample,300,120);
   assert.equal(recovered.length,5,"One detected word anchors the full group of clear lines.");
+  sample.fill(paper);
+  for(let i=3;i<sample.length;i+=4)sample[i]=255;
+  for(const x of [70,77,84])stroke(x,62,4,4);
+  stroke(92,43,16,24);stroke(112,62,4,4);
+  const leading=scanWorker.printBounds(sample,300,120,70,39,47,32);
+  assert.equal(scanWorker.restorePauses("네.",leading),"…네.");
+  sample.fill(paper);
+  for(let i=3;i<sample.length;i+=4)sample[i]=255;
+  for(const x of [70,90,119,139,159,179]){
+    stroke(x,43,18,4);stroke(x,43,4,24);stroke(x,63,18,4);
+  }
+  const spaced=scanWorker.printBounds(sample,300,120,65,39,137,32);
+  assert.equal(scanWorker.restoreSpacing("천마백천광과",spaced),"천마 백천광과");
+  assert.equal(scanWorker.restoreSpacing("천마 백천광과",spaced),"천마 백천광과");
 }
 const shadedRows=paddle.regions([
   {text:"없어",confidence:.95,box:[.18,.43,.17,.036]},
@@ -74,6 +88,11 @@ const shout={text:"하하하!",confidence:.90,box:[.07,.22,.63,.17],onPaper:true
 assert.equal(paddle.regions([shout],690,1600)[0].text,shout.text);
 assert.equal(paddle.regions([{...shout,onPaper:false}],690,1600).length,0);
 assert.equal(paddle.regions([{...shout,confidence:.62}],690,1600).length,0);
+const laughter={text:"하하하.",confidence:.93,box:[.30,.75,.47,.098],onPaper:true};
+assert.equal(paddle.regions([laughter],690,1600)[0].text,laughter.text);
+assert.equal(paddle.regions([{...laughter,onPaper:false}],690,1600).length,0);
+assert.equal(paddle.regions([{...laughter,confidence:.68}],690,1600).length,0);
+assert.equal(dialog.sensible("… 네.",.89,true),true);
 const display=[
   {text:"영혼을",confidence:.99,box:[.33,.047,.33,.057]},
   {text:"'찢었다.",confidence:.94,box:[.16,.106,.66,.114]}
@@ -335,6 +354,23 @@ const relative=([x,y,w,h])=>[x/width,y/height,w/width,h/height];
   assert.equal(layer.foreground,"#8d5824");
   artwork.fill(255);
 }
+// The bottom of the last row and its full stop lie below the OCR box.
+{
+  for(let x=208;x<344;x+=19)mark(x,120,7,60);
+  for(let x=166;x<386;x+=19)mark(x,200,7,63);
+  mark(390,255,8,7);
+  const box=relative([187,113,179,139]);
+  const ink=[[201,113,156,73],[187,200,179,52]].map(relative);
+  const region={...korean[0],paddle:true,box,ink};
+  const layer=art.inspect(img,region,[region]);
+  assert.ok(layer);
+  const left=Math.round(layer.box[0]*width),top=Math.round(layer.box[1]*height);
+  for(const [x,y] of [[169,261],[377,261],[396,259]]){
+    const at=((y-top)*layer.w+x-left)*4;
+    assert.deepEqual([...layer.rgba.slice(at,at+4)],[255,255,255,255]);
+  }
+  artwork.fill(255);
+}
 // A two-line caption over pale art has a pink halo outside the dark glyphs.
 // Both the core and the halo must disappear without an opaque rectangular edge.
 {
@@ -542,6 +578,13 @@ const missedSingle=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{},
   settings,{localBlob:()=>sourceBlob});
 assert.equal(missedSingle.items[0].regions.length,0);
 assert.equal(missedSingle.items[0].ocrReview,true,"A strongly detected single line with no transcription needs a reread.");
+for(let i=0;i<artwork.length;i+=4)artwork.set([156,168,185,255],i);
+for(let i=0;i<9;i++)for(let y=0;y<35;y++)mark(240+i*21+Math.floor(y*.3),140+y,4,1);
+const strokes=panels.spots(artwork,width,height,false,true);
+assert.ok(strokes.some(s=>s.soft&&s.clearMargin&&s.letters>=6));
+const hatching=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{},
+  settings,{localBlob:()=>sourceBlob});
+assert.equal(hatching.items[0].ocrReview,false,"Hatching with no crossbars is not evidence of missed dialogue.");
 for(let i=0;i<artwork.length;i+=4)artwork.set([156,168,185,255],i);
 const blank=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{},settings,{localBlob:()=>sourceBlob});
 assert.equal(blank.items[0].ocrReview,false,"Flat gray-blue artwork does not trigger OCR review.");
@@ -782,6 +825,57 @@ if(chrome){
     assert.deepEqual(sound.lifted,[48,19,68,255],"The old stroke should be covered with the surrounding color.");
     assert.equal(sound.corner,0,"Art outside the stroke mask should stay transparent.");
     assert.equal(sound.painted,true);
+    const brush=await browser.evaluate(`(async()=>{
+      const panel=document.createElement("canvas");
+      panel.width=panel.naturalWidth=400;panel.height=panel.naturalHeight=240;panel.complete=true;
+      const ctx=panel.getContext("2d",{willReadFrequently:true});
+      function artwork(printed){
+        ctx.fillStyle=printed?"#fff":"#635d79";ctx.fillRect(0,0,400,240);
+        if(!printed){
+          ctx.fillStyle="#fff";ctx.fillRect(0,0,400,109);
+          ctx.fillStyle="#111";ctx.fillRect(0,109,400,3);
+        }
+        for(let i=0;i<4;i++){
+          const x=150+i*21,y=80+i*4;
+          ctx.fillStyle="#fff";ctx.fillRect(x-3,y-3,13,61);
+          ctx.fillStyle="#050505";ctx.fillRect(x,y,7,55);
+        }
+        return ctx.getImageData(0,0,400,240).data;
+      }
+      const data=artwork(false);
+      let calls=0;
+      const scan=async(x,y,w,h,stretch)=>({text:stretch===1.3?"저벅":"저박",confidence:.95});
+      const rows=await FerryEffects.detect(data,400,240,scan);
+      const cut=FerryEffects.crossesBrush(data,400,240);
+      const uncertain=await FerryEffects.detect(data,400,240,async()=>({text:"저벅",confidence:++calls===1?.93:.4}));
+      const duplicate={box:rows[0].box,text:"지법",confidence:.91};
+      const regions=FerryPaddle.regions([...rows,duplicate],400,240);
+      const word=regions[0];
+      word.translated="Топ";
+      const layer=FerryLettering.inspect(panel,word,regions);
+      const color=y=>{
+        const x=153-Math.round(400*layer.frame[0]);
+        const top=Math.round(240*layer.frame[1]);
+        const i=4*((y-top)*layer.w+x);
+        return [...layer.rgba.slice(i,i+4)];
+      };
+      const painted=!!FerryLettering.patch(panel,word,regions);
+      const print=await FerryEffects.detect(artwork(true),400,240,scan);
+      return {
+        cut,uncertain:uncertain.length,print:print.length,words:regions.map(r=>r.text),
+        slope:layer.ink[0][4],top:color(85),rule:color(110),art:color(125),corner:layer.rgba[3],painted
+      };
+    })()`);
+    assert.equal(brush.cut,true,"A black outlined effect spanning the join needs a combined read.");
+    assert.equal(brush.uncertain,0,"A single confident reading cannot authorize painting over art.");
+    assert.equal(brush.print,0,"Regular black print on white paper must stay with dialogue.");
+    assert.deepEqual(brush.words,["저벅"],"The confirmed footstep replaces the overlapping dialogue guess.");
+    assert.ok(brush.slope>.1,"The replacement should follow the original baseline.");
+    assert.deepEqual(brush.top,[255,255,255,255]);
+    assert.deepEqual(brush.rule,[17,17,17,255],"Restore the panel border through the old brushstroke.");
+    assert.deepEqual(brush.art,[99,93,121,255]);
+    assert.equal(brush.corner,0);
+    assert.equal(brush.painted,true);
   }finally{
     await browser?.close();
     await new Promise(resolve=>server.close(resolve));

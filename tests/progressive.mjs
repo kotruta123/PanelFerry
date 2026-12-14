@@ -21,6 +21,7 @@ const env=vm.createContext({Date,Map,Set,Math,setTimeout,clearTimeout,
     items:d.items.map(i=>i.type==="text"?{...i,translated:"T "+i.text}:{...i,regions:i.regions.map(r=>({...r,translated:"T "+r.text}))})})},
   FerryData:{read:async(_,keys)=>keys.map(k=>rows.get(k)),write:async(_,vals)=>vals.forEach(([k,v])=>v===null?rows.delete(k):rows.set(k,v))}});
 vm.runInContext(fs.readFileSync(new URL("../reader/dialogue.js",import.meta.url),"utf8"),env);
+vm.runInContext(fs.readFileSync(new URL("../reader/horde.js",import.meta.url),"utf8"),env);
 const FerryFlow=vm.runInContext(source+"\nFerryFlow",env);
 assert.equal(FerryFlow.statusLabel({complete:true,failed:0,partial:20}),"Review needed");
 assert.equal(FerryFlow.statusLabel({complete:true,failed:0,partial:0}),"Ready");
@@ -185,7 +186,7 @@ assert.equal(retries[1].settings.neighbors.before.at(-1).text,longLine(10));
 console.log("Chapter memory keeps the latest complete exchanges and retries isolated scenes with their own neighbors.");
 
 // A one-syllable object can recur with a different particle after a scene change.
-const koreanLines=Array.from({length:18},(_,i)=>"잠시 기다려 "+i);
+const koreanLines=Array.from({length:18},(_,i)=>"잠시 기다려 "+i+".");
 koreanLines[2]="눈만 보고 알았어.";
 koreanLines[16]="그의 눈을?";
 env.FerryLanguage.describe=()=>({...doc,title:"산책",lang:"ko",comic:true,
@@ -230,7 +231,7 @@ env.window=env;
 env.AbortController=AbortController;
 env.FerryAccount={aiSession:async()=>new AbortController().signal};
 env.FerryLanguage.detect=()=>"es";
-for(const name of ["model-data","horde","device"]){
+for(const name of ["model-data","device"]){
   vm.runInContext(fs.readFileSync(new URL("../reader/"+name+".js",import.meta.url),"utf8"),env);
 }
 const spanish=["Anoche vi a Ana.","Se lo di.","Anoche vi a Pedro.","Se lo di.","¡No!","Arin","¿Qué quieres decir?","¡Socorro!"];
@@ -494,6 +495,35 @@ const perspective=await env.FerryDevice.translate({lang:"es",items:[{type:"image
 assert.equal(perspective.items[0].regions[0].translated,"Я пойду с тобой.");
 assert.equal(perspectiveCalls,2);
 
+let bilingualCalls=0;
+env.fetch=async(url,{body})=>{
+  const {lines}=JSON.parse(JSON.parse(body).messages[1].content);
+  const retry=bilingualCalls++>0;
+  assert.equal(Object.keys(lines).length,retry?1:2);
+  const answers=retry?["Всегда рады вас обслужить."]:["Всегда pleasure вас обслуживать.","Добро пожаловать в Panel Ferry."];
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answers)}}]})};
+};
+const bilingual=await env.FerryDevice.translate({lang:"es",items:[{type:"image",regions:[
+  {text:"Siempre es un placer servirla.",lang:"es"},{text:"Bienvenidos a Panel Ferry.",lang:"es"}
+]}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.deepEqual(Array.from(bilingual.items[0].regions,r=>r.translated),
+  ["Всегда рады вас обслужить.","Добро пожаловать в Panel Ferry."]);
+assert.equal(bilingualCalls,2);
+
+const linkedDialogue=["내가 아니라…","이 아이에게 고마워해야 할 거야.","그때 직접 보여주겠네.","내가 무엇을 하려고 했는지."];
+env.fetch=async(url,{body})=>{
+  const {lines,context}=JSON.parse(JSON.parse(body).messages[1].content);
+  assert.deepEqual(Object.values(lines),[linkedDialogue.slice(0,2).join(" | "),linkedDialogue.slice(2).join(" | ")]);
+  assert.match(context,/Spoken reactions .*하하하\./u);
+  const content=JSON.stringify(["Не меня… | Благодари этого ребёнка.","Тогда я сам покажу, | что собирался сделать."]);
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const linked=await env.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:
+  ["하하하.",...linkedDialogue].map(text=>({text,lang:"ko"}))
+}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.deepEqual(Array.from(linked.items[0].regions,r=>r.translated),
+  ["Ха-ха-ха.","Не меня…","Благодари этого ребёнка.","Тогда я сам покажу,","что собирался сделать."]);
+
 // Two drawn sounds interrupt a single sentence. The first draft changes
 // the measurement, so only the split sentence is sent for revision.
 for(const target of ["en","ru"]){
@@ -520,3 +550,53 @@ for(const target of ["en","ru"]){
   assert.deepEqual(requests.map(r=>r.positions),[[0,2,3],[0,1]]);
   assert.deepEqual(Array.from(chapter.items[0].regions,r=>r.translated),[opening,sound,sound,weight,snow,rain]);
 }
+
+// The heading can use the network while OCR is busy. Keep navigation out
+// of the story and preserve the original positions on single-slot retries.
+const packets=[];
+let releaseScan,finishBatch;
+const scanning=new Promise(resolve=>releaseScan=resolve);
+const batched=new Promise(resolve=>finishBatch=resolve);
+const shortLines=Array.from({length:12},(_,i)=>"Escena "+i+".");
+env.FerryLanguage.describe=()=>({...doc,title:"Capítulo 144",lang:"es",comic:true,items:[
+  {type:"text",text:"Índice",lang:"es"},
+  ...shortLines.map(()=>({type:"image",ocr:"pending"})),
+  {type:"text",text:"Volver",lang:"es"}
+]});
+env.FerryLanguage.analyze=async(s,p,r,d,o,h)=>{
+  await scanning;
+  for(const [i,text] of shortLines.entries()){
+    Object.assign(h.page.items[i+1],{ocr:"ready",regions:[{lang:"es",text}]});
+    if(!i){
+      h.ready(1);
+      await new Promise(resolve=>setImmediate(resolve));
+    }
+  }
+  for(let i=2;i<=shortLines.length;i++)h.ready(i);
+};
+env.fetch=async(url,{body})=>{
+  const packet=JSON.parse(JSON.parse(body).messages[1].content);
+  packets.push(packet);
+  const labels={"Capítulo 144":"Chapter 144","Índice":"Index","Volver":"Back"};
+  const result=Object.values(packet.lines).map(text=>labels[text]||"Scene "+text.match(/\d+/u)[0]+".");
+  if(result.length===12)result[10]=null;
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify(result)}}]})};
+};
+const batchStory=await FerryFlow.create({}, {}, {finished:finishBatch});
+batchStory.select("en","",{engine:"horde"});
+await new Promise(resolve=>setImmediate(resolve));
+assert.deepEqual(packets.map(p=>Object.values(p.lines)),[["Capítulo 144","Índice"]]);
+releaseScan();
+await batched;
+assert.deepEqual(packets.slice(1).map(p=>Object.values(p.lines)),[shortLines,[shortLines[10]],["Volver"]]);
+assert.deepEqual(packets[2].positions,[10]);
+assert.match(packets[1].context,/Capítulo 144 → Chapter 144/u);
+assert.deepEqual(batchStory.doc.items.slice(1,-1).map(item=>item.regions[0].translated),
+  shortLines.map((_,i)=>"Scene "+i+"."));
+assert.equal(batchStory.status().ready,14);
+
+packets.length=0;
+const longScene=Array.from({length:9},(_,i)=>({lang:"es",text:"Esperaremos aquí la señal número "+i+"."}));
+await env.FerryDevice.translate({lang:"es",items:[{type:"image",regions:longScene}]},
+  "en","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.deepEqual(packets.map(p=>Object.keys(p.lines).length),[8,1],"Leave room for long translated lines in the response.");

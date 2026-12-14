@@ -359,7 +359,17 @@ const FerryLettering=(()=>{
   function captionLines(data,w,h,lines){
     const adjusted=[];
     for(const [x,y,a,b] of lines){
-      const top=Math.max(0,Math.floor(y+b*.05)),bottom=Math.min(h,Math.ceil(y+b*.95));
+      // Short detector boxes can end above a period. Follow a row of
+      // clipped stems to its baseline before looking for the final dots.
+      let end=y+b;
+      const limit=Math.min(h-1,Math.ceil(end+b*.25));
+      for(let row=Math.ceil(end)-1;row<limit;row++){
+        let dark=0;
+        for(let col=Math.floor(x+a*.1);col<x+a*.9;col++)if(data[(row*w+col)*4+1]<155)dark++;
+        if(dark<a*.04||dark>a*.65)break;
+        end=row+1;
+      }
+      const top=Math.max(0,Math.floor(y+b*.05)),bottom=Math.min(h,Math.ceil(end-b*.05));
       const gap=Math.min(16,Math.max(5,Math.round(b*.28)));
       function extend(start,step){
         let edge=start-(gap+1)*step;
@@ -379,7 +389,7 @@ const FerryLettering=(()=>{
         return growth>0&&growth<gap*5-1?edge:start;
       }
       const left=extend(Math.floor(x),-1),right=extend(Math.ceil(x+a)-1,1);
-      adjusted.push([left,y,right-left+1,b]);
+      adjusted.push([left,y,right-left+1,end-y]);
     }
     return adjusted;
   }
@@ -720,7 +730,7 @@ const FerryLettering=(()=>{
       }
       if(region.effect==="illustrated"||region.effect==="tilted"){
         const painter=region.effect==="tilted"?FerryTilt:FerryEffects;
-        const layer=painter.layer(pixels,w,h,region.graphic,lines[0],restorePaper,spread);
+        const layer=painter.layer(pixels,w,h,region.graphic,lines[0],restorePaper,spread,null,bridgeEdges);
         return layer&&{box:[x/W,y/H,w/W,h/H],w,h,...layer};
       }
       if(region.effect&&["glow","pink","red","rose"].includes(region.effect)){
@@ -769,7 +779,10 @@ const FerryLettering=(()=>{
         (region.paddle&&printedLayer(pixels,w,h,lines,{checkOutline:true,glowing:region.glowing,...edges}))||
         (accent&&lines.length>1&&printedLayer(pixels,w,h,refined,{lightBalloon:true,...edges}))||
         (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||repair(pixels,w,h,lines);
-      return layer&&{box:[x/W,y/H,w/W,h/H],w,h,burst,...layer};
+      // Short printed reactions can use headline type even without an
+      // exclamation point. Preserve that emphasis on verified uniform paper.
+      const enlarged=burst||region.paddle&&!region.outlined&&layer?.uniform&&lines.length===1&&lines[0][3]>=W*.22;
+      return layer&&{box:[x/W,y/H,w/W,h/H],w,h,burst:enlarged,...layer};
     }finally{canvas.width=canvas.height=1;}
   }
   function balloonSpace(img,layer,region,others){
@@ -1042,7 +1055,7 @@ const FerryLettering=(()=>{
       ctx.drawImage(img,x,y,c.width,rows,0,0,c.width,rows);
       const data=ctx.getImageData(0,0,c.width,rows).data;
       ctx.clearRect(0,0,c.width,rows);
-      const layer=FerryEffects.layer(data,c.width,rows,region.graphic,region.box,restorePaper,spread,mask);
+      const layer=FerryEffects.layer(data,c.width,rows,region.graphic,region.seam.inkOffset||region.box,restorePaper,spread,mask,bridgeEdges);
       if(!layer)return null;
       // putImageData paints this strip's pixels at the origin. Text uses
       // the full display bounds so the baseline meets at the cut.

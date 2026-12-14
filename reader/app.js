@@ -48,6 +48,7 @@
   const prefs = Object.assign({theme : "system", size : 20, mode : "translated", target:"en",quality:"best",engine:"device",scope:"auto",artLanguage:"",ocrDetail:"standard",autoNext:"off",websiteLayout:"on",adBlock:"on",hidePromotions:"on"}, loadPrefs());
   const migratePrefs=prefs.engine!==translationEngine(prefs.engine)||["deepLDefault","lettering","letteringRevision"].some(key=>Object.hasOwn(prefs,key));
   prefs.engine=translationEngine(prefs.engine);
+  if(!["fast","team"].includes(prefs.hordeMode))prefs.hordeMode="standard";
   delete prefs.deepLDefault;
   delete prefs.lettering;
   delete prefs.letteringRevision;
@@ -370,7 +371,16 @@
       engines.push(["horde","AI Horde"]);
       if(contextReady())engines.push(["ai","Context AI"]);
     }
-    return picker("engine",[...engines,["portable","Expanded offline"]]);
+    const tabs=picker("engine",[...engines,["portable","Expanded offline"]]);
+    if(selectedEngine()!=="horde")return tabs;
+    const help={
+      standard:"Uses the preferred available translator with chapter context.",
+      fast:"Sends one request to the first available compatible model. Queue times vary.",
+      team:"A second online model checks the draft against the original when available. This takes longer."
+    };
+    return '<div class="horde-options">'+tabs+'<p class="field">AI Horde mode</p>'+
+      picker("hordeMode",[["standard","Standard"],["fast","Fast"],["team","AI team"]])+
+      '<p class="small muted">'+help[prefs.hordeMode]+'</p></div>';
   }
   const dialogueCount=value=>value+(value===1?" dialogue line":" dialogue lines");
   function chooseView(keepOptions=false){
@@ -892,9 +902,10 @@
   }
   function translationOptions(){
     const options={engine:selectedEngine(),quality:prefs.quality};
+    if(options.engine==="horde"&&prefs.hordeMode!=="standard")options.hordeMode=prefs.hordeMode;
     if(contextReady()&&FerryCloudAI.available()){
       if(options.engine==="device"&&prefs.contextAI)options.contextAI=true;
-      if(!["portable","horde"].includes(options.engine)&&prefs.cloudVision===true)options.cloudVision=true;
+      if((options.hordeMode==="team"||!["portable","horde"].includes(options.engine))&&prefs.cloudVision===true)options.cloudVision=true;
     }
     return options;
   }
@@ -1414,9 +1425,10 @@
     if (a === "pref") {
       const k = b.dataset.pref;
       if(k==="engine"&&!allowEngine(b.dataset.val))return;
+      if(k==="hordeMode"&&(selectedEngine()!=="horde"||!allowEngine("horde")))return;
       if(k==="engine"&&b.dataset.val==="horde"&&prefs.engine!=="horde"){
         return dialog("Use AI Horde?",'<p>Free online translation with no daily chapter cap in Panel Ferry. Processing time depends on the volunteer queue.</p>'+
-          '<p>Volunteer operators can read the chapter title, recognized text, nearby dialogue and earlier translations. Artwork stays on this device during translation.</p>'+
+          '<p>Volunteer operators can read the chapter title, recognized text, nearby dialogue and earlier translations. AI Horde receives text only.</p>'+
           '<div class="actions">'+action("useHorde","Use AI Horde","","btn primary")+action("close","Cancel")+'</div>');
       }
       if(k==="engine"&&b.dataset.val==="ai"&&prefs.engine!=="ai")return promptContextAI();

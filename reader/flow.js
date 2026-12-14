@@ -23,7 +23,7 @@ const FerryFlow=(()=>{
     if(status.complete)return status.failed+status.partial>0?"Review needed":"Ready";
     return status.running?"Preparing chapter":"Paused";
   }
-  const knownSound=region=>region.effect&&typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(region.text,"en",true);
+  const knownSound=region=>typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(region.text,"en",!!region.effect);
   function contextRows(items){
     return items.flatMap(it=>{
       const lettering=it.type==="image";
@@ -35,7 +35,7 @@ const FerryFlow=(()=>{
     const heading=doc.translatedTitle&&doc.translatedTitle!==doc.title?
       title+" → "+doc.translatedTitle.slice(0,160):title;
     const previous=doc.items.slice(0,first).filter(it=>it.outputTarget===target).flatMap(it=>it.regions||[])
-      .filter(r=>r.translated&&!r.translationIssue&&!r.incomplete&&!r.edited&&r.text!==r.translated&&!knownSound(r));
+      .filter(r=>r.translated&&!r.translationIssue&&!r.incomplete&&!r.edited&&r.text!==r.translated&&!r.effect);
     // Keep an earlier translation of a recurring name or term even when it
     // last appeared many panels ago. Korean particles vary with a name's role.
     const dialogue=contextRows(scene);
@@ -234,24 +234,46 @@ const FerryFlow=(()=>{
       try{
         while(valid(stamp)&&!error){
           const ids=ordered().filter(i=>state(i)==="translate");
-          if(!ids.length&&recognizing)break;
+          const horde=options.engine==="horde"&&typeof FerryHorde!=="undefined"?FerryHorde:null;
+          const fallback=override||doc.lang;
+          // Headings have their own translation context. Start that request
+          // while the first images are still being scanned, without pulling
+          // in a footer on the far side of the pending artwork.
+          const intro=horde&&recognizing&&doc.comic&&!firstArtwork&&!titleDone&&!priority&&
+            doc.title&&fallback&&fallback!=="und";
+          if(!intro&&!ids.length&&recognizing)break;
           const contextAI=options.engine==="horde"||options.engine==="ai"||options.contextAI;
           const imageAI=ids.find(needsVision);
           const openingPanel=doc.comic&&!firstArtwork?ids.find(i=>doc.items[i].type==="image"&&doc.items[i].regions?.length):undefined;
-          if(doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined&&imageAI===undefined)break;
-          const selected=imageAI!==undefined?[imageAI]:openingPanel!==undefined&&!contextAI?[openingPanel]:ids.slice(0,contextAI||titleDone?8:2)
-            .filter(i=>i>=priority||ids[0]<priority);
+          if(!intro&&doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined&&imageAI===undefined)break;
+          const limit=horde?.maxLines||8;
+          let selected;
+          if(imageAI!==undefined)selected=[imageAI];
+          else if(intro){
+            const firstImage=doc.items.findIndex(it=>it.type==="image");
+            selected=ids.slice(0,limit-1).filter(i=>i<firstImage);
+          }else if(openingPanel!==undefined&&!contextAI)selected=[openingPanel];
+          else selected=ids.slice(0,contextAI||titleDone?limit:2).filter(i=>i>=priority||ids[0]<priority);
           if(options.engine==="horde"){
-            // A retry can have unrelated failures separated by already translated scenes.
-            const gap=selected.findIndex((i,n)=>n>0&&i>selected[n-1]+1&&
-              contextRows(doc.items.slice(selected[n-1]+1,i)).length);
+            // A footer or a later retry can sit beyond unscanned panels or
+            // a finished scene. Neither should shorten the current exchange.
+            const gap=selected.findIndex((i,n)=>{
+              if(!n||i<=selected[n-1]+1)return false;
+              const between=doc.items.slice(selected[n-1]+1,i);
+              return between.some(it=>it.ocr==="pending")||contextRows(between).length;
+            });
             if(gap>0)selected.length=gap;
             // Finish a scene before constructing the next prompt so its
             // translated names are available, even when OCR runs far ahead.
-            let lines=0;
+            let lines=0,characters=0;
             for(const [index,id] of selected.entries()){
-              lines+=doc.items[id].regions?.filter(r=>!knownSound(r)).length||0;
-              if(index&&lines>8){selected.length=index;break;}
+              for(const region of doc.items[id].regions||[]){
+                if(region.incomplete||!region.text?.trim()||knownSound(region))continue;
+                lines++;characters+=region.text.length;
+              }
+              if(index&&(lines>limit||horde&&characters>horde.maxCharacters(lines))){
+                selected.length=index;break;
+              }
             }
             // Avoid cutting a sentence between requests when it spans panels.
             // Only defer a trailing fragment if the next panel has dialogue.
@@ -268,9 +290,10 @@ const FerryFlow=(()=>{
           }
           const first=selected[0]??0,last=selected.at(-1)??0;
           const lookahead=doc.items.slice(last+1,last+(contextAI?5:3));
-          if(imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
+          // Use spare capacity when scanning is ahead, but never hold a
+          // full eight-line scene waiting for extra panels.
+          if(!intro&&imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
             contextRows(selected.map(i=>doc.items[i])).length<8)break;
-          const fallback=override||doc.lang;
           const includeTitle=imageAI===undefined&&(openingPanel===undefined||contextAI)&&!titleDone&&!!fallback&&fallback!=="und";
           if(imageAI!==undefined){
             await enhance(imageAI,stamp);

@@ -355,7 +355,7 @@ const webContext=vm.createContext({
   }
 });
 webContext.window=webContext;
-for(const name of ["model-data","dialogue","device"])
+for(const name of ["model-data","dialogue","horde","device"])
   vm.runInContext(fs.readFileSync(new URL(name+".js",root),"utf8"),webContext);
 await webContext.FerryDevice.prepareBrowser("ko","ru");
 webContext.navigator.userActivation.isActive=false;
@@ -413,7 +413,6 @@ webContext.fetch=async(url,request)=>{
   }
   return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:'{"0":"Почему?"}'}}]})};
 };
-vm.runInContext(fs.readFileSync(new URL("horde.js",root),"utf8"),webContext);
 const corrected=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
   {text:"이걸로 돌아갈게.",lang:"ko"},{text:"아직 여기 있어.",lang:"ko"},{text:"Panel Ferry를 열어.",lang:"ko"}
 ]}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",chapter:"Chapter one"});
@@ -483,7 +482,68 @@ const signedOut=vm.runInContext("FerryHorde",webContext).translate({from:"ko",to
   new AbortController().signal,()=>accountSession.abort());
 await assert.rejects(signedOut,/Paused/);
 assert.equal(callsToHorde,13,"Sign-out during an inherited cooldown prevents a request.");
+clock+=12*60000;
+webContext.setTimeout=setTimeout;
+const teamSession=new AbortController();
+webContext.FerryAccount.aiSession=async()=>{
+  if(!hasAccount)throw Error("Sign in to Panel Ferry to use online AI.");
+  return teamSession.signal;
+};
+const fastModel="Qwen/Qwen3.8-Flash-Next",reviewModel="Qwen/Qwen4-35B-A3B";
+const modelsUsed=[];
+let reviewReply="Мы на равных, | или он немного сильнее.";
+webContext.fetch=async(url,request)=>{
+  if(url.endsWith("/models"))return {ok:true,json:async()=>({data:[fastModel,reviewModel].map(id=>({
+    id,context_length:8192,top_provider:{max_completion_tokens:512}
+  }))})};
+  const {model,models,messages}=JSON.parse(request.body);
+  const {lines,draft}=JSON.parse(messages[1].content);
+  modelsUsed.push(models||model);
+  if(lines[0].startsWith("나와 동수이거나 반수")){
+    const reply=draft?"Ты был не по силам ему.":"Он был тебе не по силам.";
+    const content=JSON.stringify(["Мы на равных, | или на полшага слабее.",reply]);
+    return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+  }
+  assert.equal(lines[0],"나와 동수이거나, | 혹은 반수 위다.");
+  const original="Мы равны, | или он сильнее.";
+  if(model===reviewModel){
+    assert.equal(draft[0],original);
+    if(reviewReply==="abort")teamSession.abort();
+    if(reviewReply==="offline")throw new TypeError("disconnected");
+  }else assert.equal(draft,undefined);
+  const content=JSON.stringify({0:draft?reviewReply:original});
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const teamScene=async(hordeMode,chapter)=>{
+  const page=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[
+    {text:"나와 동수이거나,",lang:"ko"},{text:"저벅",lang:"ko",effect:true},{text:"혹은 반수 위다.",lang:"ko"}
+  ]}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",chapter,hordeMode});
+  return Array.from(page.items[0].regions,r=>r.translated);
+};
+const draftLines=["Мы равны,","Топ","или он сильнее."];
+const checkedLines=["Мы на равных,","Топ","или он немного сильнее."];
+assert.deepEqual(await teamScene("fast","Deep in the woods"),draftLines);
+assert.deepEqual(await teamScene("team","Deep in the woods"),checkedLines);
+assert.deepEqual(await teamScene("team","Deep in the woods"),checkedLines);
+assert.deepEqual(modelsUsed,[[fastModel,reviewModel],fastModel,reviewModel],"Fast routes one request. Only a completed review can fill the team cache.");
+reviewReply="Мы на равных, | 혹은 반수 위다.";
+assert.deepEqual(await teamScene("team","Round two"),draftLines,"Keep both draft bubbles if the review fails validation.");
+reviewReply="offline";
+assert.deepEqual(await teamScene("team","Round two"),draftLines);
+assert.equal(modelsUsed.length,7,"An incomplete review can be attempted again.");
+const comparisons=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:
+  ["나와 동수이거나 반수 위,","혹은 반수 아래다.","네가 어찌할 수 있는 놈이 아니었다."].map(text=>({text,lang:"ko"}))
+}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",chapter:"A close fight",hordeMode:"team"});
+const [stronger,weaker,opponent]=comparisons.items[0].regions;
+assert.match(stronger.translated,/на полшага сильнее/u);
+assert.match(weaker.translated,/на полшага слабее/u);
+assert.equal(opponent.translated,"Он был тебе не по силам.","A review cannot reverse who was outmatched.");
+reviewReply="abort";
+await assert.rejects(vm.runInContext("FerryHorde",webContext).translate({
+  from:"ko",to:"ru",dialogue:true,texts:["나와 동수이거나,","혹은 반수 위다."],positions:[0,1],context:"Round three",mode:"team"
+},new AbortController().signal),/Paused/);
 hasAccount=false;
+await assert.rejects(teamScene("team","Deep in the woods"),/Sign in/);
 await assert.rejects(askHorde("Chapter one"),/Sign in/,"Guests cannot reuse the AI phrase cache.");
 await assert.rejects(vm.runInContext("FerryHorde",webContext).translate({from:"ko",to:"ru",texts:["왜?"]},controller.signal),/Sign in/);
 assert.equal(callsToHorde,13);

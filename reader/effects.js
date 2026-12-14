@@ -31,6 +31,19 @@ const FerryEffects=(()=>{
     return map;
   }
 
+  function mark(map,w,queue,start,label){
+    let l=start%w,r=l,t=Math.floor(start/w),b=t,count=1;
+    map[start]=label;queue[0]=start;
+    for(let j=0;j<count;j++){
+      const i=queue[j],x=i%w,y=Math.floor(i/w);
+      l=Math.min(l,x);r=Math.max(r,x);b=Math.max(b,y);
+      for(let row=i-w;row<=i+w;row+=w)for(let k=row-1;k<=row+1;k++){
+        if(map[k]===1){map[k]=label;queue[count++]=k;}
+      }
+    }
+    return {l,t,r,b,count};
+  }
+
   // Group adjacent strokes without requiring a horizontal baseline.
   function candidates(mask,w,kind,queue,scale=w){
     const groups=[],narrow=[],gap=scale*.034,verticalGap=kind==="edge"?0:gap;
@@ -40,16 +53,7 @@ const FerryEffects=(()=>{
     const minSide=scale*(small?.018:.043),minHeight=scale*(small?.022:.05);
     for(let start=0;start<mask.length;start++){
       if(mask[start]!==1)continue;
-      let l=start%w,r=l,t=Math.floor(start/w),b=t,count=1;
-      queue[0]=start;mask[start]=label;
-      for(let i=0;i<count;i++){
-        const p=queue[i],x=p%w,y=Math.floor(p/w);
-        l=Math.min(l,x);r=Math.max(r,x);b=Math.max(b,y);
-        for(let row=p-w;row<=p+w;row+=w)for(let q=row-1;q<=row+1;q++){
-          if(mask[q]!==1)continue;
-          mask[q]=label;queue[count++]=q;
-        }
-      }
+      let {l,t,r,b,count}=mark(mask,w,queue,start,label);
       const a=r-l+1,d=b-t+1;
       if(count<minArea||count>a*d*(kind==="edge"?.25:.62)||a<minSide||d<minHeight||a>scale*.72||d>scale*1.25){
         // A detached vowel and ellipsis can each be smaller than a whole glyph.
@@ -229,6 +233,198 @@ const FerryEffects=(()=>{
     return {out,x1,y1,x2,y2};
   }
 
+  function darkInk(data,w,h){
+    const map=new Uint8Array(w*h);
+    for(let i=0;i<map.length;i++){
+      const p=4*i;
+      if(data[p]<95&&data[p+1]<95&&data[p+2]<95)map[i]=1;
+    }
+    // Keep neighboring rows separate in the connected component scan.
+    for(let i=0;i<map.length;i+=w)map[i]=map[i+w-1]=0;
+    return map;
+  }
+
+  // A black brushstroke in a sound effect sits inside a narrow white rim.
+  // Distinguish it from ordinary black print on white paper by sampling
+  // both the immediate perimeter and the artwork just outside the rim.
+  function brushGroups(data,w,h,queue){
+    const map=darkInk(data,w,h),groups=[];
+    const d=Math.max(2,Math.round(w*.004)),rim=Math.round(w*.012);
+    const gap=Math.round(w*.037);
+    const bright=i=>data[4*i]>201&&data[4*i+1]>201&&data[4*i+2]>201;
+    const steps=[1,-1,w,-w];
+    const bounds=[];
+    let label=2;
+    for(let start=0;start<map.length;start++){
+      if(map[start]!==1)continue;
+      let {l,t,r,b,count}=mark(map,w,queue,start,label);
+      const a=r-l+1,c=b-t+1;
+      let edge=0,light=0,dark=0,colored=0;
+      // Avoid merging in the ruler or hairline at a cut panel edge.
+      if(l>1&&t>0&&r<w-2&&b<h-1&&count>w*w*.00012&&a>w*.008&&c>w*.012&&a<w*.60&&c<w*.60){
+        for(let j=0;j<count;j++){
+          const i=queue[j],p=i*4;
+          if(Math.max(data[p],data[p+1],data[p+2])-Math.min(data[p],data[p+1],data[p+2])>16)colored++;
+          for(const s of steps){
+            if(map[i+s]===label)continue;
+            edge++;
+            if(bright(i+d*s)){
+              light++;
+              if(!bright(i+rim*s)&&!map[i+rim*s])dark++;
+            }
+          }
+        }
+      }
+      if(!edge||light/edge<.58||colored>count*.25){
+        for(let j=0;j<count;j++)map[queue[j]]=0;
+        continue;
+      }
+      bounds[label]=[l,t,r,b,start];
+      const parts=[label++];
+      if(label>250)break;
+      for(let j=groups.length-1;j>=0;j--){
+        const other=groups[j];
+        if(l>other.r+gap||r<other.l-gap||t>other.b+gap||b<other.t-gap)continue;
+        if(Math.max(r,other.r)-Math.min(l,other.l)>.78*w)continue;
+        l=Math.min(l,other.l);r=Math.max(r,other.r);t=Math.min(t,other.t);b=Math.max(b,other.b);
+        parts.push(...other.parts);
+        edge+=other.edge;light+=other.light;dark+=other.dark;
+        groups.splice(j,1);
+      }
+      groups.push({l,t,r,b,parts,edge,light,dark});
+    }
+    return {map,bounds,groups:groups.filter(g=>{
+      const a=g.r-g.l+1,c=g.b-g.t+1;
+      return g.parts.length>=2&&g.parts.length<=18&&a>w*.085&&c>w*.07&&
+        a<w*.68&&c<w*.5&&a>c*.62&&a<c*3.1&&g.dark>g.edge*(c>w*.24?.055:.16)&&
+        g.dark<g.edge*.56&&g.light>g.edge*.79;
+    })};
+  }
+
+  // Only submit a joined strip to neural OCR when an outlined word
+  // actually spans the join. Ordinary panel edges need no extra read.
+  function crossesBrush(data,w,h){
+    const {map,bounds,groups}=brushGroups(data,w,h,new Int32Array(w*h));
+    return groups.some(g=>g.t<h/2-3&&g.b>h/2+3&&brushWord(g,map,w,bounds));
+  }
+
+  function brushWord(group,map,w,bounds){
+    const {l,t,r,b,parts}=group;
+    const a=r-l+1,c=b-t+1;
+    let left=0,right=0,nl=0,nr=0,count=0;
+    for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){
+      if(!parts.includes(map[y*w+x]))continue;
+      count++;
+      if(x<l+.38*a){left+=y;nl++;}
+      if(x>r-.38*a){right+=y;nr++;}
+    }
+    if(!nl||!nr||count<a*c*.13||count>a*c*.43)return;
+    const angle=Math.atan((right/nr-left/nl)/(.62*a));
+    // Three small diagonal taps after a longer cry count as an ellipsis.
+    const dots=parts.map(k=>bounds[k]).filter(([x,y,u,v])=>
+      x>l+a*.46&&y>t+c*.62&&u-x<c*.20&&v-y<c*.24);
+    const ellipsis=dots.length===3&&a<c*1.35;
+    return {...group,count,angle,ellipsis,readWidth:ellipsis?Math.min(...dots.map(p=>p[0]))-l+Math.round(.08*c):a};
+  }
+
+  // On hand lettering the horizontal recognizer can mistake a shared
+  // vowel or consonant for its neighbor. Only repair known sound forms
+  // when the original has a confirmed white outline.
+  function brushText(text,ellipsis){
+    const word=text.replace(/\s+/gu,"");
+    if(ellipsis&&/^(?:슥|슬|즉)[.…]*$/u.test(word))return "슥…";
+    if(/^힐[쯤꿈끔폼]$/u.test(word))return "힐끔";
+    if(/^[멤멍멈]칫$/u.test(word))return "멈칫";
+    if(/^저[박벽백]$/u.test(word))return "저벅";
+    if(word==="성금")return "성큼";
+    return word;
+  }
+
+  async function decodeBrush(map,w,word,readLine){
+    const {l,t,b,parts,angle,readWidth:a,ellipsis}=word;
+    const c=b-t+1;
+    const crop=new OffscreenCanvas(a,c),ctx=crop.getContext("2d");
+    const pixels=ctx.createImageData(a,c);
+    pixels.data.fill(255);
+    for(let y=t;y<=b;y++)for(let x=l;x<l+a;x++){
+      if(!parts.includes(map[y*w+x]))continue;
+      const i=4*((y-t)*a+x-l);
+      pixels.data.fill(0,i,i+3);
+    }
+    ctx.putImageData(pixels,0,0);
+    const votes=new Map();
+    const settings=ellipsis?[[2.1,0],[2.25,0],[2.6,0]]:[[1.3,0],[1.7,0],[1.7,-.17],[1.3,-.17]];
+    if(w<500&&!ellipsis)settings.push([1.3,0,true],[1.7,0,true],[2.1,0,true]);
+    for(const [stretch,rotation,small] of settings){
+      const width=Math.round(a+c*(small?.1:ellipsis||angle>.15?.2:Math.abs(rotation)*.27));
+      const height=Math.round(small?c*.93:c-Math.abs(rotation)*a*.6);
+      const reading=await readLine((a-width)/2,(c-height)/2,width,height,stretch,rotation,crop);
+      const text=brushText(reading.text,ellipsis);
+      if(!/^[가-힣]{1,5}[!?…]*$/u.test(text)||reading.confidence<.64)continue;
+      const prior=votes.get(text);
+      if(prior&&Math.max(prior,reading.confidence)>=.74){
+        return {text,angle,confidence:Math.max(prior,reading.confidence)};
+      }
+      votes.set(text,reading.confidence);
+    }
+  }
+
+  async function outlinedWords(data,w,h,queue,readLine){
+    const {map,bounds,groups}=brushGroups(data,w,h,queue);
+    const found=[];
+    let attempts=0;
+    for(const group of groups){
+      if(attempts>=5)break;
+      const word=brushWord(group,map,w,bounds);
+      if(!word)continue;
+      attempts++;
+      const reading=await decodeBrush(map,w,word,readLine);
+      if(!reading)continue;
+      found.push({...word,...reading});
+    }
+    const rows=[];
+    found.sort((a,b)=>a.l-b.l);
+    while(found.length){
+      const word=found.shift();
+      const {l}=word;
+      const pair=[word];
+      // An expansive impact can have a syllable on either side of a
+      // character. Require both readings before replacing the pair.
+      if(word.text.length===1){
+        const height=word.b-word.t+1;
+        const right=found.find(other=>other.text.length===1&&other.l>word.r&&other.l-word.r<height&&
+          height>w*.2&&Math.abs((other.t+other.b)-(word.t+word.b))<height&&
+          Math.abs(other.b-other.t-height)<height*.35);
+        if(!right)continue;
+        pair.push(right);
+        found.splice(found.indexOf(right),1);
+      }
+      const top=Math.min(...pair.map(p=>p.t)),bottom=Math.max(...pair.map(p=>p.b)),right=pair.at(-1).r;
+      const seeds=pair.flatMap(p=>p.parts.map(id=>{
+        const start=bounds[id][4];
+        return [start%w-l,Math.floor(start/w)-top];
+      }));
+      const ink=pair.map(p=>[p.l-l,p.t-top,p.r-p.l+1,p.b-p.t+1,p.angle]);
+      const count=pair.reduce((sum,p)=>sum+p.count,0);
+      const graphic={kind:"brush",width:w,seeds,count,ink};
+      const box=[l/w,top/h,(right-l+1)/w,(bottom-top+1)/h];
+      rows.push({text:pair.map(p=>p.text).join(""),confidence:Math.min(...pair.map(p=>p.confidence)),box,effect:"illustrated",graphic});
+    }
+    return rows;
+  }
+  function brushContour(data,w,h,graphic,box){
+    const map=darkInk(data,w,h),queue=new Int32Array(w*h);
+    let count=0;
+    for(const [x,y] of graphic.seeds){
+      const start=Math.round(box[1]+y)*w+Math.round(box[0]+x);
+      if(map[start]!==1)return null;
+      count+=mark(map,w,queue,start,2).count;
+    }
+    if(Math.abs(count-graphic.count)>graphic.count*.12)return null;
+    for(let i=0;i<map.length;i++)map[i]=map[i]===2?1:0;
+    return map;
+  }
+
   async function detect(data,w,h,readLine){
     const step=Math.max(2,Math.floor(w/160));
     let warm=0,cool=0,dark=0;
@@ -244,8 +440,9 @@ const FerryEffects=(()=>{
     if(warm>40)kinds.push("ink","edge","ruby");
     if(cool>50)kinds.push("blue","violet");
     if(dark>24)kinds.push("dark");
-    if(!kinds.length)return [];
-    const queue=new Int32Array(w*h),out=[];
+    if(!kinds.length&&!readLine)return [];
+    const queue=new Int32Array(w*h);
+    const out=readLine?await outlinedWords(data,w,h,queue,readLine):[];
     let attempts=0;
     for(const kind of kinds){
       const mask=cores(data,w,h,kind,w);
@@ -331,6 +528,7 @@ const FerryEffects=(()=>{
 
   // Close the entire outline before splitting it back into separate images.
   function contour(data,w,h,graphic,box,spread){
+    if(graphic?.kind==="brush")return brushContour(data,w,h,graphic,box);
     if(!graphic?.core)return null;
     const {kind,width}=graphic;
     const map=cores(data,w,h,kind,width);
@@ -348,13 +546,78 @@ const FerryEffects=(()=>{
     return mask;
   }
 
-  function layer(data,w,h,graphic,box,restorePaper,spread,joined){
+  // Brush letters frequently straddle the top or side of an illustrated
+  // panel. Reconstruct the margin and rule from their unmasked ends,
+  // keeping their colors out of the samples used to restore the artwork.
+  function paperEdge(data,w,h,mask,radius,vertical=false){
+    const tones=[];
+    const length=vertical?w:h,breadth=vertical?h:w;
+    let rule=-1;
+    for(let y=0;y<length;y++){
+      const row=[];
+      for(let x=0;x<breadth;x++){
+        const i=vertical?x*w+y:y*w+x;
+        if(mask[i]>=2*radius)row.push(data[i*4+1]);
+      }
+      if(row.length<breadth*.09)return;
+      row.sort((a,b)=>a-b);
+      const median=row[Math.floor(row.length/2)];
+      if(rule===-1&&median<190)rule=y;
+      if(rule!==-1){
+        if(y-rule>radius*1.6)return;
+        if(row[Math.floor(row.length*.70)]>45){
+          if(y-rule>=2)return tones;
+          if(y>rule)return;
+        }
+      }
+      tones.push(median);
+    }
+  }
+
+  function grain(data,w,h,mask,limit,rgba,start){
+    // Reuse high-frequency samples from either side of the erased strokes.
+    const samples=new Int16Array(w);
+    for(let y=start;y<h;y++){
+      let total=0;
+      for(let x=1;x<w-1;x++){
+        const i=y*w+x;
+        if(mask[i-1]<limit||mask[i]<limit||mask[i+1]<limit)continue;
+        const p=4*i+1;
+        const detail=data[p]-(data[p-4]+data[p+4])*.5;
+        if(Math.abs(detail)<42)samples[total++]=detail;
+      }
+      if(total<24)continue;
+      let state=Math.imul(y,2654435761);
+      for(let x=0;x<w;x++){
+        const i=y*w+x;
+        if(mask[i]>=limit)continue;
+        state=(Math.imul(state,1664525)+1013904223)>>>0;
+        const detail=samples[(state>>>8)%total]*1.3;
+        for(let c=0;c<3;c++)rgba[i*4+c]+=detail;
+      }
+    }
+  }
+  function bridgeBrush(data,w,h,mask,limit,rgba,start,bridgeEdges){
+    const src=data.subarray(start*w*4),edge=mask.subarray(start*w),out=rgba.subarray(start*w*4);
+    const copy=out.slice();
+    bridgeEdges(src,w,h-start,edge,limit,copy);
+    for(let i=w+1;i<edge.length-w-1;i++){
+      if(edge[i]>=limit-1)continue;
+      for(let c=0;c<3;c++){
+        const d=4*i+c;
+        const blended=(copy[d-4]+copy[d+4]+copy[d-4*w]+copy[d+4*w]+2*copy[d])/6;
+        out[d]=blended*.72+out[d]*.28;
+      }
+    }
+  }
+
+  function layer(data,w,h,graphic,box,restorePaper,spread,joined,bridgeEdges){
     const strokes=joined||contour(data,w,h,graphic,box,spread);
     if(!strokes||strokes.length!==w*h)return null;
     const {kind,angle,width}=graphic;
     const mask=Uint8Array.from(strokes,value=>value?0:254);
     spread(mask,w);
-    const radius=Math.max(3,Math.round(width*({neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012)));
+    const radius=Math.max(3,Math.round(width*({brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012)));
     const rows=Array.from({length:h},(_,y)=>data.slice(y*w*4,y*w*4+3));
     // On dark panels the red glow can extend well beyond the outline.
     if(kind==="ink"&&rows.reduce((sum,c)=>sum+c[1],0)<h*72){
@@ -366,7 +629,28 @@ const FerryEffects=(()=>{
       }
       spread(mask,w);
     }
-    const rgba=restorePaper(data,w,h,mask,radius,rows,true,true);
+    const edge=kind==="brush"&&paperEdge(data,w,h,mask,radius);
+    const start=edge?edge.length:0;
+    let rgba;
+    if(edge){
+      rgba=new Uint8ClampedArray(data.length);
+      rgba.set(restorePaper(data.subarray(start*w*4),w,h-start,mask.subarray(start*w),radius,rows.slice(start),true,true),start*w*4);
+      for(let y=0;y<start;y++)for(let x=0;x<w;x++){
+        const i=y*w+x;
+        if(mask[i]<radius*2)rgba.fill(edge[y],i*4,i*4+3);
+      }
+      if(graphic.ink.length===2)grain(data,w,h,mask,2*radius,rgba,start);
+      else if(bridgeEdges)bridgeBrush(data,w,h,mask,2*radius,rgba,start,bridgeEdges);
+    }else{
+      const side=kind==="brush"&&paperEdge(data,w,h,mask,radius,true);
+      const samples=side?mask.slice():mask;
+      if(side)for(let y=0;y<h;y++)samples.fill(0,y*w,y*w+side.length);
+      rgba=restorePaper(data,w,h,samples,radius,rows,true,true);
+      if(side)for(let y=0;y<h;y++)for(let x=0;x<side.length;x++){
+        const i=y*w+x;
+        if(mask[i]<radius*2)rgba.fill(side[x],i*4,i*4+3);
+      }
+    }
     if(kind==="ink"||kind==="edge")texture(data,w,h,mask,2*radius,rgba);
     const colors=[0,0,0];
     let count=0;
@@ -380,13 +664,64 @@ const FerryEffects=(()=>{
     }
     const rgb=colors.map(c=>Math.round(c/Math.max(1,count)));
     const accent=kind==="ruby"?"#d80941":"rgb("+rgb.join(",")+")";
+    if(kind==="brush"){
+      const ink=graphic.ink.map(([x,y,a,b,slope])=>[x+box[0],y+box[1],a,b,slope]);
+      return {rgba,kind,ink,foreground:"#060606"};
+    }
     return {rgba,angle,kind,accent,foreground:"#fff"};
+  }
+
+  function paintBrush(ctx,{ink,w:width,h:height},text){
+    let [l,t,w,h,angle]=ink[0];
+    let xCenter=l+w/2,yCenter=t+h/2;
+    if(ink.length===2){
+      // Latin and Cyrillic words need a continuous baseline. Follow the
+      // centers of the syllables but leave the character below visible.
+      const [x,y,a,b]=ink[1];
+      angle=Math.atan2(y+b/2-yCenter,x+a/2-xCenter);
+      w=x+a-l;
+      h=Math.min(h,b)*.82;
+      xCenter=l+w/2;
+      yCenter=(yCenter+y+b/2)/2-h*.23;
+    }
+    const trailing=/(?:…|\.\.\.)$/u.test(text);
+    if(trailing)yCenter+=h*.12;
+    const size=Math.round(Math.min(w,h));
+    ctx.save();
+    ctx.font="italic 900 "+size+"px system-ui, sans-serif";
+    ctx.textBaseline="alphabetic";
+    const m=ctx.measureText(text);
+    const a=m.actualBoundingBoxLeft+m.actualBoundingBoxRight;
+    const b=m.actualBoundingBoxAscent+m.actualBoundingBoxDescent;
+    const x=(m.actualBoundingBoxLeft-m.actualBoundingBoxRight)/2;
+    const y=(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2;
+    const scale=Math.min(w/a,h/b),vertical=Math.min(scale*(trailing?2.95:2.15),h*.79/b);
+    // Include the rotated rim when lettering against a physical page edge.
+    const sine=Math.abs(Math.sin(angle)),cosine=Math.cos(angle);
+    const wide=(a+size*.09+b*.08)*scale,tall=(b+size*.09)*vertical;
+    const dx=(wide*cosine+tall*sine)/2,dy=(tall*cosine+wide*sine)/2;
+    const fit=Math.min(1,width/(dx*2),height/(dy*2));
+    xCenter=Math.max(dx*fit,Math.min(width-dx*fit,xCenter));
+    yCenter=Math.max(dy*fit,Math.min(height-dy*fit,yCenter));
+    ctx.translate(xCenter,yCenter);ctx.rotate(angle);
+    ctx.scale(scale*fit,vertical*fit);
+    ctx.transform(1,0,-.08,1,0,0);
+    ctx.lineJoin="round";
+    ctx.lineWidth=size*.09;
+    ctx.strokeStyle="#fff";ctx.fillStyle="#050505";
+    ctx.strokeText(text,x,y);
+    ctx.fillText(text,x,y);
+    ctx.restore();
   }
 
   function paint(canvas,ctx,layer,text){
     const {w,h,kind,angle}=layer;
     const pixels=ctx.createImageData(w,h);
     pixels.data.set(layer.rgba);ctx.putImageData(pixels,0,0);
+    if(kind==="brush"){
+      paintBrush(ctx,layer,text);
+      return canvas;
+    }
     ctx.translate(w/2,h/2);ctx.rotate(angle);
     const size=Math.round(Math.min(w,h)*.6);
     ctx.font="italic 900 "+size+"px system-ui, sans-serif";
@@ -420,5 +755,5 @@ const FerryEffects=(()=>{
     ctx.fillText(text,x,y);
     return canvas;
   }
-  return {detect,contour,layer,paint};
+  return {detect,crossesBrush,contour,layer,paint};
 })();

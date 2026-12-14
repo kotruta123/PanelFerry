@@ -52,7 +52,7 @@
       if (t === "CANVAS" || t === "IFRAME") {
         if (!warnings.includes("Embedded frames and canvas content are outside this reader view."))warnings.push("Embedded frames and canvas content are outside this reader view.");
       }
-      if (skip.has(t) || node.hidden || node.getAttribute("aria-hidden") === "true")return;
+      if (skip.has(t) || node.hidden || node.getAttribute("aria-hidden") === "true"||node.matches?.("#toonLayer .viewerGnb"))return;
       const style = getComputedStyle(node);
       if (style.display === "none" || style.visibility === "hidden")return;
       const outside=peripheral||["NAV","FOOTER","ASIDE"].includes(t)||!!(story&&!story.contains(node)&&!node.contains(story));
@@ -105,8 +105,9 @@
     if (items.length > 4000 || JSON.stringify(items).length > 1200000)throw Error("The page is too large. Open a single chapter.");
     if(window.__panelFerryLayout)window.__panelFerryLayout.register(targets);
     const publisherTitle=document.querySelector('meta[property="og:title"]')?.content?.trim();
+    const comicTitle=document.querySelector("#toonLayer")&&publisherTitle?.slice(0,200);
     return {
-      url:location.href,title:document.title,publisherTitle:publisherTitle?.slice(0,200),lang:document.documentElement.lang||"",items,next:next?.href||"",warnings,layoutVersion:1
+      url:location.href,title:comicTitle||document.title,publisherTitle:publisherTitle?.slice(0,200),lang:document.documentElement.lang||"",items,next:next?.href||"",warnings,layoutVersion:1
     };
   }
   (async() => {

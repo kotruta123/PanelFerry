@@ -111,7 +111,8 @@ const FerryPaddle=(()=>{
       if(emphasis&&row.confidence<.82)rescan=true;
       // A slanted shout can fill a burst balloon. Require both a strong
       // recognition and a light paper background at this size.
-      const shout=emphasis&&row.onPaper&&row.confidence>=.86&&w*width>h*height*1.35;
+      const reaction=letters>=2&&/[.。…]$/u.test(row.text)&&row.confidence>=.9;
+      const shout=(emphasis||reaction)&&row.onPaper&&row.confidence>=.86&&w*width>h*height*1.35;
       const largeLine=letters>=2&&row.confidence>=.76&&h*height>width*.22&&h*height<width*.31&&
         rows.some(other=>other!==row&&other.confidence>=.86&&/[가-힣]{2}/u.test(other.text)&&
           Math.abs(other.box[0]+other.box[2]/2-x-w/2)<.10&&

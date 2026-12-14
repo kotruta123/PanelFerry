@@ -33,6 +33,9 @@ const fixture=`<!doctype html><meta charset="UTF-8"><script>window.FERRY_WEB_CON
     if(!FerryWeb.open(url,token,ads))reject(Error("Browser adapter did not open"));
   });}
   const url=location.origin+"/preview/chapter.html";
+  const comic=await capture(location.origin+"/preview/toon.html","toon",true);
+  check(comic.snapshot.title==="Series · 144"&&comic.snapshot.next===location.origin+"/preview/145","episode metadata and navigation");
+  check(comic.snapshot.items.length===1&&comic.snapshot.items[0].type==="image","viewer controls stay outside the dialogue");
   const {snapshot,token}=await capture(url,"test",true);
   check(token==="test"&&snapshot.url===url,"capture token and source");
   check(snapshot.title==="Illustrated chapter"&&snapshot.lang==="ko","metadata");
@@ -113,6 +116,7 @@ const server=createServer((req,res)=>{
     "/publisher-network.txt":{type:"text/plain",body:"+ads.example\n-cdn.ads.example/a/allowed"},
     "/publisher-blocklist.json":{type:"application/json",body:"[]"},
     "/preview/chapter.html":{type:"text/html; charset=utf-8",body:chapter},
+    "/preview/toon.html":{type:"text/html; charset=utf-8",body:'<title>144</title><meta property="og:title" content="Series · 144"><div id="toonLayer"><div class="viewerGnb"><h1>144화</h1><a rel="next" href="145">다음화</a></div><img data-src="/page.jpg"></div>'},
     "/test-image.png":{type:"image/png",body:Buffer.from("89504e470d0a1a0a","hex")},
   };
   if(!routes[path]){res.writeHead(404).end();return;}

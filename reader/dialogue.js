@@ -32,6 +32,7 @@ const FerryDialogue=(()=>{
       result=result.replace(/꽃아(?=왔|와서|오[는며던])/gu,"쫓아")
         .replace(/쾌찜(?=하|한|해|했)/gu,"괘씸")
         .replace(/하는지박령/gu,"하는 지박령")
+        .replace(/끈대(?=처럼|같은|같이)/gu,"꼰대")
         .replace(/^(마법사|성기사|용병|대공|마왕)([가-힣]{2,5})([.!])$/u,(all,role,rest,mark)=>
           /^(?:라고|였|인|이|가|는|를|들|의|님|에게|로|도|라|다|야)/u.test(rest)?all:role+" "+rest+mark)
         .replace(/속아낼(?=\s*수)/gu,"솎아낼")
@@ -103,6 +104,7 @@ const FerryDialogue=(()=>{
     if(cropped&&confidence>=.68&&/^[aeiou]{2,}…\s*[aeiou]{2,}h[.…!]*$/iu.test(value))return true;
     if(cropped&&/^(?:헉|꾹|흠|흥|헐|앗|악|헛|윽|읍|헴|츄|츕)[.·…!?]*$/u.test(value)&&confidence>=.85)return true;
     if(cropped&&confidence>=.94&&/^[가-힣][!?]$/u.test(value))return true;
+    if(cropped&&confidence>=.84&&/^…\s*(?:네|예|응)[.?!]?$/u.test(value))return true;
     if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
       (/[!?？！]/u.test(value)||cropped&&/\p{Script=Hangul}/u.test(value));
     // Lengthened cries can be the entire text of a speech balloon.

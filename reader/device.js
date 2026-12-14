@@ -144,6 +144,12 @@
     }
     const targetLetters=scriptLetters(value,target);
     if(targetLetters*2<value.match(/\p{L}/gu).length)return false;
+    if(target==="ru"&&job.community&&job.dialogue){
+      // An otherwise Cyrillic line can still contain an English word
+      // introduced by the model. Preserve names and brands in the source.
+      const latin=value.match(/\p{Script=Latin}{3,}/gu)||[];
+      if(latin.some(word=>!job.text.includes(word)&&!/^[A-Z]+$/u.test(word)))return false;
+    }
     if(job.from!=="ko")return true;
     if(job.dialogue&&droppedKoreanStutter(job.text,value))return false;
     const original=(job.text.match(/\p{Script=Hangul}/gu)||[]).length;
@@ -152,8 +158,6 @@
     if(job.community&&job.dialogue){
       // Recheck partially translated replies without retrying brands from the source.
       if(foreign)return false;
-      const latin=value.match(/\b[A-Za-z][a-z]{3,}\b/g)||[];
-      if(target==="ru"&&latin.some(word=>!job.text.includes(word)))return false;
       if(/지\s*마(?:라|세요|요)?[.!…]*$/u.test(job.text)){
         const command=value.split(/[?？]/u).at(-1)||value;
         const prohibits=target==="en"?/\b(?:no|never|not|don['’]t|stop|avoid|stay|keep|back|leave|quit|mustn['’]t)\b/iu:
@@ -171,7 +175,8 @@
     let batch=[],characters=0;
     for(const job of jobs){
       const size=ai?job.text.length:Array.from(job.text).length;
-      if(batch.length&&(batch.length===limit||characters+size>(community?320:ai?1900:6000))){
+      const budget=community?FerryHorde.maxCharacters(batch.length+1):ai?1900:6000;
+      if(batch.length&&(batch.length===limit||characters+size>budget)){
         yield batch;batch=[];characters=0;
       }
       batch.push(job);characters+=size;
@@ -186,7 +191,8 @@
     });
     const adjacent=rows=>(rows||[]).filter(row=>row.lang===from&&row.lettering===lettering).map(row=>row.text);
     const offset=lettering?ordered.findIndex(row=>row.lettering):0;
-    const start=offset+Math.floor((index-offset)/8)*8,end=start+8;
+    const windowSize=numbered?FerryHorde.maxLines:8;
+    const start=offset+Math.floor((index-offset)/windowSize)*windowSize,end=start+windowSize;
     const before=[...adjacent(neighbors?.before),...matching(ordered.slice(Math.max(0,start-(numbered?10:2)),start))].join("\n");
     const batch=matching(ordered.slice(start,end),true).join("\n");
     const after=[...matching(ordered.slice(end,end+2)),...adjacent(neighbors?.after)].join("\n");
@@ -207,6 +213,7 @@
   async function translate(page,to,override,progress,confirm,active,options={}){
     const quality=options.quality==="quick"?"quick":"best",deepL=options.engine==="cloud",fallbackOnly=options.engine==="portable";
     const community=options.engine==="horde",onlineOnly=community||options.engine==="ai";
+    const hordeMode=community&&["fast","team"].includes(options.hordeMode)?options.hordeMode:"standard";
     const ai=onlineOnly||options.engine==="device"&&options.contextAI===true;
     const aiName=community?"AI Horde":"Context AI";
     const cloud=deepL||ai,shared=deepL&&options.relay===true;
@@ -223,6 +230,7 @@
     const speech=new Set(doc.items.flatMap(item=>item.type==="image"?item.regions||[]:[]));
     const engines=new Set();
     const all=[title,...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
+    const reactions=[];
     const ordered=all.filter(rec=>{
       if(options.cloudVision&&contextAvailable&&speech.has(rec)&&rec.visionTarget===to&&rec.translated?.trim()&&rec.translationProvider){
         engines.add(rec.translationProvider);return false;
@@ -231,9 +239,10 @@
       delete rec.aiIssue;
       // Drawn sounds can sit between two halves of one sentence. Resolve
       // known effects before numbering the actual dialogue for translation.
-      if(speech.has(rec)&&rec.effect&&!rec.incomplete&&!rec.edited&&typeof FerryHorde!=="undefined"){
-        const sound=FerryHorde.soundEffect(rec.text,to,true);
+      if(speech.has(rec)&&!rec.incomplete&&!rec.edited&&typeof FerryHorde!=="undefined"){
+        const sound=FerryHorde.soundEffect(rec.text,to,!!rec.effect);
         if(sound){
+          if(community&&!rec.effect)reactions.push(rec.text);
           rec.translated=sound;
           rec.translationProvider="Translation memory";
           delete rec.translationIssue;
@@ -271,14 +280,15 @@
         e.from="";
       }
       const {text:nearby,position}=cloud?cloudContext(ordered,i,options.neighbors,ai?1600:3500,community):{text:""};
-      const context=community&&e.lettering?[options.chapter,nearby].filter(Boolean).join("\n"):nearby;
+      const context=community&&e.lettering?[options.chapter,
+        reactions.length?"Spoken reactions (reference only): "+reactions.slice(-6).join(" "):"",nearby].filter(Boolean).join("\n"):nearby;
       const group=JSON.stringify([e.from,context,e.lettering]);
       if(!groups.has(group))groups.set(group,[]);
       const refs=e.parts.map(text=>{
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v10",dialogue,e.from,to,context,position,text]):
+        const key=community?JSON.stringify(["pf29","horde-v11",hordeMode,dialogue,e.from,to,context,position,text]):
           cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,position,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
@@ -322,25 +332,35 @@
           try{
             // Retry missing keys in smaller sets. Limit the final pass to
             // isolated failures instead of fanning out a failed whole batch.
-            for(const limit of [8,3,1]){
+            for(const limit of [FerryHorde.maxLines,3,1]){
               const missing=pendingJobs();
               if(!missing.length||limit===1&&missing.length>3)break;
-              const revision=limit<8;
+              const revision=limit<FerryHorde.maxLines;
               for(const batch of cloudBatches(missing,true,true,limit)){
                 check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);
                 const request={from,to,context,dialogue:batch[0].dialogue,texts:batch.map(j=>j.text),
-                  positions:batch.map(j=>j.position),revision,finalPass:limit===1};
+                  positions:batch.map(j=>j.position),mode:hordeMode,revision,finalPass:limit===1};
                 const result=await FerryHorde.translate(request,controller.signal,seconds=>
-                  progress("AI Horde is busy · retrying in "+seconds+"s",done,entries.length));
+                  progress("AI Horde is busy · retrying in "+seconds+"s",done,entries.length),
+                  ()=>progress("Checking the draft with a second model",done,entries.length));
                 check();
-                // A failed half can change where the sentence is divided on
-                // retry. Cache both halves together or retry both original slots.
-                for(const [start,count] of result.groups||[]){
-                  const complete=batch.slice(start,start+count).every((job,i)=>
-                    usable(translatedText(result.texts[start+i],job,to),job,to));
-                  if(!complete)result.texts.fill(null,start,start+count);
+                // Choose one complete version of a sentence. Mixing halves
+                // can move a name or a negation into the wrong balloon.
+                const sizes=new Map(result.groups);
+                let reviewed=0;
+                for(let start=0;start<batch.length;){
+                  const count=sizes.get(start)||1;
+                  const complete=values=>values&&batch.slice(start,start+count).every((job,i)=>
+                    usable(translatedText(values[start+i],job,to),job,to));
+                  if(complete(result.review)){
+                    result.texts.splice(start,count,...result.review.slice(start,start+count));
+                    reviewed+=count;
+                  }else if(!complete(result.texts))result.texts.fill(null,start,start+count);
+                  start+=count;
                 }
-                await accept(batch,result.texts,aiName,"key");
+                if(reviewed)engines.add("AI Horde review");
+                const save=hordeMode!=="team"||!request.dialogue||reviewed===batch.length;
+                await accept(batch,result.texts,aiName,save?"key":null);
               }
             }
           }finally{if(communityRequest===controller)communityRequest=null;}

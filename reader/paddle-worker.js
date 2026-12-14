@@ -200,9 +200,37 @@ function printBounds(data,width,height,x,y,w,h){
     i+=2;
     word=run[i+1]?.l;
   }
-  return {box:[left-margin,top-margin,right-left+2*margin,bottom-top+2*margin],pauses,trailing:word===undefined};
+  const leading=run.length>3&&run.slice(0,3).every(dot)&&!dot(run[3]);
+  // Keep the gaps between whole glyph groups. At the recognition size the
+  // spaces in a short line can collapse to one pixel and disappear.
+  const spans=[];
+  for(const p of run){
+    if(dot(p))continue;
+    const last=spans.at(-1);
+    if(last&&p.l-last.r<(bottom-top)*.25)last.r=p.r;
+    else spans.push({l:p.l,r:p.r});
+  }
+  return {box:[left-margin,top-margin,right-left+2*margin,bottom-top+2*margin],
+    spans:spans.map(p=>p.r-p.l),leading,pauses,trailing:word===undefined};
+}
+function restoreSpacing(text,print){
+  if(!print||print.spans.length<2||!/^[가-힣]{3,22}[,.!?…]*$/u.test(text))return text;
+  const count=text.match(/[가-힣]/gu).length;
+  if(print.spans.length===count)return text;
+  const pitch=print.spans.reduce((sum,w)=>sum+w,0)/count;
+  if(pitch<print.box[3]*.45||pitch>print.box[3]*.85)return text;
+  let at=0;
+  const words=[];
+  for(const w of print.spans){
+    const letters=Math.round(w/pitch);
+    if(!letters||Math.abs(w/pitch-letters)>.25)return text;
+    words.push(text.slice(at,at+letters));
+    at+=letters;
+  }
+  return at===count?words.join(" ")+text.slice(count):text;
 }
 function restorePauses(text,print){
+  if(print?.leading&&/^[.·…]*[가-힣]/u.test(text))text=text.replace(/^[.·…]*/u,"…");
   if(!print?.trailing||!/[가-힣][.·…]*$/u.test(text))return text;
   const syllables=text.replace(/[\s.·…]/gu,"");
   if(print.pauses.length<2||!/^[가-힣]+$/u.test(syllables)||
@@ -405,9 +433,18 @@ async function recognize(image,detail,allowGlow){
           reading=wider;
         }
       }
-      reading.text=restorePauses(reading.text,print);
+      // A dense two-syllable word can confuse final consonants. Accept a
+      // different reading only if both wider pitches agree.
+      if(print&&count===2&&w<=h*1.65&&reading.confidence<.86&&/^[가-힣]{2}$/u.test(reading.text)){
+        const wide=await readLine(x,y,w,h,1.7);
+        if(wide.confidence>=.85&&wide.confidence>reading.confidence&&wide.text!==reading.text&&/^[가-힣]{2}$/u.test(wide.text)){
+          const second=await readLine(x,y,w,h,1.9);
+          if(second.text===wide.text&&second.confidence>=.8)reading=wide;
+        }
+      }
+      reading.text=restorePauses(restoreSpacing(reading.text,print),print);
       let onPaper=false;
-      if(h>=width*.26&&h<=width*.42&&/[!?？！]/u.test(reading.text)){
+      if(h>=width*.22&&h<=width*.42&&/[!?？！.。…]/u.test(reading.text)){
         let white=0,samples=0;
         for(let j=Math.floor(y);j<y+h;j+=3)for(let i=Math.floor(x);i<x+w;i+=3){
           const pos=(j*width+i)*4;

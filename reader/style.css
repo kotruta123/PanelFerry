@@ -841,6 +841,13 @@ input::placeholder {
   flex:1;
   min-width:130px;
 }
+.horde-options {
+  max-width:100%;
+  min-width:0;
+}
+.pref .horde-options {flex:1 1 345px;}
+.horde-options .field {margin:14px 0 6px;font-weight:650;}
+.horde-options .small {margin:6px 0 0;}
 
 .pref p {
   font-size:13px;

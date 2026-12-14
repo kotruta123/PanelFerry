@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=44;
+  const recognitionVersion=45;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -54,6 +54,23 @@
     }
     return FerryPanels.missingLines(uncertain,boxes).length>0||regions.some(r=>r.incomplete)||
       spots.some(lines=>lines.length>1&&FerryPanels.missingLines(lines,boxes).length>0);
+  }
+
+  // On tinted art, hatch marks often form a row of isolated diagonal
+  // strokes. A real line of Hangul also has horizontal strokes. Keep
+  // scanning the crop either way, but only flag plausible missed speech.
+  function hasCrossbars(pixels,width,[x,y,w,h]){
+    const minimum=Math.max(3,Math.round(h*.33));
+    for(let row=y;row<y+h;row++){
+      let run=0;
+      for(let col=x;col<x+w;col++){
+        const i=(row*width+col)*4;
+        const luminance=(77*pixels[i]+150*pixels[i+1]+29*pixels[i+2])>>8;
+        run=luminance<132?run+1:0;
+        if(run>=minimum)return true;
+      }
+    }
+    return false;
   }
   function detect(text, hint) {
     const t=String(text || ""), h=base(hint);
@@ -341,7 +358,8 @@
         const flat=script==="ko"&&H<W*.58&&[W+1,2*W-2,(H-2)*W+1,(H-1)*W-2].every(i=>
           Math.min(pixels[i*4],pixels[i*4+1],pixels[i*4+2])>=232);
         const normalized=([a,b,w,hh])=>[a/W,(y+b*h/H)/height,w/W,hh*h/H/height];
-        const clearSpot=spot=>spot.clearMargin&&!(script==="ko"&&spot.soft&&spot.rect[2]<W*.14)&&
+        const clearSpot=spot=>spot.clearMargin&&!(script==="ko"&&spot.soft&&
+          (spot.rect[2]<W*.14||spot.rows===1&&!hasCrossbars(pixels,W,spot.lines[0])))&&
           !(spot.comic&&spot.soft&&spot.lines.every(([,,w,h])=>w<Math.max(3*h,W*.12)));
         for(const spot of prospects){
           // A partial tile at the panel edge may have a better reading in its overlap.
@@ -862,8 +880,8 @@
         bright=shade>180;
         if(Math.max(edge[j],edge[j+1],edge[j+2])<20)black++;
       }
-      // Outlined effects on dark art cross the cut in a few bright strokes.
-      const illustrated=highlights>=4&&paper<width*.24&&typeof FerryEffects!=="undefined";
+      // Outlined effects can cross dark art or the white margin above it.
+      const illustrated=highlights>=4&&typeof FerryEffects!=="undefined"&&(paper<width*.24||paddle&&black>width*.01);
       if(!nearEdge&&!illustrated&&Math.max(paper,black)<width*.24)return;
       fetchPanel(i+1);
       const other=await fetches.get(i+1);
@@ -872,8 +890,12 @@
       if(!nextHeight)return;
       const data=ctx.getImageData(0,0,width,depth*2).data;
       const crosses=(y,h)=>y<depth-3&&y+h>depth+3;
+      let joinedLines;
       if(illustrated){
-        const effects=await FerryEffects.detect(data,width,depth*2).catch(()=>[]);
+        if(paddle&&FerryEffects.crossesBrush(data,width,depth*2))joinedLines=await paddle.read(strip,detailed);
+        let effects=[];
+        if(joinedLines)effects=joinedLines.filter(r=>r.effect==="illustrated");
+        else if(paper<width*.24)effects=await FerryEffects.detect(data,width,depth*2).catch(()=>[]);
         check();
         for(const row of effects){
           if(!crosses(row.box[1]*depth*2,row.box[3]*depth*2))continue;
@@ -884,6 +906,7 @@
           const box=[left/width,1-upper/p.height,w/width,upper/p.height];
           const nextBox=[left/width,0,w/width,lower/nextHeight];
           const seam={height:h,upper,nextBox,nextHeight,width,strokes};
+          if(row.graphic?.kind==="brush")seam.inkOffset=[Math.round(row.box[0]*width)-left,Math.round(row.box[1]*depth*2)-top];
           if(p.regions.some(r=>FerryDialogue.coverage(r.box,box)>.15&&r.confidence>.85))continue;
           p.regions=p.regions.filter(r=>FerryDialogue.coverage(r.box,box)<.46);
           p.regions.push({...row,lang:"ko",paddle:true,cropped:true,box,ink:[box],seam});
@@ -896,7 +919,7 @@
       if(black>=width*.24)spots.push(...FerryPanels.spots(data,width,depth*2,true,true)
         .filter(s=>s.clearMargin&&s.lines.some(boundaryLine)));
       if(paddle&&(nearEdge||spots.length)){
-        const lines=await paddle.read(strip,detailed);check();
+        const lines=joinedLines||await paddle.read(strip,detailed);check();
         let placed=false;
         for(const row of FerryPaddle.regions(lines||[],width,depth*2)){
           if(row.confidence<.74||row.effect)continue;
