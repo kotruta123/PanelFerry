@@ -42,6 +42,8 @@ def find(root, label, *, button=False, prefix=False):
     def visible_box(node):
         box = bounds(node)
         if box and nav and label not in nav_labels:
+            if button and box[3] > nav[1]:
+                return None
             box = (*box[:3], min(box[3], nav[1]))
             if box[3] - box[1] < 12:
                 return None
@@ -61,6 +63,7 @@ def swipe(up=True):
 def locate(label, *, scroll=False, up=True, timeout=90, button=False, prefix=False):
     deadline = time.monotonic() + timeout
     steps = 0
+    root = None
     while time.monotonic() < deadline:
         try:
             root = hierarchy()
@@ -73,12 +76,24 @@ def locate(label, *, scroll=False, up=True, timeout=90, button=False, prefix=Fal
         except (subprocess.SubprocessError, ET.ParseError):
             pass
         time.sleep(0.5)
-    raise AssertionError(f"Android did not show {label!r}")
+    visible = [node.get("text") or node.get("content-desc") for node in root.iter("node")
+               if bounds(node) and (node.get("text") or node.get("content-desc"))] if root is not None else []
+    raise AssertionError(f"Android did not show {label!r}. Visible controls: {visible[:35]}")
 
 
 def tap(label, **options):
     x1, y1, x2, y2 = locate(label, **options)
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def open_russian_sample():
+    tap("Русский", scroll=True, button=True)
+    # WebView can move the language buttons as the chapter preview finishes layout.
+    # Retry only if the chooser is still on screen after the tap.
+    time.sleep(0.5)
+    if find(hierarchy(), "Choose and translate immediately"):
+        tap("Русский", scroll=True, button=True)
+    locate("Последний паром", prefix=True)
 
 
 def launch():
@@ -100,8 +115,7 @@ def smoke():
     locate("Translate a page")
     locate("New original chapters", scroll=True)
     tap("Try the sample chapter", scroll=True, up=False)
-    tap("Русский", scroll=True, button=True)
-    locate("Последний паром", prefix=True)
+    open_russian_sample()
     tap("Bookmark")
     tap("Shelf")
     tap("Bookmarks")
