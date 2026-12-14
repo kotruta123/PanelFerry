@@ -3,7 +3,14 @@ const FerryUI=(()=>{
   const key="ferry-interface-language";
   let locale="en";
   try{if(localStorage.getItem(key)==="ru")locale="ru";}catch{}
+  const accountLocale=/^#account-(ru|en)$/.exec(globalThis.location?.hash);
+  if(accountLocale)locale=accountLocale[1];
   const ru={
+    "Review sections": "Проверить фрагменты",
+    "Chapter context (optional)": "Контекст главы (необязательно)",
+    "Add names, relationships or the narrator’s perspective. The selected AI receives these notes for this chapter.": "Укажите имена, отношения героев или от чьего лица идёт рассказ. Выбранный ИИ получит эти заметки для перевода этой главы.",
+    "Translate this line again": "Перевести реплику заново",
+    "Check the suggestion before saving.": "Проверьте вариант перед сохранением.",
     "Checking the draft": "Проверка черновика",
     "All AI": "Все ИИ",
     "Use all AI?": "Использовать все ИИ?",
@@ -14,7 +21,15 @@ const FerryUI=(()=>{
     "Translated chapter": "Переведённая глава",
     "Finish translating the chapter before exporting.": "Дождитесь окончания перевода главы перед сохранением.",
     "Preparing your file…": "Подготавливаем файл…",
-    "Some lines remain in the original language.": "Некоторые реплики остались на языке оригинала.",
+    "Export format": "Формат файла",
+    "Illustrated chapter (PDF)": "Глава с рисунками (PDF)",
+    "Translated text (TXT)": "Текст перевода (TXT)",
+    "No translated text is ready. Review the chapter before exporting.": "Переведённого текста пока нет. Проверьте главу перед сохранением.",
+    "Some sections need review. The text file omits missing translations.": "Часть главы требует проверки. В файл войдут только переведённые фрагменты.",
+    "Some sections need review. Original lettering may remain in the PDF.": "Часть главы требует проверки. В PDF могут остаться надписи на языке оригинала.",
+    "Some original lettering remains in the PDF. The text file includes all available translations.": "В PDF остались надписи на языке оригинала. Все доступные переводы есть в текстовом файле.",
+    "No translated dialogue could be placed safely. The translations are available as text.": "Не удалось разместить перевод в кадрах. Его можно сохранить в текстовом файле.",
+    "Could not load all images. The translations are available as text.": "Не удалось загрузить все изображения. Перевод можно сохранить в текстовом файле.",
     "Download": "Скачать",
     "Share": "Поделиться",
     "Download the file to share it from this device.": "Скачайте файл, чтобы поделиться им на этом устройстве.",
@@ -68,8 +83,8 @@ const FerryUI=(()=>{
     "No recent releases could be loaded.": "Не удалось загрузить последние выпуски.",
     "Translate a page": "Перевести страницу",
     "Website or chapter link": "Ссылка на сайт или главу",
-    "Paste a website link": "Вставьте ссылку на сайт",
-    "Open page": "Открыть страницу",
+    "Paste a link": "Вставьте ссылку",
+    "Open page": "Открыть",
     "Import comic or images": "Импорт комикса или изображений",
     "Open Korean test chapter": "Открыть тестовую главу на корейском",
     "Open a site that allows browser imports, or bring your own images or CBZ.": "Откройте сайт, разрешающий импорт через браузер, или загрузите изображения либо архив CBZ.",
@@ -85,6 +100,12 @@ const FerryUI=(()=>{
     "Search titles or websites": "Поиск по названию или сайту",
     "Shelf filter": "Фильтр полки",
     "Recent": "Недавние",
+    "In progress": "Читаю",
+    "Reading progress": "Прочитано",
+    "Chapters you’ve started reading will appear here.": "Здесь появятся главы, которые вы начали читать.",
+    "Search chapters": "Поиск по главам",
+    "Chapter number or title": "Номер или название главы",
+    "No matching chapters in the loaded list.": "Среди загруженных глав совпадений нет.",
     "Bookmarks": "Закладки",
     "Offline": "Офлайн",
     "No titles match your search.": "Ничего не найдено.",
@@ -144,6 +165,7 @@ const FerryUI=(()=>{
     "Set a known language to focus recognition on lettering.": "Укажите язык, чтобы точнее распознавать текст.",
     "Detect automatically": "Определять автоматически",
     "Account": "Учётная запись",
+    "Privacy policy": "Политика конфиденциальности",
     "Offline translation packs": "Пакеты офлайн-перевода",
     "The reader prepares the models it needs on the first translation and reuses them. Larger expanded offline packs appear here after installation.": "При первом переводе приложение загружает нужные модели и сохраняет их. Здесь появятся установленные расширенные пакеты.",
     "Reading data": "Данные чтения",
@@ -210,6 +232,8 @@ const FerryUI=(()=>{
     "Change translation language": "Изменить язык перевода",
     "Fullscreen": "На весь экран",
     "Find in chapter": "Найти в главе",
+    "Find": "Поиск",
+    "More": "Ещё",
     "Prepare next": "Подготовить следующую",
     "Jump to panel": "К кадру",
     "Dialogue": "Реплики",
@@ -276,9 +300,7 @@ const FerryUI=(()=>{
     "Chapter preparation": "Подготовка главы",
     "Sections processed": "Обработано разделов",
     "Sign in and verify your email to use Context AI.": "Войдите и подтвердите почту для доступа к Context AI.",
-    "Use Context AI?": "Использовать Context AI?",
     "Cloudflare receives recognized text and nearby dialogue. If the daily allowance runs out, you can retry the remaining passages later.": "Cloudflare получит распознанный текст и соседние реплики. Если закончится дневной лимит, остальные фрагменты можно перевести позже.",
-    "Use Context AI": "Использовать Context AI",
     "Cancel": "Отмена",
     "The website layout could not be opened.": "Не удалось открыть страницу в оформлении сайта.",
     "Ready to read": "Можно читать",
@@ -333,9 +355,7 @@ const FerryUI=(()=>{
     "Signed in.": "Вы вошли в аккаунт.",
     "Correction saved for translation.": "Исправление сохранено для перевода.",
     "Sign in and verify your email to enable Context AI.": "Войдите и подтвердите почту, чтобы включить Context AI.",
-    "Enable Context AI?": "Включить Context AI?",
     "This option sends recognized text and nearby dialogue to Cloudflare for translation. On-device translation continues when the free quota is full.": "Распознанный текст и соседние реплики отправляются в Cloudflare. Когда бесплатный лимит исчерпан, перевод продолжается на устройстве.",
-    "Enable Context AI": "Включить Context AI",
     "Sign in and verify your email to use cloud image recognition.": "Войдите и подтвердите почту для облачного распознавания.",
     "Enable cloud image recognition?": "Включить облачное распознавание?",
     "When the local scan needs review, Panel Ferry can send JPEG crops of the affected panels, nearby recognized dialogue, and your selected language to Cloudflare.": "Если локальное распознавание требует проверки, Panel Ferry может отправить в Cloudflare фрагменты кадров в формате JPEG, соседние реплики и выбранный язык.",
@@ -569,6 +589,7 @@ const FerryUI=(()=>{
     if(text.endsWith(" ·"))return message(text.slice(0,-2))+" ·";
     if(text.includes(" · "))return text.split(" · ").map(message).join(" · ");
     if(text.includes(" → "))return text.split(" → ").map(label).join(" → ");
+    if(text.startsWith("Checked "))return text.replace(/^Checked /,"Проверено ");
     if(text.includes(". ")&&!text.includes("://")&&!text.startsWith("Jump to panel."))return text.split(". ").map((part,i,all)=>label(i<all.length-1?part+".":part)).join(" ");
     let match;
     if((match=/^Translate to (.+)$/.exec(text)))return "Перевести на "+label(match[1]).toLowerCase();
@@ -589,11 +610,11 @@ const FerryUI=(()=>{
       .replace(/^(Panel|Paragraph|Passage) (\d+)$/,(all,kind,n)=>label(kind)+" "+n)
       .replace(/^Jump to panel\. Panel (\d+) of (\d+)$/,"К кадру. Кадр $1 из $2")
       .replace(/^Mark unread: /,"Отметить непрочитанным — ").replace(/^Mark read: /,"Отметить прочитанным — ")
-      .replace(/^Checked /,"Проверено ").replace(/^retrying in (\d+)s$/,"повтор через $1 с")
+      .replace(/^retrying in (\d+)s$/,"повтор через $1 с")
       .replace(/^AI Horde is busy$/,"AI Horde занят").replace(/^(\d+) sources couldn’t refresh\. Saved chapter links are available\.$/,"Не обновлено источников — $1. Доступны сохранённые ссылки на главы.");
   }
   const original=new WeakMap();
-  const skip="script,style,svg,textarea,.art,.bodycopy,.release-meta [dir=auto],.find-hit span,.meta strong,.scan h2,.catalog-heading>div,.catalog-title strong,.catalog-title span:not(.catalog-badge),.catalog-chapter strong,.reader h1,.focus-top span,.resume-card p,.rowbtn strong,.next-card strong,p[lang],#uiLanguages button";
+  const skip="script,style,svg,textarea,.art,.bodycopy,.release-meta [dir=auto],.find-hit span,.meta strong,.scan h2,.catalog-heading>div,.catalog-title strong,.catalog-title span:not(.catalog-badge),.catalog-chapter strong,.reader h1,.focus-top span,.resume-card p,.rowbtn strong,.next-card strong,p[lang],#uiLanguages button,#targetLanguage option";
   const attributes=["aria-label","placeholder","title","alt"];
   function update(node){
     const value=node.nodeValue;
@@ -647,5 +668,5 @@ const FerryUI=(()=>{
   });
   apply();
   watcher.observe(document.body,{subtree:true,childList:true,characterData:true,attributeFilter:attributes});
-  return {get language(){return locale;},text:value=>locale==="ru"?message(value):value};
+  return {get language(){return locale;},text:(value,language=locale)=>language==="ru"?message(value):value};
 })();

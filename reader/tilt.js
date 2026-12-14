@@ -4,7 +4,7 @@ const FerryTilt=(()=>{
   const redInk=(r,g,b)=>r>174&&r-g>84&&r-b>72&&Math.abs(g-b)<54;
   const brownInk=(r,g,b)=>r>=90&&r<176&&g>=46&&g<123&&b<100&&r-g>=24&&r-g<=77&&g-b>=7;
   const RED=1,LABEL=2,SIGN=3;
-  function coloredRows(pixels,width,height){
+  function coloredRows(pixels,width,height,impactOnly=false){
     // Separate strong red ink from dark type on yellow or sepia caption paper.
     // An inexpensive survey avoids allocating a second mask for monochrome art.
     const warm=i=>pixels[i]>170&&pixels[i+1]>132&&pixels[i]-pixels[i+2]>44&&pixels[i+1]-pixels[i+2]>24;
@@ -14,12 +14,12 @@ const FerryTilt=(()=>{
       if(warm(i))paper++;
       if(red(i))crimson++;
     }
-    if(paper<width*.18&&crimson<width*.026)return [];
+    if((impactOnly||paper<width*.18)&&crimson<width*.026)return [];
     const mask=new Uint8Array(width*height);
     for(let n=0,i=0;n<mask.length;n++,i+=4){
       const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
       if(crimson>=width*.026&&red(i))mask[n]=RED;
-      else if(paper>=width*.18){
+      else if(!impactOnly&&paper>=width*.18){
         if(r<115&&g<110&&b<108&&Math.abs(r-g)<26)mask[n]=LABEL;
         else if(brownInk(r,g,b))mask[n]=SIGN;
       }
@@ -42,8 +42,8 @@ const FerryTilt=(()=>{
       }
       r++;b++;
       const w=r-l,h=b-t;
-      if(l<3||t<3||r>width-3||b>height-3||count<14||h<7||h>width*(kind===RED?.26:.08)||
-         w>h*4||count<w*h*.16)continue;
+      if(l<3||t<3||r>width-3||b>height-3||count<14||h<(impactOnly?3:7)||h>width*(kind===RED?.26:.08)||
+         w>h*(impactOnly?10:4)||count<w*h*(impactOnly?.10:.16))continue;
       if(kind!==RED){
         let samples=0;
         for(let x=l;x<r;x+=2){
@@ -54,6 +54,7 @@ const FerryTilt=(()=>{
       }
       glyphs.push({kind,l,t,r,b,w,h,count,x:(l+r)/2,y:(t+b)/2});
     }
+    if(impactOnly)return impactGroups(glyphs,width);
     // Cluster glyphs along candidate slopes, then fit each baseline to the
     // letters themselves. Short leading and trailing exclamations skew the fit.
     const proposals=[];
@@ -98,6 +99,91 @@ const FerryTilt=(()=>{
     return result;
   }
 
+  // An isolated Han sound can consist of a single connected glyph. Retain
+  // detached strokes and kana voicing marks before testing the dark rim.
+  function impactGroups(glyphs,width){
+    if(glyphs.length>240)return [];
+    const groups=[],gap=width*.038;
+    for(let {l,t,r,b,count} of glyphs){
+      let parts=1;
+      for(let i=groups.length-1;i>=0;i--){
+        const g=groups[i];
+        if(Math.max(g.l-r,l-g.r,g.t-b,t-g.b)>gap)continue;
+        l=Math.min(l,g.l);r=Math.max(r,g.r);t=Math.min(t,g.t);b=Math.max(b,g.b);
+        count+=g.count;parts+=g.parts;groups.splice(i,1);
+      }
+      groups.push({l,t,r,b,count,parts});
+    }
+    return groups.filter(({l,t,r,b,count})=>r-l>width*.035&&b-t>width*.035&&b-t<width*.32&&
+      r-l>(b-t)*.58&&r-l<(b-t)*3.2&&count>(r-l)*(b-t)*.1&&count<width*width*.05)
+      .map(({l,t,r,b,parts})=>({kind:RED,x:(l+r)/2,y:(t+b)/2,w:r-l,h:b-t,slope:0,parts,rect:[l,t,r,b]}));
+  }
+
+  // Compare normalized stroke maps at different rotations. Render the
+  // short vocabulary with platform fonts once, when colored CJK art occurs.
+  const impactFonts=new Map();
+  function strokeMap(points,angle){
+    const cos=Math.cos(angle),sin=Math.sin(angle);
+    let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+    for(const [x,y] of points){
+      const a=x*cos+y*sin,d=y*cos-x*sin;
+      l=Math.min(l,a);r=Math.max(r,a);t=Math.min(t,d);b=Math.max(b,d);
+    }
+    const w=r-l+1,h=b-t+1,grid=new Float32Array(256);
+    for(const [x,y] of points){
+      const col=Math.floor((x*cos+y*sin-l)*16/w),row=Math.floor((y*cos-x*sin-t)*16/h);
+      grid[16*row+col]+=256/points.length;
+    }
+    return {grid,aspect:w/h,h};
+  }
+  function referenceImpacts(language){
+    if(impactFonts.has(language))return impactFonts.get(language);
+    const jp=language==="ja";
+    const fonts=jp?'"Noto Sans CJK JP","Hiragino Sans","Yu Gothic",sans-serif':
+      '"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif';
+    const words=jp?["ドン","トン","バン","ガン","ボン","ドカ","ゴゴ"]:Array.from("咚砰啪轰轟嘭嗖咔咣哐");
+    const crop=document.createElement("canvas");
+    crop.width=192;crop.height=104;
+    const ctx=crop.getContext("2d",{willReadFrequently:true}),refs=[];
+    for(const style of ["bold","italic 900"]){
+      ctx.font=style+" 64px "+fonts;
+      ctx.textBaseline="middle";
+      for(const text of words){
+        ctx.clearRect(0,0,crop.width,crop.height);ctx.fillText(text,20,52);
+        const pixels=ctx.getImageData(0,0,crop.width,crop.height).data,points=[];
+        for(let i=0;i<pixels.length/4;i++)if(pixels[i*4+3]>127)points.push([i%crop.width,Math.floor(i/crop.width)]);
+        if(points.length)refs.push({text,...strokeMap(points,0)});
+      }
+    }
+    impactFonts.set(language,refs);
+    return refs;
+  }
+  function readImpact(data,width,row,language){
+    const [l,t,r,b]=row.rect,points=[];
+    for(let y=t;y<b;y++)for(let x=l;x<r;x++){
+      const i=4*(y*width+x);
+      if(redInk(data[i],data[i+1],data[i+2]))points.push([x,y]);
+    }
+    const refs=referenceImpacts(language),scores=new Map();
+    for(let n=-10;n<=10;n++){
+      const angle=n*.05,shape=strokeMap(points,angle);
+      for(const ref of refs){
+        // ド has two detached voicing strokes. Their small area can
+        // otherwise let ト win even when the rest of the line is clear.
+        if(ref.text==="ドン"&&row.parts<5||ref.text==="トン"&&row.parts!==3)continue;
+        if(Math.abs(shape.aspect/ref.aspect-1)>.20)continue;
+        let error=0;
+        for(let i=0;i<shape.grid.length;i++)error+=Math.abs(shape.grid[i]-ref.grid[i]);
+        const confidence=1-error/(2*shape.grid.length);
+        if(confidence>(scores.get(ref.text)?.confidence||0)){
+          scores.set(ref.text,{text:ref.text,confidence,slope:Math.tan(angle),depth:shape.h});
+        }
+      }
+    }
+    const [best,second]=[...scores.values()].sort((a,b)=>b.confidence-a.confidence);
+    if(best?.confidence>=.81&&(!second||best.confidence>second.confidence+.05))return best;
+  }
+
   function checkPrint(row,data,width){
     const {kind,x,y,h,slope,rect:[l,t,r,b]}=row;
     if(kind===LABEL)return 0;
@@ -138,10 +224,20 @@ const FerryTilt=(()=>{
 
   async function readPrint(canvas,data,language,read){
     const {width,height}=canvas,found=[];
-    for(const row of coloredRows(data,width,height).slice(0,14)){
+    const cjk=language==="ja"||language==="zh"||language==="zh-Hant";
+    for(const row of coloredRows(data,width,height,cjk).slice(0,14)){
       const {kind,x,y,w,h,rect:[l,t,r,b]}=row;
       const slope=checkPrint(row,data,width);
       if(slope===null)continue;
+      if(cjk){
+        const hit=readImpact(data,width,row,language);
+        if(hit){
+          const box=[l/width,t/height,w/width,h/height];
+          const graphic={print:kind,slope:hit.slope,center:.5,depth:hit.depth/h};
+          found.push({text:hit.text,confidence:hit.confidence,lang:language,box,ink:[box],cropped:true,graphic,effect:"tilted"});
+        }
+        continue;
+      }
       const angle=Math.atan(slope),length=w/Math.cos(angle);
       const scale=kind===SIGN?3:1;
       const crop=document.createElement("canvas");

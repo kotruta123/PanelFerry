@@ -1,6 +1,7 @@
 package studio.panelferry.reader;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Build;
 import android.os.Handler;
@@ -13,7 +14,10 @@ import android.widget.*;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import org.json.*;
 
 /** Trusted bundled reader and a separate, unprivileged browser for publisher pages. */
@@ -28,6 +32,7 @@ public final class ReaderActivity extends Activity {
     final Handler handler = new Handler();
     FrameLayout root;
     private boolean readerImmersive;
+    private boolean night;
     LinearLayout browserPane;
     WebView reader, browser;
     String capture, layoutScript, publisherCleaner, token, initialURL;
@@ -51,6 +56,7 @@ public final class ReaderActivity extends Activity {
     final ComicModels comicModels = new ComicModels(this);
     final AccountBridge accounts = new AccountBridge(this);
     final ChapterExport chapterExport = new ChapterExport(this);
+    final Assets assets = new Assets(this);
     private android.webkit.ValueCallback<android.net.Uri[]> files;
     private int fileRequest() { return 483; }
     @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
@@ -69,12 +75,15 @@ public final class ReaderActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        if (mode == Configuration.UI_MODE_NIGHT_YES) setTheme(android.R.style.Theme_Material_NoActionBar);
         chapterExport.restoreState(state);
         requestWindowFeature(1);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        getWindow().setStatusBarColor(0xfff7f5ed);getWindow().setNavigationBarColor(0xfff7f5ed);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
+        }
         root = new FrameLayout(this);
-        root.setBackgroundColor(0xfff7f5ed);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
                 if (readerImmersive) {
@@ -90,11 +99,12 @@ public final class ReaderActivity extends Activity {
             }
         });
         setContentView(root);
+        setReaderTheme(mode == Configuration.UI_MODE_NIGHT_YES);
         reader = makeBrowser();
         reader.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         browserAgent=reader.getSettings().getUserAgentString();
         reader.addJavascriptInterface(new Bridge(this), "PanelHost");
-        reader.setWebViewClient(new Assets(this));
+        reader.setWebViewClient(assets);
         reader.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView view,android.webkit.ValueCallback<android.net.Uri[]> callback,FileChooserParams params) {
                 if(view!=reader)return false;
@@ -120,6 +130,10 @@ public final class ReaderActivity extends Activity {
         super.onResume();
         translationWork.resume();
     }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) assets.clearArtwork();
+    }
     @Override protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -128,6 +142,34 @@ public final class ReaderActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         notifications.permissionResult(code);
+    }
+    int toolbarColor() {
+        return night ? 0xff1b1e25 : 0xffffffff;
+    }
+    android.content.Context toolbarContext() {
+        return new android.view.ContextThemeWrapper(this, night
+            ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+    }
+    private int barFlags() {
+        return night ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+    }
+    void setReaderTheme(boolean dark) {
+        if (isDestroyed()) return;
+        night = dark;
+        // Android 15+ draws both system bars over the root view's inset padding.
+        root.setBackgroundColor(toolbarColor());
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setStatusBarColor(toolbarColor());
+            getWindow().setNavigationBarColor(toolbarColor());
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = getWindow().getInsetsController();
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (bars != null) bars.setSystemBarsAppearance(dark ? 0 : light, light);
+        } else if (!readerImmersive) {
+            getWindow().getDecorView().setSystemUiVisibility(barFlags());
+        }
     }
     void setReaderImmersive(boolean enabled) {
         if (readerImmersive == enabled) return;
@@ -141,11 +183,10 @@ public final class ReaderActivity extends Activity {
                 } else bars.show(WindowInsets.Type.systemBars());
             }
         } else {
-            final int normal = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             final int hidden = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
-            getWindow().getDecorView().setSystemUiVisibility(enabled ? hidden : normal);
+            getWindow().getDecorView().setSystemUiVisibility(enabled ? hidden : barFlags());
         }
         root.requestApplyInsets();
     }
@@ -229,6 +270,7 @@ public final class ReaderActivity extends Activity {
     }
     void openPublisher(String url,String id,boolean behind,boolean blockAds) {
         closePublisher();
+        assets.clearArtwork();
         if (!behind) website.discardRetained();
         background=behind;
         sourceAds=blockAds;
@@ -237,17 +279,20 @@ public final class ReaderActivity extends Activity {
         if (!https(url)) { finishCapture(message("error", "Choose a public HTTPS website or image.")); return; }
         browserPane = new LinearLayout(this);
         browserPane.setOrientation(LinearLayout.VERTICAL);
-        browserPane.setBackgroundColor(0xffffffff);
+        browserPane.setBackgroundColor(toolbarColor());
+        android.content.Context toolbar = toolbarContext();
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(17);
-        Button cancel = new Button(this);
+        Button cancel = new Button(toolbar);
+        cancel.setAllCaps(false);
         cancel.setText(ui("Cancel", "Отмена"));
         cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { finishCapture(message("cancelled", true)); }});
-        TextView address = new TextView(this);
+        TextView address = new TextView(toolbar);
         address.setText(Uri.parse(url).getHost());
         address.setGravity(17);
         address.setSingleLine(true);
-        Button scan = new Button(this);
+        Button scan = new Button(toolbar);
+        scan.setAllCaps(false);
         scan.setText(ui("Read page", "Читать"));
         scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { startScan(++generation); }});
         bar.addView(cancel);
@@ -340,12 +385,14 @@ public final class ReaderActivity extends Activity {
         if (website.leaveFullscreen()) return;
         if (website.returnToReader()) return;
         if (browser != null && !background) { finishCapture(message("cancelled", true)); return; }
+        if (reader == null) return;
         reader.evaluateJavascript("window.ferryBack && window.ferryBack()", new ValueCallback<String>() {
             public void onReceiveValue(String v) { if (!"true".equals(v)) finish(); }
         });
     }
     @Override public void onDestroy() {
         translationWork.close();
+        assets.clearArtwork();
         website.close(null);
         website.discardRetained();
         comicModels.close();
@@ -389,6 +436,32 @@ final class Publisher extends PublisherSafeClient {
 
 final class Assets extends WebViewClient {
     final ReaderActivity activity;
+    private static final class Artwork {
+        final String type;
+        final byte[] data;
+        final long expires;
+
+        Artwork(String type, byte[] data, long expires) {
+            this.type = type;
+            this.data = data;
+            this.expires = expires;
+        }
+
+        WebResourceResponse response() {
+            return new WebResourceResponse(type, null, new ByteArrayInputStream(data));
+        }
+    }
+    private final HashMap<String, FutureTask<Artwork>> downloads = new HashMap<>();
+    private final int budget = (int)Math.min(16 * 1024 * 1024, Runtime.getRuntime().maxMemory() / 16);
+    private final android.util.LruCache<String, Artwork> recent = new android.util.LruCache<>(budget) {
+        @Override protected int sizeOf(String key, Artwork image) { return image.data.length; }
+    };
+
+    synchronized void clearArtwork() {
+        recent.evictAll();
+        downloads.clear();
+    }
+
     Assets(ReaderActivity a) { activity = a; }
     @Override public void onPageFinished(WebView w, String url) {
         activity.notifications.readerReady();
@@ -419,8 +492,58 @@ final class Assets extends WebViewClient {
     }
     WebResourceResponse image(String raw, String page) throws IOException {
         if (!ReaderActivity.https(raw) || !ReaderActivity.https(page)) throw new IOException();
+        // A visible image and the OCR pass can request the same panel at once.
+        // Share the transfer, with a separate response stream for each consumer.
+        String key = page + "\n" + raw;
+        FutureTask<Artwork> request;
+        synchronized (this) {
+            Artwork hit = recent.get(key);
+            if (hit != null && hit.expires > android.os.SystemClock.elapsedRealtime()) return hit.response();
+            request = downloads.computeIfAbsent(key, k -> new FutureTask<>(() -> download(raw, page)));
+        }
+        request.run();
+        Artwork result = null;
+        try {
+            result = request.get();
+            return result.response();
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new IOException(stopped);
+        } catch (ExecutionException unavailable) {
+            throw new IOException(unavailable.getCause());
+        } finally {
+            synchronized (this) {
+                // A source switch discards the old transfer even if it finishes later.
+                if (request.isDone() && downloads.remove(key, request) && result != null &&
+                        result.data.length > 0 && result.data.length <= budget &&
+                        result.expires > android.os.SystemClock.elapsedRealtime()) recent.put(key, result);
+            }
+        }
+    }
+    private static long reuseUntil(HttpURLConnection connection) {
+        long remaining = 60000;
+        String policy = connection.getHeaderField("Cache-Control");
+        if (policy != null) {
+            for (String part : policy.toLowerCase(Locale.ROOT).split(",")) {
+                String rule = part.trim();
+                if (rule.startsWith("no-store") || rule.startsWith("no-cache") || rule.startsWith("private")) return 0;
+                if (rule.startsWith("max-age")) {
+                    try {
+                        int seconds = Integer.parseInt(rule.substring(rule.indexOf('=') + 1).trim());
+                        long age = connection.getHeaderFieldInt("Age", 0);
+                        remaining = Math.min(remaining, (seconds - age) * 1000);
+                    } catch (NumberFormatException invalid) { return 0; }
+                }
+            }
+        }
+        long expires = connection.getExpiration();
+        if (expires > 0) remaining = Math.min(remaining, expires - System.currentTimeMillis());
+        return remaining > 0 ? android.os.SystemClock.elapsedRealtime() + remaining : 0;
+    }
+
+    private Artwork download(String raw, String page) throws IOException {
         URL source = new URL(page);
-        URL url = ReaderActivity.safeMediaUrl(raw);
+        URL url = new URL(raw);
         for (int hop=0; hop<5; hop++) {
             url = ReaderActivity.safeMediaUrl(url.toString());
             HttpURLConnection c = (HttpURLConnection)url.openConnection();
@@ -446,7 +569,7 @@ final class Assets extends WebViewClient {
                 byte[] data=ReaderActivity.bytes(c.getInputStream(),20*1024*1024);
                 String kind=c.getContentType();
                 if(kind==null) kind="application/octet-stream";
-                return new WebResourceResponse(kind.split(";")[0], null, new ByteArrayInputStream(data));
+                return new Artwork(kind.split(";")[0], data, kind.startsWith("image/") ? reuseUntil(c) : 0);
             } finally { c.disconnect(); }
         }
         throw new IOException();

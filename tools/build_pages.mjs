@@ -36,6 +36,52 @@ const page=(await fs.readFile(index,"utf8")).replace("img-src 'self' blob: data:
   .replace("</body>",'<script src="install.js"></script></body>');
 await fs.writeFile(index,page);
 await fs.writeFile(path.join(destination,"web-config.js"),"window.FERRY_WEB_CONFIG = Object.freeze("+JSON.stringify(config)+");\n");
+
+// Keep the Play Console URLs public and readable without an app install or a session.
+// The store copy uses only headings, paragraphs and bold control labels.
+function noticeText(value){
+  return value.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
+    .replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>");
+}
+for(const language of ["en","ru"]){
+  const ru=language==="ru";
+  const file=ru?"ru.html":"index.html";
+  const source=await fs.readFile(path.join(root,"store",ru?"PRIVACY.ru.md":"PRIVACY.md"),"utf8");
+  const documents=source.trim().replaceAll("\r","").split(/(?=^# )/m);
+  if(documents.length!==2)throw Error("Supply privacy and account deletion pages for "+language);
+  for(const [index,folder] of ["privacy","account-deletion"].entries()){
+    const [heading,...paragraphs]=documents[index].trim().split(/\n\n+/);
+    const title=noticeText(heading.slice(2));
+    const body=paragraphs.map(text=>text.startsWith("## ")
+      ? '<h2 class="section">'+noticeText(text.slice(3))+'</h2>'
+      : '<p>'+noticeText(text)+'</p>');
+    const settings=ru?"Открыть настройки аккаунта":"Open account settings";
+    const deletion=ru?"Как удалить аккаунт":"Delete your account";
+    const policy=ru?"Политика конфиденциальности":"Privacy policy";
+    if(folder==="account-deletion")body.splice(1,0,
+      '<a class="btn primary" href="../#account-'+language+'">'+settings+'</a>');
+    const related=folder==="privacy"
+      ? '<a href="../account-deletion/'+file+'">'+deletion+'</a>'
+      : '<a href="../privacy/'+file+'">'+policy+'</a>';
+    const contact=ru?"Вопросы о конфиденциальности":"Privacy questions";
+    const warning=ru?"Обращения публичны. Не указывайте личные данные.":"Questions are public. Keep personal details private.";
+    const output=path.join(destination,folder);
+    await fs.mkdir(output,{recursive:true});
+    await fs.writeFile(path.join(output,file),`<!doctype html>
+<html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title><link rel="icon" href="../assets/icon-192.png"><link rel="stylesheet" href="../style.css">
+<style>article p { margin: 14px 0 } .brand,.btn { text-decoration:none } .brand {color:inherit}</style></head>
+<body><header class="mast"><div class="mast-inner">
+<a class="brand" href="../"><img src="../assets/icon-192.png" alt="">Panel Ferry</a>
+${ru?'<a lang="en" href="index.html">English</a>':'<a lang="ru" href="ru.html">Русский</a>'}
+</div></header>
+<main><article class="single"><h1>${title}</h1>
+${body.join("\n")}
+<footer class="section">${related}
+<p><a href="https://github.com/kotruta123/PanelFerry/issues">${contact}</a> <span class="muted">${warning}</span></p>
+</footer></article></main></body></html>\n`);
+  }
+}
 const paths=(await fs.readdir(reader,{recursive:true,withFileTypes:true}))
   .filter(entry=>entry.isFile())
   .map(entry=>path.relative(reader,path.join(entry.parentPath||entry.path,entry.name)).replaceAll("\\","/"))

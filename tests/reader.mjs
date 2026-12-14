@@ -332,6 +332,14 @@ assert.equal(f.candidate(r,[r,{box:[.4,.12,.2,.1]}],800,1000),null);
 assert.equal(f.candidate({...r,confidence:.45},[r],800,1000),null);
 assert.equal(f.candidate({...r,box:[0,.1,.5,.3]},[],800,1000),null);
 assert.equal(f.candidate({...r,uncertainBox:true},[],800,1000),null,"Model-only boxes cannot repaint artwork.");
+const balloon={...r,paddle:true,box:[.08,.61,.27,.03]};
+const heartbeat={...r,text:"두근",paddle:true,effect:"illustrated",box:[.34,.637,.23,.145],
+  graphic:{kind:"chalk",width:800,corners:[73,0,0,0]}};
+assert.ok(f.candidate(balloon,[heartbeat],800,1000,.18),"A clear corner leaves the caption paintable.");
+assert.ok(f.candidate(heartbeat,[balloon],800,1000),"The same clear corner leaves the sound paintable.");
+heartbeat.graphic.corners[0]=14;
+assert.equal(f.candidate(balloon,[heartbeat],800,1000,.18),null,"Protect the sound's actual stroke and halo.");
+assert.equal(f.candidate(heartbeat,[balloon],800,1000),null);
 console.log("31 different inputs: two native batches on first read, zero additional calls on repeat. Translation memory separates languages, quality and cloud context.");
 console.log("Clean balloon eligibility passed for flat lettering, textured borders, overlapping regions, clipped boxes and uncertain OCR.");
 
@@ -357,6 +365,12 @@ const webContext=vm.createContext({
 webContext.window=webContext;
 for(const name of ["model-data","dialogue","horde","device"])
   vm.runInContext(fs.readFileSync(new URL(name+".js",root),"utf8"),webContext);
+const soundEffect=vm.runInContext("FerryHorde.soundEffect",webContext);
+assert.equal(soundEffect("안","en",true),undefined,"Ordinary words must not become split sound fragments.");
+assert.equal(soundEffect("안","en",true,heartbeat.graphic),"da!");
+assert.equal(soundEffect("두근","ru",true),"Тук");
+assert.equal(soundEffect("우웅","ru",true),"М-м-м");
+assert.equal(soundEffect("우웅","ru",true,{vibration:true}),"Вж-ж");
 await webContext.FerryDevice.prepareBrowser("ko","ru");
 webContext.navigator.userActivation.isActive=false;
 const webFallback=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[

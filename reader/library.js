@@ -2,7 +2,7 @@
 const FerryLibrary=(()=>{
   const cat=FerryCatalog;
   let root,hooks,tab="browse",provider="",query="",selected=null,edition,limit=40,unread=false,oldest=false;
-  let serial=0,refreshing=false,issue="",discovery=false;
+  let serial=0,refreshing=false,issue="",discovery=false,chapterQuery="";
   const esc=s=>String(s??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
   const action=(cmd,label,extra="",primary=false)=>'<button class="btn'+(primary?' primary':'')+'" data-lib="'+cmd+'" '+extra+'>'+esc(label)+'</button>';
   const within=()=>root?.querySelector(".catalog");
@@ -39,8 +39,10 @@ const FerryLibrary=(()=>{
   function displayChapters(){
     const area=root.querySelector("#catalogChapters");if(!area||!selected)return;
     const newly=new Set(cat.state.follows[selected.id]?.news||[]),all=edition?.rows||[];
-    const entries=(oldest?[...all].reverse():all).filter(r=>!unread||!cat.state.read[r.url]);
-    if(!entries.length)area.innerHTML='<p class="catalog-empty">'+esc(!edition?"Loading chapters…":refreshing?"Checking the publisher…":unread?"You’ve read these chapters.":"This publisher has no chapter links available here.")+'</p>';
+    const term=chapterQuery.trim().toLocaleLowerCase();
+    const entries=(oldest?[...all].reverse():all).filter(r=>
+      (!unread||!cat.state.read[r.url])&&(!term||[r.name,r.number].join(" ").toLocaleLowerCase().includes(term)));
+    if(!entries.length)area.innerHTML='<p class="catalog-empty">'+esc(!edition?"Loading chapters…":refreshing?"Checking the publisher…":term?"No matching chapters in the loaded list.":unread?"You’ve read these chapters.":"This publisher has no chapter links available here.")+'</p>';
     else area.innerHTML='<ol class="catalog-chapters">'+entries.slice(0,limit).map(r=>{
       const key=all.indexOf(r),read=!!cat.state.read[r.url],metadata=[newly.has(r.url)?"New":read?"Read":"",date(r.date)].filter(Boolean).join(" · ");
       return '<li><button class="catalog-chapter" data-lib="chapter" data-key="'+key+'"><strong>'+esc(r.name)+'</strong>'+
@@ -50,12 +52,20 @@ const FerryLibrary=(()=>{
   }
   function detail(){
     const t=selected;
+    const active=document.activeElement;
+    const caret=active?.id==="catalogChapterSearch"?[active.selectionStart,active.selectionEnd]:null;
     root.innerHTML='<section class="catalog">'+action("back","← Library")+'<header class="catalog-heading"><div><p class="small muted">'+esc(cat.source(t).name)+'</p><h1>'+esc(t.title)+'</h1>'+
       (t.original?'<p class="muted">'+esc(t.original)+'</p>':"")+'</div>'+action("follow",cat.state.follows[t.id]?"Unfollow series":"Follow series",'aria-pressed="'+!!cat.state.follows[t.id]+'"',!cat.state.follows[t.id])+
-      '</header><div class="catalog-controls"><select id="catalogOrder" aria-label="Chapter order"><option value="new"'+(!oldest?" selected":"")+'>Latest first</option><option value="old"'+(oldest?" selected":"")+'>Oldest loaded first</option></select>'+
+      '</header><div class="catalog-controls"><input type="search" id="catalogChapterSearch" aria-label="Search chapters" placeholder="Chapter number or title" value="'+esc(chapterQuery)+'">'+
+      '<select id="catalogOrder" aria-label="Chapter order"><option value="new"'+(!oldest?" selected":"")+'>Latest first</option><option value="old"'+(oldest?" selected":"")+'>Oldest loaded first</option></select>'+
       action("unread",unread?"Unread only":"All chapters",'aria-pressed="'+unread+'"')+action("reload",refreshing?"Refreshing…":"Refresh",refreshing?"disabled":"")+action("publisher",t.source==="custom"?"Open feed":"Open publisher")+'</div>'+
       '<p class="small muted catalog-status" role="status">'+esc(issue||(!refreshing&&edition?.updated?"Checked "+date(edition.updated):""))+'</p><div id="catalogChapters"></div></section>';
     displayChapters();
+    if(caret){
+      const input=root.querySelector("#catalogChapterSearch");
+      input.focus({preventScroll:true});
+      input.setSelectionRange(...caret);
+    }
   }
   function render(){if(within())selected?detail():browse();}
   async function loadChapter(older=false,manual=false){
@@ -91,14 +101,14 @@ const FerryLibrary=(()=>{
     const key=b.dataset.key,cmd=b.dataset.lib;
     if(cmd==="back")return back();
     if(cmd==="tab")return chooseTab(key);
-    if(cmd==="title"){serial++;selected=byId(key);if(!selected)return;limit=40;oldest=unread=false;edition=null;issue="";detail();window.scrollTo(0,0);await loadChapter();return;}
+    if(cmd==="title"){serial++;selected=byId(key);if(!selected)return;limit=40;oldest=unread=false;edition=null;issue=chapterQuery="";detail();window.scrollTo(0,0);await loadChapter();return;}
     if(cmd==="moreTiles"){const y=scrollY;limit+=40;if(selected)displayChapters();else fillList();window.scrollTo(0,y);return;}
     if(cmd==="check")return check(true);
     if(cmd==="add"){
       hooks.addFeed(async value=>{
         const t=await cat.addFeed(value),data=await cat.cached(t);
         if(!within())return;
-        serial++;tab="following";selected=t;edition=data;issue=query="";refreshing=oldest=unread=false;limit=40;
+        serial++;tab="following";selected=t;edition=data;issue=query=chapterQuery="";refreshing=oldest=unread=false;limit=40;
         detail();window.scrollTo(0,0);
       });
       return;
@@ -121,7 +131,10 @@ const FerryLibrary=(()=>{
   function show(el,events){
     if(root!==el){
       el.addEventListener("click",e=>{handle(e).catch(err=>hooks.toast(err.message));});
-      el.addEventListener("input",e=>{if(e.target.id==="catalogSearch"){query=e.target.value;limit=40;fillList();}});
+      el.addEventListener("input",e=>{
+        if(e.target.id==="catalogSearch"){query=e.target.value;limit=40;fillList();}
+        if(e.target.id==="catalogChapterSearch"){chapterQuery=e.target.value;limit=40;displayChapters();}
+      });
       el.addEventListener("change",e=>{
         if(e.target.id==="catalogProvider"){provider=e.target.value;limit=40;issue="";browse();}
         if(e.target.id==="catalogOrder"){oldest=e.target.value==="old";limit=40;displayChapters();}
@@ -153,5 +166,5 @@ const FerryLibrary=(()=>{
   }
   // The catalog checks each title's refresh time before making a network request.
   window.setInterval(foreground,3*60*1000);
-  return {show,context,back,foreground,update:render,updates:()=>chooseTab("updates")};
+  return {show,context,back,foreground,totalNews,update:render,updates:()=>chooseTab("updates")};
 })();

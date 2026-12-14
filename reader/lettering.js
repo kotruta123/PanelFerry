@@ -3,6 +3,17 @@ const FerryLettering=(()=>{
   const cache=new WeakMap(),painted=new WeakMap();
   const validBox=box=>Array.isArray(box)&&box.length===4&&box.every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&
     box[2]>0&&box[3]>0&&box[0]+box[2]<=1.000001&&box[1]+box[3]<=1.000001;
+  // White outlined sounds may share an empty corner with the detector box
+  // of a balloon. Protect the full erasure halo and the inset replacement.
+  function clearCorner(sound,box,width,height){
+    if(!sound.graphic?.corners||sound.seam||sound.graphic.width!==width)return false;
+    const [x,y,w,h]=sound.box,[l,t,a,b]=box;
+    const left=l+a-x,right=x+w-l,top=t+b-y,bottom=y+h-t;
+    const dx=Math.min(left,right),dy=Math.min(top,bottom);
+    if(dx>w*.06&&dy>h*.06)return false;
+    const corner=(left<right?0:1)+(top<bottom?0:2);
+    return dx*width+dy*height+Math.max(10,width*.024)<sound.graphic.corners[corner];
+  }
   function candidate(region,others,width,height,scale=1,extraWidth=0){
     if(!region||region.incomplete||region.uncertainBox||!Number.isFinite(region.confidence)||
       region.confidence<(region.cropped?.56:.73)||!region.text?.trim()||!(width>0&&height>0))return null;
@@ -26,6 +37,16 @@ const FerryLettering=(()=>{
       const [a,b,c,d]=r.box;
       if(box[0]>=a+c||box[0]+box[2]<=a||box[1]>=b+d||box[1]+box[3]<=b)continue;
       if(region.graphic?.print&&r.graphic?.print&&FerryTilt.separate(region,r,width,height))continue;
+      if(region.paddle&&!region.effect&&clearCorner(r,box,width,height))continue;
+      if(r.paddle&&!r.effect&&clearCorner(region,r.box,width,height))continue;
+      // The seam canvas includes transparent padding on both sides of the cut.
+      // Permit a tight repair to touch that padding, never the sound's strokes.
+      if(region.paddle&&!region.effect&&r.effect==="illustrated"&&r.seam?.strokes?.length){
+        const stride=Math.round(c*width),runs=r.seam.strokes;
+        const first=Math.floor(runs[0]/stride),last=Math.ceil(runs.at(-1)/stride);
+        if(r.continued===undefined&&(box[1]+box[3]-b)*height<=first||
+          r.continued!==undefined&&box[1]*height>=last-r.seam.upper+1)continue;
+      }
       // Repeated sloped sounds share empty corners. Each mask is rebuilt
       // from its own stroke seeds, and the lettering is centered inside it.
       if(region.graphic?.kind==="chalk"&&r.graphic?.kind==="chalk"&&region.text===r.text&&
@@ -495,15 +516,15 @@ const FerryLettering=(()=>{
       if(sampled.uneven||luminance(sampled.central)<184)return null;
       const {central,rows}=sampled;
       rows.fill(central);
-      if(bright)for(let y=0;y<h;y++){
+      if(bright||lightBalloon&&lines.length>1)for(let y=0;y<h;y++){
         const row=[];
         for(let x=Math.floor(w*.20);x<w*.80;x+=4){
           const color=sample(data,(y*w+x)*4);
           if(Math.min(...color)>=180)row.push(color);
         }
         if(row.length>w*.04){
-          const color=[0,1,2].map(c=>row.map(rgb=>rgb[c]).sort((a,b)=>a-b)[Math.floor(row.length*.8)]);
-          if(deviation(central,color)>18)rows[y]=color;
+          const color=[0,1,2].map(c=>row.map(rgb=>rgb[c]).sort((a,b)=>a-b)[Math.floor(row.length*(lightBalloon?.45:.8))]);
+          if(deviation(central,color)>(lightBalloon?4:18))rows[y]=color;
         }
       }
       sampled.uniform=true;
@@ -537,13 +558,24 @@ const FerryLettering=(()=>{
     const shadow=uniform&&!white&&!seam&&luminance(central)>245;
     mask.fill(shadow?radius*5:limit);
     for(const pos of ink)mask[pos]=0;
-    const inset=uniform?preserveRim(data,w,h,rows,white,mask,seam,lightBalloon&&lines,openTop,openBottom):0;
+    // Sloping rows share blank corners with the border. Follow connected
+    // art through those corners instead of treating the whole box as text.
+    const sloping=lightBalloon&&lines.length>1&&lines.some((line,i)=>
+      i&&lines[i-1][1]+lines[i-1][3]-line[1]>line[3]*.28);
+    const inset=uniform?preserveRim(data,w,h,rows,white,mask,seam,lightBalloon&&!sloping&&lines,openTop,openBottom):0;
     // If letters touch the outline, painting only the detached part would
     // leave source text underneath the translation. Try another margin.
     if(!seam&&inset){
       let attached=0;
       for(const pos of ink)if(mask[pos]===255)attached++;
-      if(attached>ink.length*.12)return null;
+      if(attached>ink.length*.12){
+        if(!sloping||attached>ink.length*.6)return null;
+        // Every baseline must still contain detached letters.
+        for(const [x,y,a,b] of lines){
+          const free=ink.filter(i=>mask[i]!==255&&i%w>=x&&i%w<x+a&&i/w>=y&&i/w<y+b);
+          if(free.length<a*b*.025)return null;
+        }
+      }
     }
     spread(mask,w);
     // Where both sides agree, preserve horizontal rules and abrupt changes in shade.
@@ -786,7 +818,8 @@ const FerryLettering=(()=>{
         (region.outlined&&printedLayer(pixels,w,h,[outlineBox],{checkOutline:true,onPaper:true}))||
         (pale&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||
         (region.paddle&&printedLayer(pixels,w,h,lines,{checkOutline:true,glowing:region.glowing,...edges}))||
-        (accent&&lines.length>1&&printedLayer(pixels,w,h,refined,{lightBalloon:true,...edges}))||
+        (captions&&lines.length>1&&(accent||paper*step>w*h*.28)&&
+          printedLayer(pixels,w,h,accent?refined:lines,{lightBalloon:true,...edges}))||
         (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||repair(pixels,w,h,lines);
       // Short printed reactions can use headline type even without an
       // exclamation point. Preserve that emphasis on verified uniform paper.

@@ -33,6 +33,10 @@ const FerryDialogue=(()=>{
       // Check similar-looking syllables only where the following inflection
       // or the preceding expression rules out the alternate reading.
       result=result.replace(/꽃아(?=왔|와서|오[는며던])/gu,"쫓아")
+        .replace(/([이그저]거)\s*원데(?=[?？])/gu,"$1 뭔데")
+        .replace(/쭈[-ㅡ~]+ㄱ(?=\s|$)/gu,"쭉")
+        .replace(/^(?:폼|쫌|좀)따\s*봐([.!~…]*)$/u,"좀 이따 봐$1")
+        .replace(/(연애|공부|얘기|이야기)르르(?=[…!?.]|$)/gu,"$1를")
         .replace(/쾌찜(?=하|한|해|했)/gu,"괘씸")
         .replace(/하는지박령/gu,"하는 지박령")
         .replace(/끈대(?=처럼|같은|같이)/gu,"꼰대")
@@ -116,11 +120,14 @@ const FerryDialogue=(()=>{
     if(cropped&&confidence>=.86&&/^(?:그|으|어|저|아|음|뭐|왜)[.…]{1,6}$/u.test(value))return true;
     if(cropped&&confidence>=.91&&/^[何誰私俺僕君你我他她好是没无行来走不嗯啊えあおうん][!?！？…。]+$/u.test(value))return true;
     if(cropped&&confidence>=.94&&/^[가-힣][!?]$/u.test(value))return true;
+    if(cropped&&confidence>=.86&&/^[ㅇㅎ][?？!]$/u.test(value))return true;
     if(cropped&&confidence>=.84&&/^…\s*(?:네|예|응)[.?!]?$/u.test(value))return true;
     if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
       (/[!?？！]/u.test(value)||cropped&&/\p{Script=Hangul}/u.test(value));
     // Lengthened cries can be the entire text of a speech balloon.
     if(cropped&&confidence>=.9&&/^[가-힣][~～…]*([가-힣])\1{2,11}[!?.~～…]+$/u.test(value))return true;
+    // Repeated short replies are real dialogue even with just two distinct syllables.
+    if(cropped&&confidence>=.86&&/^([가-힣]{2})[,.!?\s…]*(?:\1[,.!?\s…]*){1,7}$/u.test(value))return true;
     if(/(\p{L})\1{5}/iu.test(value))return false;
     const words=value.match(/[\p{L}\p{N}]+/gu)||[];
     const unique=new Set(letters.map(x=>x.toLowerCase())).size;
@@ -330,7 +337,8 @@ const FerryDialogue=(()=>{
 
   function visible(region){
     return !!region&&!!normalize(region.text)&&(region.edited||
-      region.effect==="illustrated"&&region.confidence>=.75||sensible(region.text,region.confidence,!!region.cropped));
+      region.effect==="illustrated"&&region.confidence>=.75||
+      region.effect==="tilted"&&region.graphic?.print&&region.confidence>=.81||sensible(region.text,region.confidence,!!region.cropped));
   }
   return {coverage,normalize,clean,sensible,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion};
 })();

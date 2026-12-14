@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=46;
+  const recognitionVersion=47;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -687,7 +687,7 @@
         }
         // A dialogue-only sheet excludes sound effects and colored signs.
         // Deskew promising lines from the same pixels before releasing the tile.
-        if(!vertical&&["en","es","und",""].includes(language)&&typeof FerryTilt!=="undefined"){
+        if(!vertical&&["en","es","ja","zh","zh-Hant","und",""].includes(language)&&typeof FerryTilt!=="undefined"){
           const printed=await FerryTilt.readPrint(canvas,pixels,language,async(crop,mode)=>{
             const engine=await workerFor(language,false,detailed);check();
             const answer=await timed(engine.recognize(crop,{tessedit_pageseg_mode:mode},{text:true}),12000,
@@ -928,7 +928,8 @@
         if(Math.max(edge[j],edge[j+1],edge[j+2])<20)black++;
       }
       // Outlined effects can cross dark art or the white margin above it.
-      const illustrated=highlights>=4&&typeof FerryEffects!=="undefined"&&(paper<width*.24||paddle&&black>width*.01);
+      const rimmed=paddle&&highlights>=3&&paper>width*.03&&black>0;
+      const illustrated=typeof FerryEffects!=="undefined"&&(highlights>=4&&paper<width*.24||rimmed);
       if(!nearEdge&&!illustrated&&Math.max(paper,black)<width*.24)return;
       fetchPanel(i+1);
       const other=await fetches.get(i+1);
@@ -942,7 +943,7 @@
         if(paddle&&FerryEffects.crossesBrush(data,width,depth*2))joinedLines=await paddle.read(strip,detailed);
         let effects=[];
         if(joinedLines)effects=joinedLines.filter(r=>r.effect==="illustrated");
-        else if(paper<width*.24)effects=await FerryEffects.detect(data,width,depth*2).catch(()=>[]);
+        else effects=await FerryEffects.detect(data,width,depth*2).catch(()=>[]);
         check();
         for(const row of effects){
           if(!crosses(row.box[1]*depth*2,row.box[3]*depth*2))continue;
@@ -1132,6 +1133,16 @@
           }
           check();
           const {width,height,regions,ocrReview,promotion,promotionTop}=p;
+          // A detailed rescan can move a box by a few pixels. Reuse accepted
+          // replies only for the same source image, text and location.
+          if(original.detailedRetry&&digest&&original.digest===digest){
+            for(const line of regions){
+              if(line.incomplete||!line.box)continue;
+              const prior=original.regions?.find(r=>r.text===line.text&&r.lang===line.lang&&r.box&&
+                r.translated&&!r.edited&&!r.translationIssue&&FerryDialogue.coverage(r.box,line.box)>.8);
+              if(prior)Object.assign(line,{translated:prior.translated,translationProvider:prior.translationProvider});
+            }
+          }
           Object.assign(original,{width,height,regions,ocrReview,promotion,promotionTop,digest,ocr:"ready"});
           delete original.ocrIssue;
           if(retainedBlob)hooks.blob?.(i,retainedBlob);

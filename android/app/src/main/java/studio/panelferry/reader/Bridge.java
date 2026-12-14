@@ -26,6 +26,9 @@ public final class Bridge {
     @JavascriptInterface public void language(String locale) {
         activity.runOnUiThread(() -> activity.russianUI = "ru".equals(locale));
     }
+    @JavascriptInterface public void theme(String theme) {
+        activity.runOnUiThread(() -> activity.setReaderTheme("night".equals(theme)));
+    }
     @JavascriptInterface public void open(final String url, final String id, final boolean blockAds) {
         activity.runOnUiThread(() -> activity.openPublisher(url, id, false, blockAds));
     }

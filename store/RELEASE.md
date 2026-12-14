@@ -1,12 +1,12 @@
 # Store submission
 
-Panel Ferry 2.11.15 (build 38) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.11.16 (build 39) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
 1. Open the existing app record for `studio.panelferry.reader`, or create one if the app has never been enrolled. Configure Play App Signing and upload an AAB signed with the authorized upload key to the internal testing track. Keep the private PKCS12 upload key for later releases.
 2. Verify an APK update over 2.4, a Play test install from the AAB, an English webpage translated to Russian, actual Korean and Japanese illustrated chapters, and interrupted translation. Check storage and battery behavior on a lower-end phone. Verify a live Firebase account, sync on a second phone, and in-app account removal.
-3. Provide a public privacy notice and a webpage where readers can request cloud account deletion. Enter the deletion URL and your Data safety answers in Play Console. Supply a support address, content rating and permitted screenshots captured on the target devices. Review publisher catalog terms and content access before commercial distribution.
+3. Check the [privacy notice](https://kotruta123.github.io/PanelFerry/privacy/) and [account deletion page](https://kotruta123.github.io/PanelFerry/account-deletion/). Enter their URLs and Data safety answers in Play Console. Supply a support address, content rating and permitted screenshots captured on the target devices. Declare the dataSync foreground service with a demonstration of a reader starting and stopping a background translation. Review publisher catalog terms and content access before commercial distribution.
 4. Increment the version code for future releases. Keep the app signing and upload identities recorded separately once Play App Signing is active.
 
 [Google Play User Data policy](https://support.google.com/googleplay/android-developer/answer/10144311)  
@@ -25,6 +25,14 @@ Panel Ferry 2.11.15 (build 38) is a free testing build. GitHub Actions prepares 
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.11.16 release notes
+
+- Review missed lines and jump straight to the affected panels. Keep completed translations when retrying individual failures.
+- Recover large lettering, repeated replies, Korean shorthand and more hand-drawn effects. Use chapter history for Context AI and AI Horde.
+- Switch to Context AI directly in translation settings. Cloud image recognition has its own opt-in.
+- Find chapters in a series, open followed updates from the header and filter the shelf to reading in progress.
+- Check Android release warnings, package alignment and bundled reader files before publishing test builds.
 
 ## 2.11.15 release notes
 

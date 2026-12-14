@@ -58,7 +58,7 @@ def swipe(up=True):
     adb("shell", "input", "swipe", str(width // 2), str(start), str(width // 2), str(end), "360")
 
 
-def locate(label, *, scroll=False, timeout=90, button=False, prefix=False):
+def locate(label, *, scroll=False, up=True, timeout=90, button=False, prefix=False):
     deadline = time.monotonic() + timeout
     steps = 0
     while time.monotonic() < deadline:
@@ -68,7 +68,7 @@ def locate(label, *, scroll=False, timeout=90, button=False, prefix=False):
             if box:
                 return box
             if scroll and steps < 10:
-                swipe()
+                swipe(up)
                 steps += 1
         except (subprocess.SubprocessError, ET.ParseError):
             pass
@@ -99,7 +99,7 @@ def smoke():
     launch()
     locate("Translate a page")
     locate("New original chapters", scroll=True)
-    tap("Try the sample chapter", scroll=True)
+    tap("Try the sample chapter", scroll=True, up=False)
     tap("Русский", scroll=True, button=True)
     locate("Последний паром", prefix=True)
     tap("Bookmark")

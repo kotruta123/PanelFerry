@@ -50,11 +50,30 @@ try{
   chromium=await openChromium(url);
   ({call,evaluate,until}=chromium);
   await until('!!document.querySelector("[data-do=sample]")');
+  // Use the ordinary local-file path for the illustrated sample, including
+  // its IndexedDB lookup and lazy object URL when the panel comes into view.
+  await evaluate(`(async()=>{
+    const panel=FERRY_SAMPLE.items[1];
+    const bytes=await (await fetch(panel.src)).blob();
+    const chapter=await FerryImports.importFiles([new File([bytes],"chapter.webp")]);
+    panel.localImage=chapter.items[0].localImage;
+    panel.src="";
+  })()`);
   await evaluate('document.querySelector("[data-do=sample]").click()');
   await until('!!document.querySelector("[data-do=target]")');
   await evaluate('document.querySelector("[data-do=target][data-val=en]").click()');
   await until('!!document.querySelector(".reader-top [data-do=fullscreen]")');
   await until('document.querySelector(".reading-content .art > img")?.naturalWidth > 0');
+  const imageURL=await evaluate('document.querySelector(".reading-content .art > img").src');
+  assert.match(imageURL,/^blob:/);
+  for(const mode of ["original","compare","translated"]){
+    await evaluate(`document.querySelector('.reader-top [data-do=mode][data-val=${mode}]').click()`);
+    await until(`(()=>{
+      const images=[...document.querySelectorAll(".reading-content .art > img")];
+      return images.length===${mode==="compare"?2:1}&&images.every(image=>
+        image.naturalWidth===1200&&image.src===${JSON.stringify(imageURL)});
+    })()`);
+  }
   await evaluate(`(()=>{
     const chapter=document.querySelector(".reading-content"),art=chapter.querySelector(".comic-strip");
     for(let i=3;i<5;i++){
@@ -103,6 +122,9 @@ try{
   await until(visible);
   await press("KeyF","f",70);
   await until('!document.documentElement.hasAttribute("data-reader-fullscreen")');
+  await evaluate("document.querySelector('.reader-top [data-do=home]').click()");
+  assert.equal(await evaluate(`fetch(${JSON.stringify(imageURL)}).then(()=>true,()=>false)`),false,
+    "Leaving the chapter must release the imported panel URL.");
   console.log("Fullscreen passed with the sample chapter on Chromium, including native browser fullscreen, control auto-hide, panel picker, keyboard, mobile edge-to-edge and center-tap reveal in fallback mode.");
 }finally{
   await chromium?.close();

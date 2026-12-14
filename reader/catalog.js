@@ -2,7 +2,12 @@
 const FerryCatalog=(()=>{
   const store="FerryCatalog22",providers=new Map(FerrySources.providers.map(p=>[p.id,p])),starts=new Map(FerrySources.titles.map(t=>[t.id,t])),hot=new Map(),requests=new Map();
   function load(){try{return JSON.parse(localStorage.getItem(store)||"{}");}catch{return {};}}
-  const state={titles:{},follows:{},read:{},links:{},...load()};function save(){try{localStorage.setItem(store,JSON.stringify(state));}catch{}}
+  const state={titles:{},follows:{},read:{},links:{},...load()};
+  let onNewChapters,onStateChange;
+  function save(){
+    try{localStorage.setItem(store,JSON.stringify(state));}catch{}
+    onStateChange?.();
+  }
   const name=v=>String(v||"").replace(/\s+/g," ").trim().slice(0,240);
   function address(raw,base){
     if(!raw||!String(raw).trim())return "";try{const u=new URL(raw,base);if(u.protocol!=="https:"||u.username||u.password)return "";u.hash="";return u.href;}catch{return "";}
@@ -184,8 +189,7 @@ const FerryCatalog=(()=>{
   }
   function starter(t){return {rows:t.seed?[t.seed]:[],more:"",updated:0};}
   async function cached(t){if(hot.has(t.id))return hot.get(t.id);const d=(await FerryData.read("session",["catalog:"+t.id]))[0]||starter(t);hot.set(t.id,d);return d;}
-  let onNewChapters;
-  function onUpdate(callback){onNewChapters=callback;}
+  function onUpdate(callback,changed){onNewChapters=callback;onStateChange=changed;}
   function baseline(rows){
     return {head:rows.slice(0,120).map(r=>r.url),date:rows[0]?.date||"",number:rows[0]?.number};
   }

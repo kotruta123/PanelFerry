@@ -83,13 +83,14 @@ const FerryPaddle=(()=>{
     const lettering=rows.filter(r=>r.effect&&!rows.some(line=>!line.effect&&line.confidence>=.8&&
       line.box[2]>r.box[2]*1.6&&line.text.replace(/\s/gu,"").length>=r.text.length+2&&
       FerryDialogue.coverage(line.box,r.box)>.8));
-    for(const row of rows){
+    for(let row of rows){
       if(row.effect||lettering.some(word=>FerryDialogue.coverage(word.box,row.box)>.4))continue;
       const [x,y,w,h]=row.box;
       // Tiny lettering under a publisher mark can otherwise block the
       // adjacent speech and keep a successful scan in the retry queue.
       if(h*height<width*.055&&w<.17&&(
-        /^뉴(?:엑|엑스|토|툰)[가-힣]{0,3}$/u.test(row.text)||
+        /^뉴(?:엑|액스|토|툰)[가-힣]{0,3}$/u.test(row.text)||
+        h*height<width*.03&&/^(?:엑)?스[트툰]$/u.test(row.text)||
         rows.some(other=>/^(?:TOON|TO|ERON)$/iu.test(other.text)&&
           Math.abs(other.box[0]+other.box[2]/2-x-w/2)<.09&&y>other.box[1]&&y-other.box[1]<h*2.2)))continue;
       if(!row.text&&w>.35&&rows.some(other=>other.outlined&&FerryDialogue.coverage(row.box,other.box)>.3))rescan=true;
@@ -106,7 +107,14 @@ const FerryPaddle=(()=>{
         }
         continue;
       }
-      const letters=row.text.match(/[가-힣]/gu)?.length||0;
+      // The Korean consonant ㅇ is indistinguishable from an O in many fonts.
+      // Require a large printed question and a Korean panel for this reading.
+      if(/^[O0ㅇ][?？]$/u.test(row.text)&&row.confidence>=.93&&row.onPaper&&
+        h*height>=width*.075&&rows.some(r=>r.confidence>=.85&&/[가-힣]{2}/u.test(r.text))){
+        row={...row,text:"ㅇ?"};
+      }
+      const shorthand=row.confidence>=.86&&/^(?:ㅇ\?|ㅅㅂ|ㄷㄷ|ㅋㅋ|ㅎㅎ|ㄴㄴ|ㅇㅇ)$/u.test(row.text);
+      const letters=shorthand?1:row.text.match(/[가-힣]/gu)?.length||0;
       // Vertical speed lines often decode as a row of identical strokes.
       // Retain genuine stammers with punctuation or a confident reading.
       if(!row.outlined&&row.confidence<.74&&/^[이일영]?[이]{2,}$/u.test(row.text)&&h*height<width*.07)continue;
@@ -181,8 +189,12 @@ const FerryPaddle=(()=>{
       }
     }
     for(const r of result)r.paddle=true;
-    result.review=uncertain.length>0;
-    if(result.review)result.uncertain=uncertain;
+    // A weak duplicate in the middle of a confirmed line is already covered.
+    const uncovered=uncertain.filter(box=>!result.some(r=>r.ink.some(line=>FerryDialogue.coverage(box,line)>.65))&&
+      !accepted.some(r=>r.confidence>=.9&&FerryDialogue.coverage(box,r.box)>.94&&
+        result.some(other=>other.text.includes(r.text.replace(/[,.!?…]$/u,""))&&FerryDialogue.coverage(other.box,r.box)>.7)));
+    result.review=uncovered.length>0;
+    if(result.review)result.uncertain=uncovered;
     result.rescan=rescan;
     return result;
   }

@@ -37,7 +37,7 @@ const readerHtml=fs.readFileSync(new URL("../reader/index.html",import.meta.url)
 checkFirebasePolicy(readerHtml,"Shared reader");
 const buildRoot=fs.mkdtempSync(path.join(tmpdir(),"panel-ferry-pages-"));
 try{
-  for(const folder of ["reader","web"]){
+  for(const folder of ["reader","web","store"]){
     fs.cpSync(new URL(`../${folder}/`,import.meta.url),path.join(buildRoot,folder),{recursive:true});
   }
   fs.mkdirSync(path.join(buildRoot,"tools"));
@@ -49,6 +49,16 @@ try{
     "Pages must allow fetches to CORS-enabled HTTPS sources.");
   assert.ok(policySources(builtHtml,"img-src").includes("https:"),
     "Pages must allow rendering direct HTTPS images.");
+  for(const [language,file] of [["en","index.html"],["ru","ru.html"]]){
+    const page=folder=>fs.readFileSync(path.join(buildRoot,"outputs","pages",folder,file),"utf8");
+    const privacy=page("privacy"),deletion=page("account-deletion");
+    assert.ok(privacy.includes('href="../account-deletion/'+file+'"')&&privacy.includes("AI Horde"));
+    assert.ok(deletion.includes('href="../#account-'+language+'"')&&deletion.includes("Firebase"));
+    for(const text of [privacy,deletion]){
+      assert.ok(text.includes('<html lang="'+language+'">')&&text.includes("Panel Ferry"));
+      assert.doesNotMatch(text,/\*\*|<script/);
+    }
+  }
 }finally{
   fs.rmSync(buildRoot,{recursive:true,force:true,maxRetries:5});
 }

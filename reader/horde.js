@@ -8,6 +8,7 @@ const FerryHorde=(()=>{
   let candidates=[],basicUntil=0;
   const slowUntil=new Map();
   const responsive=card=>card&&!(slowUntil.get(card.id)>Date.now());
+  const crowded=card=>(card.x_horde?.queued||0)>1024*(card.x_horde?.workers||1);
   async function request(path,signal,payload){
     const headers={"X-Title":"Panel Ferry"};
     if(payload)headers["Content-Type"]="application/json";
@@ -63,13 +64,22 @@ const FerryHorde=(()=>{
   // bubbles when the combined source is short enough for a 512-token reply.
   const maxLines=12;
   const maxCharacters=lines=>lines>8?260:320;
-  function parse(content,texts){
+  function parse(content,texts,positions){
     if(typeof content!=="string"||content.length>12000)return [];
     let result;
     try{result=JSON.parse(content.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,""));}
     catch{return [];}
-    if(!result||typeof result!=="object"||texts.length>maxLines||
-      Object.keys(result).some(k=>!/^(0|[1-9]\d*)$/.test(k)||Number(k)>=texts.length))return [];
+    if(!result||typeof result!=="object"||texts.length>maxLines)return [];
+    // Some workers number answers by their scene positions. After joining
+    // two bubbles the keys may be 0, 2, 3 instead of 0, 1, 2. Accept this
+    // only when the entire key set matches exactly, including single retries.
+    const keys=Object.keys(result);
+    if(keys.some(k=>!/^(0|[1-9]\d*)$/.test(k)||Number(k)>=texts.length)){
+      if(Array.isArray(result)||positions?.length!==texts.length||keys.length!==texts.length||
+         positions.some((position,i)=>!Number.isInteger(position)||position<0||i>0&&position<=positions[i-1]||
+           !Object.hasOwn(result,position)))return [];
+      result=positions.map(position=>result[position]);
+    }
     return texts.map((text,i)=>{
       const value=result[i];
       if(typeof value!=="string"||value.length>400+6*text.length||/[\u0000-\u001f]/u.test(value))return null;
@@ -223,6 +233,22 @@ const FerryHorde=(()=>{
   function koreanContext(context,texts,to){
     const scene=[context,...texts].join("\n").replace(/[ \t]/gu,"");
     const notes=[];
+    const speech=texts.join("\n");
+    if(/단톡방|단체톡/u.test(speech))notes.push("단톡방 means group chat / общий чат. Use that setting for the current conversation.");
+    if(/거든(?:요)?[?？]/u.test(speech))notes.push("Keep the explanation ending in 거든? conversational, with a final question tag if needed.");
+    if(/ㅅㅂ/u.test(speech))notes.push("ㅅㅂ is a censored curse. Preserve the irritation and the following reply. Never turn initials into a person's name.");
+    if(/남친|여친|사귀|짝사랑|연애/u.test(speech))
+      notes.push("Track who is dating whom. Use the speaker's words, including possessives and vocatives. Distinguish an internal reaction from an answer. Do not silently change a third person into the listener.");
+    if(/(?:아니[,\s…]*){2,}/u.test(speech))
+      notes.push("Repeated 아니 expresses a rushed denial or self-correction. Keep that rhythm.");
+    if(/처럼|같이/u.test(speech)&&/괴롭히|놀리|때리|도와/u.test(speech))
+      notes.push("A group marked by 처럼 is a comparison, not the subject. Preserve the contrast between that group and the person being described.");
+    if(/(?:나를|날)\s*(?:지켜보|지켜볼|바라보|괴롭히|돕|도와)/u.test(speech))
+      notes.push("The narrator is the object of the action: 날 = 나를 (me). Keep the same speaker across a continued thought.");
+    if(/잘\s*보이/u.test(speech)&&/매력|호감|사귀|좋아해/u.test(scene))
+      notes.push("잘 보이다 in a romantic exchange means make a good impression or win someone over.");
+    if(/(?:다음엔|이젠|그럼).{0,14}까[?？]/u.test(speech))
+      notes.push("Keep a teasing suggestion ending in -ㄹ까? as a question to the listener.");
     const current=texts.join("\n").replace(/[ \t]/gu,"");
     if(/괴력난신/u.test(scene))notes.push("Series title: Myst, Might, Mayhem / Мистика, мощь, хаос. 인생 역전 means a reversal of fortune / поворот судьбы. Keep any parenthetical question mark.");
     if(/그림.*각색.*원작/u.test(current))notes.push("Credits: 그림 (art / рисунок), 각색 (adaptation / адаптация), 원작 (original story / автор оригинала). Each role precedes its artist's name. 매드버드 = Madbird / Мэдбёрд. 레드아이스스튜디오 = REDICE Studio / Студия «Редайс».");
@@ -543,6 +569,14 @@ const FerryHorde=(()=>{
     ["후읍읍",["Mmmph","Мммф"]],["하웅",["Ahh","Ах"]],["움찔",["Flinch","Вздрог"]]
   ]);
   const drawnSounds=new Map([
+    ["빙글",["Twirl","Круть"]],["우웅",["Mmm","М-м-м"]],["우우웅",["Bzzz","Вж-ж"]],["흐응",["Hmm","Хм-м"]],
+    ["퍽",["Wham!","Бах!"]],["퍽퍽",["Bam bam!","Бах-бах!"]],["꺄르르",["Giggle","Хи-хи"]],["두근",["Thump","Тук"]],
+    ["짜안",["Ta-da!","Та-дам!"]],["스으으",["Swoosh","Шу-ух"]],
+    ["끄응",["Ngh","Угх"]],["히잉",["Aww","У-у"]],["빡",["Snap!","Щёлк!"]],["통",["Boing","Прыг"]],
+    ["출렁",["Jiggle","Кач"]],["크흠",["Ahem","Кхм"]],["꾸욱",["Squeeze","Сжать"]],["스륵",["Slip","Шурх"]],
+    ["부르르",["Shiver","Бр-р"]],["휘익",["Whoosh","Вжух"]],["부글",["Seethe","Гр-р"]],["하아",["Sigh","Эх"]],
+    ["궁시렁",["Mutter","Бур-бур"]],["덜컹",["Clunk","Клац"]],["킁",["Sniff","Шмыг"]],["비적",["Shuffle","Шарк"]],
+    ["찰칵",["Click!","Щёлк!"]],
     ["졸졸",["Patter","Топ-топ"]],["탁",["Tap","Тук"]],["툭툭",["Tap tap","Тук-тук"]],
     ["푸쉬",["Psssh","Пш-ш"]],["으으",["Ugh","У-у"]],["꼬옥",["Cling","Хвать"]],["꽈악",["Clench","Хрусть"]],
     ["파",["Pa","Та"]],["바",["Pa","Та"]],["박",["Pak!","Тах!"]],
@@ -557,8 +591,24 @@ const FerryHorde=(()=>{
     ["저벅",["Step","Топ"]],["성큼",["Stride","Шаг"]],["꾸벅",["Bow","Поклон"]],["힐끔",["Glance","Взгляд"]],
     ["피식",["Heh","Хех"]],["멈칫",["Halt","Замер"]],["슥",["Swish","Шурх"]],["와락",["Hug","Объятия"]]
   ]);
-  function soundEffect(text,to,drawn=false){
+  // Only a confirmed painted stroke group may stand for part of a sound.
+  // A syllable like 안 can otherwise be an ordinary word inside a caption.
+  const soundParts=new Map([
+    ["짜",["Ta–","Та–"]],["안",["da!","дам!"]],["찰",["Cli–","Щёл–"]],["칵",["ck!","к!"]],
+    ["쭈우",["Stre–","Тя–"]],["우욱",["–etch","–нись"]],["쫘",["Rii–","Тр–"]],["아",["–i–","–р–"]],["악",["–ip!","–ресь!"]],
+    ["꼴",["Gl–","Гло–"]],["깍",["–ug","–ть"]],["크",["Gr–","Гр–"]],["으으으",["–rrr","–р-р"]]
+  ]);
+  const impactSounds=new Map([
+    ["トン",["Tap","Тук"]],["バン",["Bang!","Бах!"]],["ガン",["Clang!","Лязг!"]],["ボン",["Boom!","Бум!"]],
+    ["ドカ",["Wham!","Бах!"]],["ゴゴ",["Rumble","Гул"]],["啪",["Smack!","Хлоп!"]],["轰",["Boom!","Бум!"]],
+    ["轟",["Boom!","Бум!"]],["嘭",["Pop!","Хлоп!"]],["嗖",["Whoosh","Вжух"]],["咔",["Click","Щёлк"]],
+    ["咣",["Clang!","Лязг!"]],["哐",["Crash!","Грохот!"]]
+  ]);
+  function soundEffect(text,to,drawn=false,graphic){
     if(!text||!["en","ru"].includes(to))return;
+    if(drawn&&impactSounds.has(text))return impactSounds.get(text)[to==="ru"?1:0];
+    if(drawn&&/^쫑알쫑알\s+쫑알쫑알$/u.test(text))return to==="en"?"Blah blah\nblah blah":"Бла-бла\nбла-бла";
+    if(/^ㅇ[?？]$/u.test(text))return to==="ru"?"А?":"Huh?";
     if(drawn&&/^(?:BANG|¡?PUM|ドン|咚|砰)[!！]*$/iu.test(text)){
       if(to==="en"&&/^BANG/iu.test(text))return text;
       return to==="en"?"BANG!":"БАХ!";
@@ -570,7 +620,8 @@ const FerryHorde=(()=>{
       return laugh+ending;
     }
     // 턱 alone is also a noun. Only treat it as an impact in effect lettering.
-    const pair=(drawn&&drawnSounds.get(stem))||sounds.get(text)||sounds.get(stem);
+    const part=drawn&&graphic?.corners&&soundParts.get(stem);
+    const pair=part||(drawn&&drawnSounds.get(graphic?.vibration?"우우웅":stem))||sounds.get(text)||sounds.get(stem);
     if(!pair)return;
     const word=pair[to==="ru"?1:0];
     return sounds.has(text)||!ending?word:word.replace(/!$/u,"")+ending;
@@ -613,6 +664,15 @@ const FerryHorde=(()=>{
   // original explicitly names the speaker/listener or contains a vocative.
   function spokenKorean(text,value,to,scene){
     const line=text.replace(/\s+/gu,""),ru=to==="ru";
+    // A clipped reaction often lacks a gendered speaker in the panel.
+    // Prefer a natural gender-neutral equivalent in Russian.
+    if(/^(?:ㅅㅂ)?그럼그렇지[.!…]*$/u.test(line)){
+      const curse=line.startsWith("ㅅㅂ")?(ru?"Чёрт, ":"Damn, "):"";
+      if(curse)return curse+(ru?"ну конечно!":"of course!");
+      return ru?"Ну конечно!":"Figures!";
+    }
+    if(value&&ru&&/박[가-힣]{2}/u.test(line))
+      value=value.replace(/(^|[^\p{L}])Парк(?=[ -][А-ЯЁ][а-яё])/gu,"$1Пак");
     if(/찬물도위아래가있는법/u.test(line)&&value){
       const start=value.match(/^.+?[.!?]\s*(?=\p{L})/u)?.[0]||"";
       return start+(ru?"Даже воду сначала подают старшим!":"Even for a sip of water, elders go first!");
@@ -748,7 +808,9 @@ const FerryHorde=(()=>{
         .then(r=>{
           if(!Array.isArray(r.texts)||r.texts.length!==texts.length)return;
           if(r.texts.every((line,i)=>line&&FerryDevice.usableDialogue(line,texts[i],from,to))){
-            grace=setTimeout(()=>horde.abort(),12000);
+            // A complete, validated cloud answer keeps a slow volunteer
+            // queue from holding the final few panels indefinitely.
+            grace=setTimeout(()=>horde.abort(),texts.length<=2?3500:6500);
           }
           return r.texts;
         }).catch(()=>undefined);
@@ -836,7 +898,8 @@ const FerryHorde=(()=>{
     signal.addEventListener("abort",cancel,{once:true});
     const started=Date.now();
     const reviewLimit=mode==="all"||first?.reviewer?.id===flash?8000:20000;
-    const timer=setTimeout(cancel,first?reviewLimit:105000),combined=controller.signal;
+    const generationLimit=mode!=="all"?105000:revision||texts.length<=2?40000:75000;
+    const timer=setTimeout(cancel,first?reviewLimit:generationLimit),combined=controller.signal;
     try{
       const primary=first?.reviewer||await select(combined);
       const team=mode==="team"||mode==="all";
@@ -849,15 +912,13 @@ const FerryHorde=(()=>{
       }
       // When volunteers are slow, use the next suitable reviewer. A fresh
       // pass by the primary can still compare a cloud draft in All AI.
-      const reviewer=!first&&team?
-        candidates.find(card=>card!==model&&responsive(card))||(mode==="all"&&responsive(model)?model:undefined):undefined;
+      const routeAll=mode==="all"&&!first&&candidates.some(card=>crowded(card)||!responsive(card));
       // Keep just one job in the queue, even when Flash goes offline.
       // If every worker has been slow, let the first compatible one answer.
       let pool=[model];
-      if(fast){
+      if(fast||routeAll){
         const suitable=candidates.filter(card=>card===model||card.context_length>=8192);
-        const available=suitable.filter(card=>responsive(card)&&
-          (card.x_horde?.queued||0)<=1024*(card.x_horde?.workers||1));
+        const available=suitable.filter(card=>responsive(card)&&!crowded(card));
         pool=available.length?available:suitable;
         if(!pool.includes(model))model=pool[0];
         pool.sort((a,b)=>Number(b.id===flash)-Number(a.id===flash));
@@ -880,7 +941,7 @@ const FerryHorde=(()=>{
         from==="en"?"Use the surrounding dialogue to resolve you, they, contractions and phrasal verbs. Preserve possessives, grammatical number, idioms and sarcasm.":"",
         positions?"positions[i] locates line i at [position] in context. Identical lines can have different speakers or referents.":"",
         connected?"A vertical bar | marks a speech bubble break inside ONE sentence. Translate the sentence as a whole. Then put exactly the same number of | separators in that string at natural breaks. Text on BOTH sides is mandatory. Move words across | for natural grammar. Keep negation attached to the right verb.":"",
-        "Resolve omitted subjects and pronouns from nearby lines. Make clear who acts, who receives the action and who possesses what. Avoid inventing details.",
+        "Resolve omitted subjects and pronouns from nearby lines. Make clear who acts, who receives the action and who possesses what. A change of speaker or an inner monologue can change the point of view. If ambiguous, use neutral phrasing. Preserve the register and emotional tone.",
         "Output one string per requested key. Never repeat a previous fragment to complete a sentence. Preserve cries, stutters, negation, number, tense, ellipses and every question, including rhetorical ones. End a split question with ? in its LAST bubble only.",
         from==="ko"?"Restore missing OCR spaces and correct lookalike syllables by context. Split names from titles, particles and verb endings. Read names syllable by syllable in Korean, including 받침. Never change the spelling of a name in a correction or a reply. Keep third person distinct from I. Treat lone groans and repeated sounds as vocalizations. Standalone 왜? asks why. Keep confirmations ending in 잖아? as questions.":"",
         from==="es"?"Resolve Spanish clitics (se lo, le, la), omitted subjects, tú/usted and plural forms from context. Preserve first person singular verb forms such as sé, quiero and voy. Translate idioms by meaning. Distinguish the commands ven (come here, иди сюда) and ve (go, иди). Use natural target-language punctuation.":"",
@@ -943,7 +1004,7 @@ const FerryHorde=(()=>{
         expires=Math.min(expires,Date.now()+15000);
       }
       if(reply?.finish_reason!=="stop")return {texts:[]};
-      const output=parse(reply.message?.content,input);
+      const output=parse(reply.message?.content,input,starts);
       // Missing and extra dividers can both shift later answers by a slot.
       // A repeated tail after a mismatch means the intervening keys are unsafe.
       if(connected){
@@ -1002,7 +1063,11 @@ const FerryHorde=(()=>{
           if(to==="en"&&/\bwith me\b/iu.test(value))values[i]=null;
         }
       });
-      return {texts:values,groups:units.filter(u=>u.count>1).map(({start,count})=>[start,count]),reviewer,primary:model};
+      const translator=pool.find(card=>card.id===served)||model;
+      const reviewer=!first&&team?
+        candidates.find(card=>card!==translator&&responsive(card)&&!crowded(card))||
+          (mode==="all"&&responsive(translator)&&!crowded(translator)?translator:undefined):undefined;
+      return {texts:values,groups:units.filter(u=>u.count>1).map(({start,count})=>[start,count]),reviewer,primary:translator};
     }catch(error){
       if(combined.aborted){
         if(!signal.aborted&&first?.reviewer)slowUntil.set(first.reviewer.id,Date.now()+90000);

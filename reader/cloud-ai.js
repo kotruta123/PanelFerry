@@ -138,7 +138,12 @@ const FerryCloudAI=(()=>{
       const stable=prior&&!prior.incomplete&&prior.confidence>=.59&&prior.ink?.length;
       const region={text,lang,translated,box:stable?prior.box:row.box,cropped:true,
         confidence:stable?prior.confidence:row.confidence,uncertainBox:!stable,visionTarget:to,translationProvider:imageProvider};
-      if(stable)region.ink=prior.ink;
+      if(stable){
+        region.ink=prior.ink;
+        if(prior.paddle)region.paddle=true;
+        if(prior.outlined)region.outlined=true;
+        if(prior.glowing)region.glowing=true;
+      }
       if(prior)regions[regions.indexOf(prior)]=region;
       else regions.push(region);
       added++;

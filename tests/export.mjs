@@ -86,16 +86,81 @@ try{
   })()`);
   assert.ok(changes.every(count=>count>500),"Both translated bubbles must be baked into the shared page.");
 
+  // A correction must reach both formats even while the reader shows Original.
+  await evaluate("window.previousPDF=shared; delete window.FERRY_ASSETS;");
+  await press("line");
+  await press("editLine");
+  await evaluate(`document.querySelector("#lineTarget").value="Успеем на паром?";
+    document.querySelector("#dialogueForm").requestSubmit()`);
+  await until('!document.querySelector("#dialogueForm")');
+  await evaluate('document.querySelector(".reader-top [data-do=mode][data-val=original]").click()');
+  await until('document.querySelector(".reading-content .art > img")?.naturalWidth>0');
+  await press("exportChapter");
+  await until('!!document.querySelector("[data-do=saveFile]")');
+  assert.equal(await evaluate('document.querySelector(".export-preview").textContent'),"Успеем на паром?");
+  await press("shareFile");
+  assert.equal(await evaluate("shared.type"),"application/pdf");
+  assert.equal(await evaluate(`(async()=>{
+    const updated=new Uint8Array(await shared.arrayBuffer()),old=new Uint8Array(await previousPDF.arrayBuffer());
+    return updated.some((byte,i)=>byte!==old[i]);
+  })()`),true,"The new PDF uses the edited dialogue.");
+  await press("exportChapter");
+  await until('!!document.querySelector("[data-do=saveFile]")');
+  async function selectText(){
+    await evaluate(`{
+      const format=document.querySelector("#exportFormat");
+      format.value="txt";
+      format.dispatchEvent(new Event("change"));
+    }`);
+  }
+  await selectText();
+  await press("shareFile");
+  assert.equal(await evaluate("shared.name"),"Последний паром - ru.txt");
+  const transcript=await evaluate("shared.text()");
+  assert.match(transcript,/Кадр 1\nУспеем на паром\?\nЕсли побежим, думаю, успеем\./);
+  assert.doesNotMatch(transcript,/あの船|Мы ещё успеем/);
+
   await evaluate(`{
-    window.exportTest=(items,blobs={})=>FerryExport.open({doc:{title:"Chapter / One",target:"en",items},blobs},{
+    window.exportTest=(items,blobs={},inFlight=false)=>FerryExport.open({doc:{title:"Chapter / One",target:"en",items},blobs,inFlight},{
       action:(name,label)=>'<button data-do="'+name+'">'+label+'</button>',
       dialog:(_,html)=>document.querySelector("#modal").innerHTML=html,
+      toast:message=>{window.exportToast=message;},
       closeModal:()=>document.querySelector("#modal").replaceChildren(),
       getBlob:()=>null,panelBlob:async()=>null,hidePromotions:true
     });
   }`);
+  await evaluate("exportTest([],{},true)");
+  assert.match(await evaluate("exportToast"),/Finish translating/);
   await evaluate('exportTest([{type:"image",src:"missing"}])');
   assert.equal(await evaluate('!!document.querySelector("[data-do=saveFile]")'),false,"Never silently skip a lost panel.");
+  await evaluate('exportTest([{type:"text",text:"Hola",translated:"Hola",lang:"es",translationIssue:"Unavailable"}])');
+  assert.equal(await evaluate('!!document.querySelector("[data-do=saveFile]")'),false,"Do not label fallback originals as a translation.");
+  await evaluate(`{
+    window.blocked={type:"image",src:"stored",regions:[
+      {text:"Necesito ayuda",translated:"Help me!",box:[0,0,.2,.1],lang:"es",confidence:1,edited:true},
+      {text:"Falta",translated:"Falta",translationIssue:"Unavailable",lang:"es",confidence:1}
+    ]};
+    window.placed={...FERRY_SAMPLE.items[1],regions:FERRY_SAMPLE.items[1].regions.map(r=>({...r,translated:r.en}))};
+  }`);
+  await evaluate('exportTest([blocked])');
+  assert.match(await evaluate('document.querySelector("#exportWarning").textContent'),/load all images/);
+  assert.equal(await evaluate('document.querySelector("#exportFormat").value'),"txt");
+  await evaluate('fetch("assets/last-ferry.webp").then(r=>r.blob()).then(blob=>{window.blobs={stored:blob};})');
+  await evaluate("exportTest([blocked],blobs)");
+  assert.match(await evaluate('document.querySelector("#exportWarning").textContent'),/placed safely/);
+  await press("shareFile");
+  assert.equal(await evaluate("shared.text()"),"Chapter / One\n\nPanel 1\nHelp me!");
+  await evaluate(`exportTest([{type:"text",text:"Hola",translated:"Hello"},{...blocked,regions:blocked.regions.slice(1)}],blobs)`);
+  assert.equal(await evaluate('document.querySelector("#exportFormat").value'),"txt",
+    "A translated introduction alone must not qualify original artwork as a translated PDF.");
+  await evaluate("exportTest([blocked,placed],blobs)");
+  assert.equal(await evaluate('document.querySelector("#exportFormat").value'),"pdf");
+  assert.equal(await evaluate('document.querySelector(".export-preview").textContent'),"Can we still catch that ferry?");
+  assert.match(await evaluate('document.querySelector("#exportWarning").textContent'),/original lettering remains/);
+  await selectText();
+  assert.match(await evaluate('document.querySelector("#exportWarning").textContent'),/omits missing/);
+  await press("shareFile");
+  assert.match(await evaluate("shared.text()"),/Panel 1\nHelp me!\n\nPanel 2\nCan we still/);
   await evaluate('exportTest([{type:"text",text:"Hola",translated:"Hello"},{type:"image",promotion:true}])');
   await press("shareFile");
   assert.equal(await evaluate("shared.name"),"Chapter One - en.txt");
@@ -154,7 +219,7 @@ try{
   await press("saveFile");
   await until('sends.at(-1)==="save"&&!document.querySelector("#chapterExport")');
   assert.equal(await evaluate("written===expected&&written>1000&&sends[0]==='begin'"),true);
-  console.log("Translated PDF download, lettering, prose, missing panels, Android retries and iOS bridge dispatch passed.");
+  console.log("Translated PDF, edited dialogue, text transcript, partial chapters, Android retries and iOS bridge dispatch passed.");
 }finally{
   server.close();
   await browser?.close();

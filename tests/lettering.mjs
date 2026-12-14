@@ -13,6 +13,19 @@ const art=vm.runInContext("FerryLettering",env);
 const dialog=vm.runInContext("FerryDialogue",env);
 vm.runInContext(fs.readFileSync(new URL("paddle.js",reader),"utf8"),env);
 const paddle=vm.runInContext("FerryPaddle",env);
+// Regression from a tall Korean chapter. Short reactions, repeated denials
+// and detached consonants used to be dropped even at high confidence.
+const koreanReplies=paddle.regions([
+  {box:[.22,.05,.22,.047],text:"O?",confidence:.99,onPaper:true},
+  {box:[.26,.22,.15,.025],text:"아니,",confidence:.99},
+  {box:[.16,.244,.36,.025],text:"아니아니아니.",confidence:.96},
+  {box:[.35,.52,.15,.016],text:"ㅅㅂ",confidence:.93},
+  {box:[.21,.541,.42,.021],text:"그럼 그렇지!",confidence:.95}
+],720,2500);
+assert.deepEqual(Array.from(koreanReplies,r=>r.text),["ㅇ?","아니, 아니아니아니.","ㅅㅂ 그럼 그렇지!"]);
+assert.equal(koreanReplies[2].ink.length,2);
+assert.ok(koreanReplies.every(dialog.visible));
+assert.equal(paddle.regions([{box:[.22,.05,.22,.047],text:"O?",confidence:.99,onPaper:true}],720,2500).length,0);
 const angled=[
   {box:[.1,.10,.55,.10],text:"첫 번째",confidence:.95},
   {box:[.1,.13,.55,.15],text:"",confidence:0},

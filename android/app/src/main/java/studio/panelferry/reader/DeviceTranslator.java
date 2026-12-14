@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 import org.json.*;
 
 /** API 31+ system translation when the device manufacturer supplies the requested pair. */
+@androidx.annotation.RequiresApi(31)
 final class DeviceTranslator {
     static void perform(final ReaderActivity activity, final JSONObject input) throws JSONException {
         final String id = input.getString("id");

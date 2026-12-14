@@ -85,6 +85,50 @@ const FerryExport=(()=>{
     }finally{canvas.width=canvas.height=1;}
   }
 
+  // Failed translations can carry the source text in the translated field.
+  // Keep the text file usable even if an illustration cannot be typeset.
+  function translation(row,target){
+    const text=row.translated?.trim();
+    if(!text||row.translationIssue||row.incomplete&&!row.edited)return "";
+    if(!row.edited&&!row.translationProvider&&row.lang!==target&&text===row.text?.trim()&&/\p{L}/u.test(text))return "";
+    return text;
+  }
+
+  function transcript(doc,title,name,hidePromotions){
+    const sections=[title];
+    let panelNumber=0,review=false,hasDialogue=false,dialogue="",paragraph="";
+    for(const item of doc.items){
+      const illustrated=item.type==="image";
+      if(illustrated)panelNumber++;
+      if(item.promotion&&hidePromotions)continue;
+      if(illustrated&&(item.regions?.length||item.ocr==="failed"||item.ocrReview))hasDialogue=true;
+      if(FerryFlow.needsReview(item))review=true;
+      // Only a seam's first strip owns the line. panelRegions would add it twice.
+      const lines=[];
+      for(const row of illustrated?item.regions||[]:[item]){
+        const text=translation(row,doc.target);
+        if(!text){
+          if(row.text?.trim())review=true;
+          continue;
+        }
+        lines.push(text);
+      }
+      if(!lines.length)continue;
+      if(illustrated){
+        dialogue||=lines[0];
+        sections.push(FerryUI.text("Panel "+panelNumber,doc.target)+"\n"+lines.join("\n"));
+      }else{
+        paragraph||=lines[0];
+        sections.push(lines[0]);
+      }
+    }
+    if(sections.length===1)return null;
+    return {
+      file:new File([sections.join("\n\n")],name+".txt",{type:"text/plain"}),
+      preview:dialogue||paragraph,review,hasDialogue
+    };
+  }
+
   async function panel(pdf,record,index,options,signal){
     const item=record.doc.items[index],canvas=document.createElement("canvas");
     // Reuse loaded originals, including earlier pages evicted from the live blob cache.
@@ -94,14 +138,14 @@ const FerryExport=(()=>{
       if(item.src==="assets/last-ferry.webp"){
         image.src=window.FERRY_ASSETS?.["last-ferry.webp"]||item.src;
       }else{
-        const blob=record.blobs?.[item.src]||options.getBlob(index)||
+        const blob=record.blobs?.[item.src]||options.getBlob?.(index)||
           await (item.localImage?FerryImports.blob(item.localImage):options.panelBlob(item.src,signal));
         if(!blob?.size)throw Error("Missing chapter image");
         source=URL.createObjectURL(blob);
         image.src=source;
       }
     }
-    let incomplete=false;
+    let preview="",unplaced=false;
     try{
       await image.decode();
       const width=image.naturalWidth,height=image.naturalHeight;
@@ -121,11 +165,16 @@ const FerryExport=(()=>{
         ctx.scale(scale,canvas.height/rows);
         ctx.drawImage(image,0,y,width,rows,0,0,width,rows);
         for(const region of regions){
-          if(!FerryDialogue.visible(region)||!FerryDialogue.needsLettering(region))continue;
+          if(!FerryDialogue.needsLettering(region)||!translation(region,record.doc.target))continue;
+          if(!FerryDialogue.visible(region)){unplaced=true;continue;}
           const repair=FerryLettering.artwork(image,region,regions);
-          if(!repair){incomplete=true;continue;}
+          if(!repair){unplaced=true;continue;}
           const [left,upper]=repair.box;
-          ctx.drawImage(repair.canvas,Math.round(left*width),Math.round(upper*height)-y);
+          const offset=Math.round(upper*height)-y;
+          if(offset<rows&&offset+repair.canvas.height>0){
+            ctx.drawImage(repair.canvas,Math.round(left*width),offset);
+            preview||=region.translated.trim();
+          }
           repair.canvas.width=repair.canvas.height=1;
         }
         await pdf.add(canvas);
@@ -134,32 +183,30 @@ const FerryExport=(()=>{
       canvas.width=canvas.height=1;
       if(source)URL.revokeObjectURL(source);
     }
-    return incomplete;
+    return {preview,unplaced};
   }
 
-  async function prepare(record,options,signal,progress){
+  async function illustratedPDF(record,options,signal,progress,name,hasDialogue){
     const doc=record.doc;
-    const title=doc.translatedTitle||doc.title||"Panel Ferry";
-    const base=title.replace(/[\p{Cc}\\/:*?"<>|]+/gu," ").replace(/\s+/gu," ").trim();
-    const name=Array.from(base||"Panel Ferry").slice(0,48).join("")+" - "+doc.target;
-    const pdf=doc.items.some(it=>it.type==="image"&&!(it.promotion&&options.hidePromotions))?pdfWriter():null;
-    const text=pdf?[]:[title];
-    let incomplete=false;
+    const pdf=pdfWriter(),text=[];
+    let preview="",unplaced=false;
     for(const [index,item] of doc.items.entries()){
       signal.throwIfAborted();
       if(item.promotion&&options.hidePromotions)continue;
-      if(item.translationIssue||item.ocrReview||item.ocr==="failed"||
-        item.regions?.some(r=>r.incomplete||r.translationIssue))incomplete=true;
       if(item.type==="image"){
         if(text.length)await prose(pdf,text.splice(0),signal);
-        if(await panel(pdf,record,index,options,signal))incomplete=true;
-      }else if(item.translated||item.text)text.push(item.translated||item.text);
+        const result=await panel(pdf,record,index,options,signal);
+        preview||=result.preview;
+        unplaced||=result.unplaced;
+      }else{
+        const paragraph=translation(item,doc.target);
+        if(paragraph)text.push(paragraph);
+      }
       progress(index+1);
     }
-    if(pdf&&text.length)await prose(pdf,text,signal);
-    if(!pdf&&text.length===1)throw Error("Empty chapter");
-    const file=pdf?pdf.finish(name):new File([text.join("\n\n")],name+".txt",{type:"text/plain"});
-    return {file,incomplete};
+    if(text.length)await prose(pdf,text,signal);
+    if(hasDialogue&&!preview)return {file:null,warning:"No translated dialogue could be placed safely. The translations are available as text."};
+    return {file:pdf.finish(name),preview,warning:unplaced?"Some original lettering remains in the PDF. The text file includes all available translations.":""};
   }
 
   // Transfer bounded chunks with acknowledgements so a large chapter can't
@@ -195,35 +242,72 @@ const FerryExport=(()=>{
 
   async function open(record,options){
     const {action,dialog,closeModal,toast}=options;
-    if(record.inFlight){toast("Finish translating the chapter before exporting.");return;}
+    const doc=record.doc;
+    if(record.inFlight||doc.items.some(item=>!item.promotion&&(item.ocr==="pending"||item.outputTarget&&item.outputTarget!==doc.target))){
+      toast("Finish translating the chapter before exporting.");
+      return;
+    }
+    const title=doc.translatedTitle||doc.title||"Panel Ferry";
+    const base=title.replace(/[\p{Cc}\\/:*?"<>|]+/gu," ").replace(/\s+/gu," ").trim();
+    const name=Array.from(base||"Panel Ferry").slice(0,48).join("")+" - "+doc.target;
+    const text=transcript(doc,title,name,options.hidePromotions);
+    if(!text){
+      dialog("Translated chapter",'<p>No translated text is ready. Review the chapter before exporting.</p>'+action("close","Close"));
+      return;
+    }
     dialog("Translated chapter",'<div id="chapterExport"><p role="status" id="exportStatus">Preparing your file…</p>'+
-      '<progress aria-labelledby="exportStatus"></progress><div class="actions">'+action("close","Cancel")+'</div></div>');
+      '<progress aria-labelledby="exportStatus"></progress><select id="exportFormat" aria-label="Export format" hidden>'+
+      '<option value="pdf">Illustrated chapter (PDF)</option><option value="txt">Translated text (TXT)</option></select>'+
+      '<p class="export-preview" dir="auto"></p><p id="exportWarning" class="notice warn" hidden></p>'+
+      '<div class="actions">'+action("close","Cancel")+'</div></div>');
     const box=document.getElementById("chapterExport"),status=box.querySelector("p");
     const bar=box.querySelector("progress"),actions=box.querySelector(".actions");
+    const preview=box.querySelector(".export-preview"),format=box.querySelector("select");
+    preview.lang=doc.target;
+    preview.textContent=text.preview.slice(0,320);
     const controller=new AbortController(),signal=controller.signal;
     const observer=new MutationObserver(()=>{
       if(!box.isConnected){controller.abort();observer.disconnect();}
     });
     observer.observe(document.getElementById("modal"),{childList:true});
     const update=value=>{bar.value=value;};
-    bar.max=record.doc.items.length;update(0);
-    try{
-      const {file,incomplete}=await prepare(record,options,signal,update);
-      if(!box.isConnected)return;
-      const native=FerryDevice.apple||typeof window.PanelHost?.exportChapter==="function";
+    bar.max=doc.items.length;update(0);
+    let pdf;
+    if(doc.items.some(it=>it.type==="image"&&!(it.promotion&&options.hidePromotions))){
+      try{
+        pdf=await illustratedPDF(record,options,signal,update,name,text.hasDialogue);
+      }catch{
+        pdf={file:null,warning:"Could not load all images. The translations are available as text."};
+      }
+    }
+    if(!box.isConnected)return;
+    const native=FerryDevice.apple||typeof window.PanelHost?.exportChapter==="function";
+    const warning=box.querySelector("#exportWarning");
+    format.hidden=!pdf?.file;
+    format.value=pdf?.file?"pdf":"txt";
+    bar.hidden=true;
+    function selectFormat(){
+      const illustrated=format.value==="pdf";
+      const file=illustrated?pdf.file:text.file;
+      status.textContent=file.name;
+      preview.textContent=(illustrated&&pdf.preview||text.preview).slice(0,320);
+      let note=illustrated||!pdf?.file?pdf?.warning:"";
+      if(!note&&text.review)note=illustrated?
+        "Some sections need review. Original lettering may remain in the PDF.":
+        "Some sections need review. The text file omits missing translations.";
+      warning.hidden=!note;
+      warning.textContent=note||"";
       let sharing=native;
       if(!native&&navigator.share){
         try{sharing=navigator.canShare?.({files:[file]});}catch{sharing=false;}
       }
-      bar.hidden=true;
-      status.textContent=file.name;
-      if(incomplete)actions.insertAdjacentHTML("beforebegin",'<p class="notice warn">Some lines remain in the original language.</p>');
       actions.innerHTML=action("saveFile","Download","download","btn primary")+
         (sharing?action("shareFile","Share"):'<p class="small muted">Download the file to share it from this device.</p>');
       actions.onclick=async event=>{
         const button=event.target.closest("button");
         if(!button||button.disabled)return;
         const share=button.dataset.do==="shareFile";
+        format.disabled=true;
         for(const b of actions.querySelectorAll("button"))b.disabled=true;
         try{
           if(native){
@@ -241,15 +325,13 @@ const FerryExport=(()=>{
           if(!box.isConnected)return;
           bar.hidden=true;
           status.textContent=error.name==="AbortError"?file.name:"Could not save or share the file. Try again.";
+          format.disabled=false;
           for(const b of actions.querySelectorAll("button"))b.disabled=false;
         }
       };
-    }catch{
-      if(!box.isConnected)return;
-      status.textContent="Could not prepare the chapter. Check that the images are available.";
-      bar.hidden=true;
-      actions.innerHTML=action("close","Close");
     }
+    format.onchange=selectFormat;
+    selectFormat();
   }
   return {open};
 })();

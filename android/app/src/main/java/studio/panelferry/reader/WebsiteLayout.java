@@ -113,20 +113,21 @@ final class WebsiteLayout {
         firstRef = ref;
         firstOffset = Double.isFinite(position) ? Math.max(0, Math.min(1, position)) : 0;
         pane = new FrameLayout(activity);
-        pane.setBackgroundColor(0xfff7f5ed);
+        pane.setBackgroundColor(activity.toolbarColor());
 
+        android.content.Context toolbar = activity.toolbarContext();
         bar = new LinearLayout(activity);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xfff7f5ed);
-        Button back = new Button(activity);
+        bar.setBackgroundColor(activity.toolbarColor());
+        Button back = new Button(toolbar);
         back.setText(activity.ui("Reader", "К тексту"));
         back.setAllCaps(false);
         back.setOnClickListener(v -> returnToReader());
-        indicator = new TextView(activity);
+        indicator = new TextView(toolbar);
         indicator.setGravity(Gravity.CENTER);
         indicator.setTextSize(13);
         indicator.setText(activity.ui("Opening website…", "Открываем сайт…"));
-        Button toggle = new Button(activity);
+        Button toggle = new Button(toolbar);
         toggle.setAllCaps(false);
         toggle.setText(activity.ui("Show original", "Оригинал"));
         toggle.setOnClickListener(v -> {
@@ -137,7 +138,7 @@ final class WebsiteLayout {
         bar.addView(back);
         bar.addView(indicator, new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(toggle);
-        fullscreenButton = new Button(activity);
+        fullscreenButton = new Button(toolbar);
         fullscreenButton.setText("⛶");
         fullscreenButton.setContentDescription(activity.ui("Enter fullscreen", "На весь экран"));
         fullscreenButton.setMinimumWidth(0);

@@ -107,11 +107,15 @@ function baselines(boxes){
 }
 // A detector can return only the last word or one tall block for a whole
 // balloon. Restore the printed rows when a clear group corroborates the box.
-function completeGroups(lines,pixels,width,height){
+function completeGroups(lines,pixels,width,height,groups=[]){
   if(!lines.length)return lines;
   for(const inverted of [false,true]){
     for(const spot of FerryPanels.spots(pixels,width,height,inverted,true)){
-      if(!spot.clearMargin||spot.soft)continue;
+      if(!spot.clearMargin)continue;
+      if(spot.soft){
+        if(!inverted&&spot.rows>=3&&spot.rows<=6&&spot.rect[2]*spot.rect[3]<=200000)groups.push(spot);
+        continue;
+      }
       if(spot.rows<3){
         // A short outlined sound can register as just its trailing dots.
         const [x,y,w,h]=spot.rect;
@@ -122,12 +126,14 @@ function completeGroups(lines,pixels,width,height){
         continue;
       }
       const heights=spot.lines.map(line=>line[3]),unit=Math.max(...heights);
-      if(unit<12||Math.min(...heights)<unit*.62)continue;
+      if(unit<12)continue;
       const [x,y,w,h]=spot.rect;
       const inside=([l,t,a,b])=>l+a/2>=x&&l+a/2<x+w&&t+b/2>=y&&t+b/2<y+h&&
         a<=w+unit&&b<=h+2*unit;
       const matches=lines.filter(inside);
       if(!matches.length)continue;
+      if(!inverted&&spot.rows<=6&&w*h<=200000&&unit>=width*.035)groups.push(spot);
+      if(Math.min(...heights)<unit*.62)continue;
       if(matches.length>=spot.rows&&matches.every(line=>line[3]<=unit*2))continue;
       lines=lines.filter(line=>!inside(line));
       for(const [l,t,a,b] of spot.lines){
@@ -137,6 +143,47 @@ function completeGroups(lines,pixels,width,height){
     }
   }
   return lines.sort((a,b)=>a[1]-b[1]||a[0]-b[0]).slice(0,100);
+}
+// A detector can split a line at the consonants inside each Hangul block.
+// Retry pairs of neighboring ink bands only when the first reading failed.
+// Require a confident full line and keep the original coordinates for erasing.
+async function recoverBands(groups,rows,pixels,width,height,readLine){
+  for(const spot of groups){
+    for(let i=0;i<spot.lines.length-1;i++){
+      const [x,y,w,h]=spot.lines[i],[l,t,a,b]=spot.lines[i+1];
+      if(t-y>h*1.6||Math.min(w,a)<Math.max(w,a)*.44||Math.abs(x+w/2-l-a/2)>Math.max(w,a)*.25)continue;
+      const pad=Math.ceil((t+b-y)*.09);
+      const left=Math.max(0,Math.min(l,x)-pad),top=Math.max(0,y-pad);
+      const W=Math.min(width-left,Math.max(x+w,l+a)-left+pad),H=Math.min(height-top,t+b-top+pad);
+      if(W<H*1.3||H>width*.23)continue;
+      const parts=rows.filter(({box:[u,v,c,d]})=>(u+c/2)*width>=left&&(u+c/2)*width<left+W&&
+        (v+d/2)*height>=top&&(v+d/2)*height<top+H);
+      if(!parts.length||parts.some(r=>r.effect||r.box[3]*height>H*1.2||
+        r.confidence>=.78&&/[가-힣]{2}/u.test(r.text)))continue;
+      // Remove pale artwork and watermark strokes for OCR, leaving their
+      // actual colors on the original page for the lettering renderer.
+      const crop=new OffscreenCanvas(W,H),ctx=crop.getContext("2d");
+      const binary=ctx.createImageData(W,H);
+      let dark=0;
+      for(let j=0;j<H;j++)for(let k=0;k<W;k++){
+        const pos=4*((top+j)*width+left+k);
+        const ink=Math.max(pixels[pos],pixels[pos+1],pixels[pos+2])<=130;
+        if(ink)dark++;
+        const dest=4*(j*W+k);
+        binary.data[dest]=binary.data[dest+1]=binary.data[dest+2]=ink?0:255;
+        binary.data[dest+3]=255;
+      }
+      if(dark<W*H*.045||dark>W*H*.4)continue;
+      ctx.putImageData(binary,0,0);
+      const merged=await readLine(0,0,W,H,1.35,0,crop);
+      if(merged.confidence<.8||!/[가-힣]{2}/u.test(merged.text))continue;
+      const check=await readLine(0,0,W,H,1.6,0,crop);
+      if(check.confidence<.8||check.text!==merged.text)continue;
+      for(const row of parts)rows.splice(rows.indexOf(row),1);
+      rows.push({...merged,box:[left/width,top/height,W/width,H/height]});
+      i++;
+    }
+  }
 }
 // A very large isolated question on white paper can be detected as a few
 // empty boxes inside the letters. Find the full band of ink between gutters.
@@ -347,7 +394,8 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
     canvas.width=width;canvas.height=height;
     ctx.drawImage(image,0,0);
     const pixels=ctx.getImageData(0,0,width,height).data;
-    const lines=completeGroups(detected,pixels,width,height);
+    const groups=[];
+    const lines=completeGroups(detected,pixels,width,height,groups);
     const glowing=allowGlow?lines.filter(line=>glowingLine(pixels,width,line)):[];
     canvas.height=48;
     async function readLine(x,y,w,h,stretch=1,angle=0,source=image){
@@ -372,6 +420,19 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
         if(close){rows.push(close);continue;}
       }
       let reading=await readLine(...line);
+      // Similar initials such as ㄷ and ㅌ can collapse at normal pitch.
+      // Re-read short, uncertain lines at two widths and require agreement
+      // on both the spelling and punctuation before changing a syllable.
+      if(reading.confidence>=.75&&reading.confidence<.97&&w>h*1.6&&
+        /^[가-힣]{2,6}[,?!…]$/u.test(reading.text)){
+        const wide=await readLine(...line,1.6);
+        if(wide.confidence>=.96&&wide.confidence>reading.confidence+.03&&
+          wide.text.length===reading.text.length&&wide.text.at(-1)===reading.text.at(-1)&&
+          Array.from(reading.text).filter((c,i)=>wide.text[i]!==c).length===1){
+          const second=await readLine(...line,1.3);
+          if(second.text===wide.text&&second.confidence>=.88)reading=wide;
+        }
+      }
       // Tightening the crop can change a name's final vowel and drop
       // its period. Verify readable punctuation at a wider pitch first.
       if(reading.confidence>=.7&&reading.confidence<.92&&/[가-힣]{2}[.!?]$/u.test(reading.text)){
@@ -412,12 +473,16 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
       // Short cries on white paper often lose the vertical vowel when
       // compressed. Compare readings at a wider pitch before discarding them.
       if(print&&h>=width*.08&&h<=width*.18&&w>=h*.72&&w<=h*1.6&&
-        reading.confidence<.94&&/^[가-힣][.…·]*$/u.test(reading.text)){
+        reading.confidence<.94&&/^[가-힣][.…·~]*$/u.test(reading.text)){
         const wide=await readLine(x,y,w,h,1.66);
         const tilted=await readLine(x,y,w,h,1.66,w<h*1.2?.16:-.16);
         const best=tilted.confidence>wide.confidence?tilted:wide;
         if(best.confidence>=.85&&best.confidence>reading.confidence&&Math.min(wide.confidence,tilted.confidence)>=.55&&
-           wide.text[0]===tilted.text[0]&&/^[가-힣][.…·]*$/u.test(best.text))reading=best;
+           wide.text[0]===tilted.text[0]&&/^[가-힣][.…·~]*$/u.test(best.text))reading=best;
+      }
+      if(/[가-힣]~$/u.test(reading.text)&&reading.confidence>=.7&&reading.confidence<.9&&h>width*.06&&w<1.6*h){
+        const wide=await readLine(x,y,w,h,1.6);
+        if(wide.confidence>=.9&&wide.text===reading.text)reading=wide;
       }
       if(!print&&reading.confidence<.8&&h>=width*.10&&h<=width*.25&&w>h*1.35){
         const crop=outlineCrop(pixels,width,height,...line);
@@ -477,7 +542,7 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
       }
       reading.text=restorePauses(restoreSpacing(reading.text,print),print);
       let onPaper=false;
-      if(h>=width*.22&&h<=width*.42&&/[!?？！.。…]/u.test(reading.text)){
+      if(h>=width*.075&&h<=width*.42&&/[!?？！.。…]/u.test(reading.text)){
         let white=0,samples=0;
         for(let j=Math.floor(y);j<y+h;j+=3)for(let i=Math.floor(x);i<x+w;i+=3){
           const pos=(j*width+i)*4;
@@ -486,7 +551,23 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
         }
         onPaper=white>samples*.64;
       }
+      // Small, centered stammers can reach the recognizer as a single square.
+      // Require a printed comma after the first syllable to confirm the split.
+      if(reading.confidence<.65&&w>=h*.72&&w<=h*1.3&&h>width*.08&&h<width*.23&&
+        /^[가-힣]$/u.test(reading.text)){
+        const upper=await readLine(x,y,w,h/2);
+        if(upper.confidence>=.8&&/^[가-힣],$/u.test(upper.text)){
+          const lower=await readLine(x,y+h/2,w,h/2,1.35);
+          if(lower.confidence>=.92&&/^[가-힣][.…]*$/u.test(lower.text)){
+            reading={text:upper.text+" "+lower.text,confidence:(upper.confidence+lower.confidence)/2};
+          }
+        }
+      }
       rows.push({...reading,outlined,onPaper,box:[x/width,y/height,w/width,h/height]});
+    }
+    if(groups.length){
+      await recoverBands(groups,rows,pixels,width,height,readLine);
+      rows.sort((a,b)=>a.box[1]-b.box[1]);
     }
     // A weak, isolated reaction can lose punctuation when the detector sees
     // less paper. Check the original framing before rejecting the only line.

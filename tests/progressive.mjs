@@ -479,6 +479,23 @@ const fixedShift=await env.FerryDevice.translate({lang:"es",items:[{type:"image"
 assert.deepEqual(Array.from(fixedShift.items[0].regions,r=>r.translated),expected);
 assert.equal(shiftCalls,2);
 
+// A worker can key the reply by scene position after a joined sentence.
+// Such a response is safe only when every expected position is present.
+let positionCalls=0;
+env.fetch=async(url,{body})=>{
+  const {positions}=JSON.parse(JSON.parse(body).messages[1].content);
+  assert.deepEqual(positions,[0,1,3]);
+  positionCalls++;
+  const content=JSON.stringify({3:"Don't tell Mom yet.",0:"Is she at the harbor?",1:"When the rain stops, | I'll go get her."});
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const harbor=["まだ港にいるの？","雨がやんだら、","僕が迎えに行くよ。","母さんにはまだ言わないで。"];
+const positioned=await env.FerryDevice.translate({lang:"ja",items:[{type:"image",regions:harbor.map(text=>({text,lang:"ja"}))}]},
+  "en","",()=>{},()=>false,()=>true,{engine:"horde"});
+assert.equal(positionCalls,1);
+assert.deepEqual(Array.from(positioned.items[0].regions,r=>r.translated),
+  ["Is she at the harbor?","When the rain stops,","I'll go get her.","Don't tell Mom yet."]);
+
 // A reply copied consecutive rows from a different conversation. Only the
 // stale rows should be retried, keeping the genuine repeat in the first slot.
 const memory="비가 온다. → It's raining.\n문을 닫아야 해. → We should close the door.\n그래. → Sure.";

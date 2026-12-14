@@ -55,10 +55,11 @@ try{
       }
       return hooks.page;
     };
-    FerryDevice.translate=async(page,target)=>{
+    FerryDevice.translate=async(page,target,override,progress,confirm,active,options)=>{
+      if(page.items.length)visionTest.latestOptions=options;
       const result=structuredClone(page);
       for(const item of result.items)for(const row of item.regions||[]){
-        if(row.visionTarget!==target)row.translated="The last ferry will leave soon.";
+        if(row.visionTarget!==target)row.translated=options?.fresh?"The ferry is about to leave.":"The last ferry will leave soon.";
       }
       return {...result,translatedTitle:result.title,engine:"On-device fixture"};
     };
@@ -84,6 +85,11 @@ try{
     await evaluate(`document.querySelector("#link").value=${JSON.stringify(base+"fixture.png?run="+id)};
       document.querySelector("#openform").requestSubmit()`);
     await until('document.querySelector("#dialogueCount")?.textContent==="1 dialogue line"');
+    if(id==="notes")await evaluate(`(()=>{
+      const field=document.querySelector("#translationNotes");
+      field.value="Mina is the narrator.";
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+    })()`);
     await click('[data-do="target"][data-val="en"]');
     const expected=JSON.stringify(translation);
     await until('(()=>{const info=document.querySelector("#liveInfo");return info&&(info.hidden||info.querySelector("strong").textContent.includes("1 of 1 sections processed"));})()');
@@ -98,11 +104,28 @@ try{
   await click('[data-do="close"]');
   await click(settings);
   assert.deepEqual(await evaluate(engines),["device","horde","ai","portable"]);
+  await click('[data-pref="engine"][data-val="ai"]');
+  assert.equal(await evaluate('!!document.querySelector("#modal [role=dialog]")'),false);
+  assert.equal(await evaluate('document.querySelector("[data-pref=engine][aria-pressed=true]").dataset.val'),"ai");
+  await read("notes",fallback);
+  assert.equal(await evaluate("visionTest.latestOptions.translationNotes"),"Mina is the narrator.");
+  await click('#modal [data-do="line"]');
+  await click('#modal [data-do="editLine"]');
+  await click('#modal [data-do="translateLine"]');
+  await until('document.querySelector("#lineTarget").value==="The ferry is about to leave."');
+  assert.equal(await evaluate("visionTest.latestOptions.translationNotes"),"Mina is the narrator.");
+  await click('#modal [data-do="close"]');
+  await click(settings);
+  await click('[data-pref="engine"][data-val="device"]');
+  await click('[data-do="contextOn"]');
+  assert.equal(await evaluate('!!document.querySelector("#modal [role=dialog]")'),false);
+  await click('[data-do="contextOff"]');
   await click('[data-do="cloudVisionOn"]');
   await until('document.querySelector("#modal").textContent.includes("Cloudflare")');
   assert.equal(await evaluate("visionTest.requests.length"),0,"opening the consent dialog must not submit an image");
   await click('[data-do="cloudVisionConfirm"]');
   await read("already-scanned",fallback);
+  assert.equal(await evaluate("!!visionTest.latestOptions.translationNotes"),false,"Chapter notes cannot leak into a later import");
   assert.equal(await evaluate("visionTest.requests.length"),0,"A complete local scan preserves the free cloud quota");
   await click('[data-do="close"]');
   await evaluate("visionTest.needsReview=true");
@@ -119,6 +142,15 @@ try{
   await read("quota",fallback);
   await until('document.querySelector("#liveInfo small")?.textContent.includes("daily Context AI allowance")');
   assert.equal(await evaluate("visionTest.requests.length"),2);
+  await click('[data-do="close"]');
+  await click('#liveInfo [data-do="reviewIssues"]');
+  await until('!!document.querySelector("#modal [data-do=jump]")');
+  await click('#modal [data-do="jump"]');
+  await until('!!document.querySelector("#piece-0.located")');
+  await click('[data-do="livePause"]');
+  await until('document.querySelector("#liveInfo [data-do=livePause]").hidden');
+  assert.equal(await evaluate('document.querySelector("#liveInfo [data-do=reviewIssues]").hidden'),false,
+    "After a detailed retry leave a route to the affected panels.");
   console.log("Chromium verified consent, JPEG upload, reader dialogue, and local fallback after the daily quota.");
 }finally{
   await chromium?.close();

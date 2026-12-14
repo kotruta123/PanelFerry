@@ -80,6 +80,16 @@ try{
   await browser.until("document.querySelector('.catalog-badge')?.textContent==='4 new'");
   await evaluate("document.querySelector('.catalog-title').click()");
   await browser.until("document.querySelector('.catalog-chapter strong')?.textContent==='128화'");
+  await evaluate(`
+    const search=document.querySelector("#catalogChapterSearch");
+    search.value="126";
+    search.dispatchEvent(new Event("input",{bubbles:true}));
+  `);
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.catalog-chapter'),b=>[b.querySelector('strong').textContent,b.dataset.key])"),
+    [["126화","2"]],"Chapter filtering keeps the publisher’s original row index.");
+  await evaluate("document.querySelector('[data-lib=mark]').click()");
+  assert.equal(await evaluate("FerryLibrary.totalNews()"),3);
+  assert.equal(await evaluate("!!cat.state.read[cat.chapterURL(naver.url.replace('no=123','no=126'))]"),true);
   assert.equal(await evaluate("cat.toggleWebsite(naver)"),false);
   assert.equal(await evaluate("cat.isFollowing(naver)"),false);
 

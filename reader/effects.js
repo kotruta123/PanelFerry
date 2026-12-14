@@ -108,6 +108,59 @@ const FerryEffects=(()=>{
   // Normalized 16 x 10 stroke densities handle heavily stretched lettering
   // where isolated syllables are unreadable to the horizontal decoder.
   const shapes=[
+    ["쫑알","repeat",0,1.11,"0000000000100300123331001213031111213210300303100232211031210200110210000111222000022220011122001222210001221000002222100220122101200210002221000022210000000000"],
+    ["쫑알","repeat",0,1.26,"0122222000000000001213100022001002322320121212100102200030120322000210001220120022322210111111000132100001113100210030003232100012221001200000000000000022321000"],
+    ["빙글","rim",-0.11,0.88,"0000000000001132300001110123323121000213031102202200031200000300131232210000120003211230000122000312322002233200022113302222310000002120012320000000310000231000"],
+    ["우웅","rim",-0.12,1.23,"0000000000133320001222000120002201211231020000020200002112000011110000111321121022000120023332201332320002323100012222201101331012223000001112002000000000221000"],
+    ["퍽","rim",-0.25,0.66,"0000112222333100123322212321102222200001310003101200002210112100220002200122100022001310013100001321232012100000122111113220000000222211220000000010000110000000"],
+    ["퍽퍽","rim",0.56,0.7,"0123333311000000331113103100000031013023100000003003003100000000233313200001221012222310332231120000100030031220000000003031120000000000322231000000000012111000"],
+    ["꺄르르","rim",0.39,1.03,"0013012000000000033333200000000032233220012000001030231133300012012122331300233202111011310321300100000322111200000000023201322100000012000023100000000000012000"],
+    ["스윽","rim",0.24,0.77,"0000013200000000000023100000000000033000000232100023331001310132013101311300001302201222231001210233221013333200210000002333331000000001223331000000000011011000"],
+    ["흐응","rim",0.25,0.67,"0000120000000000000131222000000000133331000111001331001200221132221000210210000303212210031001210122332202333220023212000122321011000000021123200000000000032100"],
+    ["두근","rim",0.22,0.91,"0000123320000000001321000000000000310000000012330220000002332230030123203210130013331121000022000322331000003100132120001233210020000002330230000000000003210000"],
+    ["두근","rim",0.22,0.97,"0000023333100000000031000000000000031000000000000032001002233333013333302211132002311221000031002333321000031000100010122332000000000223111000000000001333100000"],
+    ["두근","rim",-0.16,1.2,"0000000000001233001233310233333100311110321003200210000000000300030000000000120012011100000021001333210001233300131112113321000012333111022231003100100000210000"],
+    ["짜","rim",-0.18,0.7,"0000000011223000000001223232102100023333213101300232212202200210222001311200122210000232320022210000121232213000000013022002200000002202100200000000110100000000"],
+    ["안","rim",0.12,0.65,"0001233221000011001221112320013001210000013202101310000000221312220000000021332132000000022130002321000122021000133233321001000001222102211223100000000022110000"],
+    ["스으으","rim",0.4,0.74,"0013000000000000013000000000000003200001220000001333202212200110230021300020323312332130030210033310003333130012100000133103333100000020000033310000000000022000"],
+    ["끄응","rim",0.16,0.96,"0002202100133320013323310120002223123120021000023102102003100012000210200231122000021011102322220000123100023320000131000031132200120000000021210000000000002210"],
+    ["히잉","rim",0.12,1.31,"0002000000000000000200100012100100122312013232020023310202000321033112121100022033000221200012200200023022012110030021202333133002331010011021200010000000013100"],
+    ["빡","rim",-0.13,0.8,"1000001000021021220001210012112012100122002202110220002212211221012101222220210000222222022120000022002222121100001222211112220000021001221020000000002100001000"],
+    ["통","rim",-0.22,0.57,"0000000112223222000012211100000000131001122210000123222111000000122100111222100023222232121221001222123222100000122211222221000010001211121000000001222110000000"],
+    ["출렁","rim",0.32,0.74,"0000001200000000000012321000000012333210000000001003320000000110002101310023331201323321331031211122332110221230001332001312121000001000022122300000000000032200"],
+    ["크흠","rim",0.17,0.99,"0000012310012000001232320013112113321130013333101101331223100210012103002100021001001210221121000023221002222100221000012222210010000001122220000000000002210000"],
+    ["끄응","rim",0.27,0.81,"0000231120000000012333332001221023203212002211322002202102100003000300200300002100020122033222100012321001233320022100001322320000000000101113000000000000322000"],
+    ["꾸욱","rim",0.24,0.87,"0000132011000000013333233100000032103212200111000001200300321232000310110210000300011222131000210123231002333310021000000133331000000000121233100000000001210200"],
+    ["슥","rim",-0.18,0.52,"0000000001223200000000023321000000001233210000000001332232210000000332000112321000133100000001210011122223333320232211112222210000123222212310000010000001200000"],
+    ["움찔","rim",0.29,0.85,"0023332000000000021000220000000021000021000000002311221000112210023332212333311223223312113211201132210003231200001100002220310000000000122331000000000001321000"],
+    ["척","rim",-0.1,0.65,"0000000001310000000000001310000000000001333320220000223332110130012332330001232032101332100133000000132223113100000023000002320000002201232232000000012110012000"],
+    ["찰","rim",-0.1,0.51,"0000000001310000000000001311101000000012333311300001233321000311123211320000232121000332220131000000230011132100000022011222320000001022222320000000000123220000"],
+    ["칵","rim",0.16,0.55,"0000000011232010000011223332013001233221132003102321000132002312100012322001322000122112000220001320003100130000000001200122220000000112321130000000121000021000"],
+    ["우웅","rim",0.25,0.63,"0023332000000000022000320013332112000011012000232200012002000002133222001300012101232220033332101222300001233210200000001311331000000000001213000000000000232000"],
+    ["우우웅","rim",0.36,0.8,"0133200000000000020021033300000021002021012023312201212000221003133211301202000212321033311311202100002331023331000001100003231000000000000022200000000000003200"],
+    ["슥","rim",-0.21,0.77,"0000000000122332000000012332110000000233320000000000233113320000000233000013310000011110000023102333333333332100011222222221100002111111331000000000001210000000"],
+    ["주섬","rim",0.35,0.89,"0000123330000000012333110000000033123000000100010013321001310013002101200310002100212232231003300233220032232120110000003000133000000000300233200000000000132100"],
+    ["스륵","rim",0.22,0.95,"0001310000000000001310000000000100310000000123320333210023333320031012122133310013001221022100000123210023232200221000000332310000000001222330000000000022111000"],
+    ["끄응","rim",0.34,0.86,"0001232011000000023333333100000032103212100222100002201201310123000300110300000300012232132101210132100001333321010000000123321000000000020123200000000000032200"],
+    ["부르르","rim",0.25,1.1,"2000020000000000310003000000000013123202333200000321313212200011023222013202333302332013212201301100000233212200000000221003220000000000000233200000000000121000"],
+    ["휘익","rim",0.45,0.79,"0000210000000000000222221000000001233320300000002233312120000000032332130122100102333232120132120222212120001230110000012000221000000001332213200000000001121200"],
+    ["우우웅","rim",0.68,0.55,"0033333310000000131000031000000023211221000000000233332222210000332111131013100000000032122100000000002333211221000001100003100300000000000333310000000000012330"],
+    ["부글","rim",0.15,0.97,"0120000010000000013000012000000001300123012233330133323122111310003122300000310000322220000210001332311112231000100010233331000000000003321000000000000232000000"],
+    ["꾹","rim",-0.15,0.82,"0000011222300000012233223311223232210003322123100000002200003100000001300002200000000310001311000000122233322100002221111322100000001222212200000001210000200000"],
+    ["하아","rim",0.23,0.98,"0000300000000000000210231100000000033310300000000133233031000000233000323112100222000123022133210310131221000332023330003000133000100001311222100000000033310100"],
+    ["궁시렁","rim",0.42,0.96,"0001331000000000133232000000000010003001101000000013301300300000333310310120001002330233330133330110022001331332000000000012213000000000000323300000000000002320"],
+    ["덜컹","rim",0.23,0.96,"0012333110000000012100030000000003000023000000002100013100012220301220301332331233321231101221303102332012230310000033101020120000000000001232000000000000322000"],
+    ["킁","rim",-0.14,0.57,"0000000001122332000112233322331001332211012320000000012222320000000232100230000000010000123100000011233322210000232112333310000010002211220000000001332100000000"],
+    ["비적","rim",0.21,0.95,"1000003130000000300001221000000022000213000000102301331200123322133313211333101203113231312202300332100001332310011000000210120000000000021233000000000001102000"],
+    ["쭈우","rim",0.29,1.05,"0000011230000000000233231000000002323221000122212102321000221023001323310110000300213011130000210021332103212210013212000233222112000000012221000000000012100000"],
+    ["우욱","rim",0.33,0.91,"0013333100000000012000130000000012000012001223212300122002210023133332201200001201333210320002202210100023333320000000000233321000000000221223000000000002101100"],
+    ["쫘","rim",-0.18,1.1,"0000011122222010001222222221102122211122121001201000022121000210000022232000121200012022221022210002112101112100000102222222200001122221101210000211000000010000"],
+    ["아","rim",-0.12,1.09,"0000223211000011001232222310012001310000022102200210000000221310220000000022232222000000002123203200000002122000322100112103100022323232101300000122211000010000"],
+    ["악","rim",0.16,0.94,"0001223221000021002221112220012002200000013102101200000000222222220000000021321032000000021220003231111221121000123232211122320000111122221121000000011000011000"],
+    ["꼴","rim",-0.13,0.64,"0000011233200000122332223322233221100013221123100000003200012000000002200003100000000112211222000011222222222000002112222223100000001122222000000000001222100000"],
+    ["깍","rim",0.13,0.8,"0000012230000000001233332122213013321133333302202100023111311311000013000210332100002200130130000000300011032000000110000113330000000022322131000000001000011000"],
+    ["크","rim",-0.28,0.72,"0000000000012332000000012333332000001233321331000133321012331000031001232231000000023310033000000022000013331000000012333100000001332101100000003210000000000000"],
+    ["으으으","rim",0.37,1.41,"0023330000000000022003000000000012000200021000002100210132320000332321020011023213332111002021031320002333202002300000023200323100000012000023200000001000012000"],
     ["푸쉬~","shine",0.19,2.28,"2333320000000000203000000000000001230003000000000312002101012000023301321100321202332302200003000232020230100030232001323122010000201220301311000000001010000000"],
     ["으으…","shine",0.07,1.85,"0221010000000000020221200000000002033021000000001102302121010000032330322223320022113333221212103123101222232210121232210000113100000000000001120000000000000031"],
     ["꼬옥","dye",0.15,1.79,"0001330011023200013222233122020022003322212002101001200303001300000211110201311000010310013323110000020100033133000002300023133100001310003031200000210000000010"],
@@ -213,9 +266,10 @@ const FerryEffects=(()=>{
       image.data.fill(0,i,i+3);
     }
     ctx.putImageData(image,0,0);
-    const first=await readLine(0,0,width,height,1,0,source);
+    const pitch=region.rim&&width<height*1.4?1.35:1;
+    const first=await readLine(0,0,width,height,pitch,0,source);
     if(first.confidence<.91||!/^[가-힣]{2,5}[.!…]*$/u.test(first.text))return;
-    const second=await readLine(0,0,width,height,1.3,0,source);
+    const second=await readLine(0,0,width,height,pitch*1.3,0,source);
     if(second.confidence>.85&&first.text===second.text)return {...first,angle:0};
   }
 
@@ -316,7 +370,7 @@ const FerryEffects=(()=>{
         for(let j=0;j<count;j++)map[queue[j]]=0;
         continue;
       }
-      bounds[label]=[l,t,r,b,start];
+      bounds[label]=[l,t,r,b,start,count];
       const parts=[label++];
       if(label>250)break;
       for(let j=groups.length-1;j>=0;j--){
@@ -330,7 +384,9 @@ const FerryEffects=(()=>{
       }
       groups.push({l,t,r,b,parts,edge,light,dark});
     }
-    return {map,bounds,groups:groups.filter(g=>{
+    const repeated=groups.filter(g=>g.parts.length>=12&&g.parts.length<=48&&g.parts.length%4===0&&
+      g.light>g.edge*.75&&g.dark<g.edge*.20&&g.r-g.l<w*.58&&g.b-g.t<w*.52);
+    return {map,bounds,repeated,groups:groups.filter(g=>{
       const a=g.r-g.l+1,c=g.b-g.t+1;
       return g.parts.length>=2&&g.parts.length<=18&&a>w*.085&&c>w*.07&&
         a<w*.68&&c<w*.5&&a>c*.62&&a<c*3.1&&g.dark>g.edge*(c>w*.24?.055:.16)&&
@@ -406,8 +462,41 @@ const FerryEffects=(()=>{
     }
   }
 
+  // Chatter often uses the same handwritten word four times in a square.
+  // A line detector may find only the last syllable. Split by stroke
+  // centers so either slant works, then require all four readings to agree.
+  function repeatedSound(group,map,bounds,w,h){
+    const {l,t,r,b,parts}=group;
+    const center=(id,axis)=>bounds[id][axis]+bounds[id][axis+2];
+    const byColumn=parts.slice().sort((a,b)=>center(a,0)-center(b,0));
+    const size=parts.length/4,words=[];
+    for(let i=0;i<parts.length;i+=size*2){
+      const column=byColumn.slice(i,i+size*2).sort((a,b)=>center(a,1)-center(b,1));
+      for(const ids of [column.slice(0,size),column.slice(size)]){
+        const cells=ids.map(id=>bounds[id]);
+        const word={l:Math.min(...cells.map(c=>c[0])),t:Math.min(...cells.map(c=>c[1])),
+          r:Math.max(...cells.map(c=>c[2])),b:Math.max(...cells.map(c=>c[3])),parts:ids};
+        const reading=classify(descriptor(map,w,word),"repeat");
+        if(!reading||reading.confidence<.80||words.length&&reading.text!==words[0].text)return;
+        words.push({...word,...reading});
+      }
+    }
+    const ink=words.slice(0,2).map((a,i)=>{
+      const next=words[i+2];
+      const angle=Math.atan2(next.t+next.b-a.t-a.b,next.l+next.r-a.l-a.r);
+      const height=(a.b-a.t+next.b-next.t)*.40;
+      return [a.l-l,(a.t+a.b+next.t+next.b)/4-t-height/2,next.r-a.l+1,height,angle];
+    });
+    const seeds=parts.map(id=>[bounds[id][4]%w-l,Math.floor(bounds[id][4]/w)-t]);
+    const count=parts.reduce((sum,id)=>sum+bounds[id][5],0);
+    const line=words[0].text.repeat(2);
+    return {text:line+"\n"+line,confidence:Math.min(...words.map(word=>word.confidence)),
+      box:[l/w,t/h,(r-l+1)/w,(b-t+1)/h],effect:"illustrated",
+      graphic:{kind:"brush",width:w,seeds,count,ink,stacked:true}};
+  }
+
   async function outlinedWords(data,w,h,queue,readLine){
-    const {map,bounds,groups}=brushGroups(data,w,h,queue);
+    const {map,bounds,groups,repeated}=brushGroups(data,w,h,queue);
     const found=[];
     let attempts=0;
     for(const group of groups){
@@ -419,7 +508,7 @@ const FerryEffects=(()=>{
       if(!reading)continue;
       found.push({...word,...reading});
     }
-    const rows=[];
+    const rows=repeated.map(group=>repeatedSound(group,map,bounds,w,h)).filter(Boolean);
     found.sort((a,b)=>a.l-b.l);
     while(found.length){
       const word=found.shift();
@@ -463,8 +552,28 @@ const FerryEffects=(()=>{
     return map;
   }
 
+  // A thin dark rim can separate white strokes from both the page and the
+  // art. Join only strokes that touch one another's margins. Joining whole
+  // bounding boxes here would also pull in nearby hair and motion lines.
+  function groupRims(groups,parts,piece,gap){
+    const word={...piece,parts:piece.parts.slice(),rim:true};
+    for(let i=groups.length-1;i>=0;i--){
+      const group=groups[i];
+      if(!group.parts.some(id=>{
+        const p=parts[id-2];
+        return Math.max(p.l-piece.r,piece.l-p.r,p.t-piece.b,piece.t-p.b)<=gap;
+      }))continue;
+      word.l=Math.min(word.l,group.l);word.r=Math.max(word.r,group.r);
+      word.t=Math.min(word.t,group.t);word.b=Math.max(word.b,group.b);
+      word.parts.push(...group.parts);
+      groups.splice(i,1);
+    }
+    groups.push(word);
+  }
+
   function paintGroups(data,w,h,kind,queue){
     const map=paintMask(data,w,h,kind),parts=[],groups=[],seeds=[],counts=[];
+    const rims=[];
     const fine=kind==="shine";
     const area=w*w*(fine?.000024:.00009),thin=w*(fine?.004:.01),short=w*(fine?.004:.012);
     const gap=Math.round(w*.01);
@@ -477,24 +586,30 @@ const FerryEffects=(()=>{
         for(let i=0;i<count;i++)map[queue[i]]=0;
         continue;
       }
-      let edges=0,contrast=0;
+      const span=Math.max(r-l,b-t);
+      const testRim=kind==="chalk"&&span>w*.017&&span<w*.42&&count>.12*(r-l+1)*(b-t+1)&&count<w*w*.07;
+      let edges=0,contrast=0,dark=0,white=0;
       const d=Math.max(2,Math.round(w*.004));
       for(let j=0;j<count;j++){
         const i=queue[j];
+        if(testRim&&Math.min(data[i*4],data[i*4+1],data[i*4+2])>230)white++;
         for(const s of steps){
           if(map[i+s]===label)continue;
           edges++;
+          if(testRim&&Math.min(data[(i+s)*4+1],data[(i+2*s)*4+1],data[(i+3*s)*4+1])<120)dark++;
           const p=4*(i+d*s);
           if(kind!=="dye"?data[p+1]<174||data[p]<166||data[p+2]<166:data[p+1]>166)contrast++;
         }
       }
-      if(contrast<edges*(fine?.33:.54)){
+      const rim=testRim&&dark>=edges*.79&&white>=count*.72;
+      if(!rim&&contrast<edges*(fine?.33:.54)){
         for(let i=0;i<count;i++)map[queue[i]]=0;
         continue;
       }
       seeds[label]=start;
       counts[label]=count;
       parts.push({l,t,r,b,parts:[label]});
+      if(rim)groupRims(rims,parts,parts.at(-1),w*.0165);
       const ids=[label++];
       if(label>=252)break;
       for(let j=groups.length-1;j>=0;j--){
@@ -507,7 +622,8 @@ const FerryEffects=(()=>{
       }
       groups.push({l,t,r,b,parts:ids});
     }
-    const words=groups.filter(g=>g.parts.length>1&&g.parts.length<=18);
+    const words=rims.filter(g=>g.parts.length<=12&&g.b-g.t<=w*.55&&g.r-g.l<=w*.60);
+    words.push(...groups.filter(g=>g.parts.length>1&&g.parts.length<=18));
     // Nearby speed lines can join the bounding boxes of otherwise separate
     // sounds. Look for tight clusters of strokes of comparable size as well.
     for(const piece of parts){
@@ -539,24 +655,45 @@ const FerryEffects=(()=>{
     return {map,counts,seeds,words:words.filter(g=>g.r-g.l>w*.075&&g.b-g.t>w*(fine?.029:.055))};
   }
 
+  // Four diagonal clearances are enough to test a corner shared with a
+  // speech balloon without persisting a second copy of the stroke mask.
+  function clearances(map,w,{l,t,r,b,parts}){
+    const corners=[Infinity,Infinity,Infinity,Infinity];
+    for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){
+      if(!parts.includes(map[y*w+x]))continue;
+      corners[0]=Math.min(corners[0],x-l+y-t);
+      corners[1]=Math.min(corners[1],r-x+y-t);
+      corners[2]=Math.min(corners[2],x-l+b-y);
+      corners[3]=Math.min(corners[3],r-x+b-y);
+    }
+    return corners;
+  }
+
   async function paintedWords(data,w,h,kind,queue,readLine,lines){
     const {map,counts,seeds,words}=paintGroups(data,w,h,kind,queue);
     const hits=[],unknown=[];
     const weak=readLine&&kind!=="shine"?lines.filter(row=>!row.effect&&row.confidence<.60):[];
     for(const word of words){
       const ratio=(word.r-word.l+1)/(word.b-word.t+1);
-      if(ratio<.46||ratio>2.6)continue;
+      if(ratio<(word.rim?.43:.46)||ratio>2.6)continue;
       const shape=descriptor(map,w,word);
       if(shape.density<.04||shape.density>.62)continue;
-      const reading=classify(shape,kind);
+      let reading=classify(shape,word.rim?"rim":kind);
+      if(!reading&&kind==="chalk"&&!word.rim){
+        // A highlight can bridge two letters along the outline. Keep a
+        // detached cluster only when its full silhouette is unambiguous.
+        const fragment=classify(shape,"rim");
+        if(fragment?.confidence>=.90)reading={...fragment,rim:true};
+      }
       if(reading?.confidence>=.80){
         hits.push({...reading,...word});
         continue;
       }
-      if(!weak.length||word.parts.length<2||shape.density<.08||shape.density>.42||
-        ratio<1||word.b-word.t<w*.095||word.b-word.t>w*.45)continue;
+      const guides=word.rim&&readLine?lines:weak;
+      if(!guides.length||word.parts.length<2||shape.density<.08||shape.density>.42||
+        ratio<(word.rim?.78:1)||word.b-word.t<w*.095||word.b-word.t>w*.45)continue;
       const wide=word.r-word.l+1,tall=word.b-word.t+1;
-      const matches=weak.some(({box:[x,y,a,b]})=>
+      const matches=guides.some(({box:[x,y,a,b],effect})=>!effect&&
         Math.abs((x+a/2)*w-word.l-wide/2)<wide*.17&&Math.abs((y+b/2)*h-word.t-tall/2)<tall*.17&&
         Math.abs(a*w-wide)<wide*.27&&Math.abs(b*h-tall)<tall*.33);
       if(matches)unknown.push(word);
@@ -581,6 +718,7 @@ const FerryEffects=(()=>{
       const {parts,l,r,t,b,text,angle,confidence}=word;
       if(parts.some(id=>used.has(id)))continue;
       const graphic={kind,angle,width:w,count:0,seeds:[]};
+      if(word.rim)graphic.corners=clearances(map,w,word);
       for(const id of parts){
         used.add(id);
         const start=seeds[id];
@@ -603,6 +741,10 @@ const FerryEffects=(()=>{
       first.text="버럭";
       first.box=[x,top,l+c-x,Math.max(y+b,t+d)-top];
       first.graphic={kind,width:w,seeds,angle:0,count:first.graphic.count+second.graphic.count};
+    }
+    // The short hum also occurs as part of a series of longer vibrations.
+    if(results.some(r=>r.text==="우우웅")){
+      for(const row of results)if(row.text==="우웅")row.graphic.vibration=true;
     }
     return results.filter(r=>r.text!=="버"&&r.text!=="럭");
   }
@@ -647,25 +789,26 @@ const FerryEffects=(()=>{
 
   async function detect(data,w,h,readLine,unreadable=[]){
     const step=Math.max(2,Math.floor(w/160));
-    let warm=0,cool=0,dark=0;
+    let warm=0,cool=0,dark=0,black=0;
     for(let y=0;y<h;y+=step)for(let x=0;x<w;x+=step){
       const i=(y*w+x)*4;
       const r=data[i],g=data[i+1],b=data[i+2];
       if(r>130&&r-g>70)warm++;
       if(b>48&&b-g>20&&g<110)cool++;
       if(r<125&&g<76&&r-b>=8&&r-g>=4)dark++;
+      if(Math.max(r,g,b)<90)black++;
     }
     const kinds=[];
     if(warm>40||cool>50)kinds.push("neon");
     if(warm>40)kinds.push("ink","edge","ruby");
     if(cool>50)kinds.push("blue","violet");
     if(dark>24)kinds.push("dark");
-    if(!kinds.length&&!readLine)return [];
+    if(!kinds.length&&!readLine&&black<60)return [];
     const queue=new Int32Array(w*h);
     const out=readLine?await outlinedWords(data,w,h,queue,readLine):[];
-    if(warm>40||cool>50||dark>24){
-      for(const kind of ["dye","chalk"])out.push(...await paintedWords(data,w,h,kind,queue,readLine,unreadable));
-    }
+    const colored=warm>40||cool>50||dark>24;
+    if(colored)out.push(...await paintedWords(data,w,h,"dye",queue,readLine,unreadable));
+    if(colored||black>=60)out.push(...await paintedWords(data,w,h,"chalk",queue,readLine,unreadable));
     if(unreadable.some(r=>r.confidence<.62&&r.box[2]>.09&&r.box[3]*h>w*.04)){
       out.push(...await paintedWords(data,w,h,"shine",queue));
     }
@@ -783,7 +926,7 @@ const FerryEffects=(()=>{
   // Brush letters frequently straddle the top or side of an illustrated
   // panel. Reconstruct the margin and rule from their unmasked ends,
   // keeping their colors out of the samples used to restore the artwork.
-  function paperEdge(data,w,h,mask,radius,vertical=false){
+  function paperEdge(data,w,h,mask,radius,vertical=false,thinRule=false){
     const tones=[];
     const length=vertical?w:h,breadth=vertical?h:w;
     let rule=-1;
@@ -796,9 +939,14 @@ const FerryEffects=(()=>{
       if(row.length<breadth*.09)return;
       row.sort((a,b)=>a-b);
       const median=row[Math.floor(row.length/2)];
+      if(thinRule&&!y&&median<235)return;
       if(rule===-1&&median<190)rule=y;
       if(rule!==-1){
         if(y-rule>radius*1.6)return;
+        // A black rule can meet a dark panel. Follow its far edge even
+        // when the artwork itself is barely brighter than the border.
+        if(thinRule&&rule>=radius&&y>rule&&tones[rule-2]>235&&tones[rule-radius]>235&&
+           tones[rule]<20&&median>tones[rule]+18)return tones;
         if(row[Math.floor(row.length*.70)]>45){
           if(y-rule>=2)return tones;
           if(y>rule)return;
@@ -851,7 +999,8 @@ const FerryEffects=(()=>{
     const {kind,angle,width}=graphic;
     const mask=Uint8Array.from(strokes,value=>value?0:254);
     spread(mask,w);
-    const radius=Math.max(3,Math.round(width*({chalk:.010,dye:.009,brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012)));
+    const repair=graphic.stacked?.004:graphic.corners?.007:({chalk:.010,dye:.009,brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012);
+    const radius=Math.max(3,Math.round(width*repair));
     const rows=Array.from({length:h},(_,y)=>data.slice(y*w*4,y*w*4+3));
     // On dark panels the red glow can extend well beyond the outline.
     if(kind==="ink"&&rows.reduce((sum,c)=>sum+c[1],0)<h*72){
@@ -863,7 +1012,7 @@ const FerryEffects=(()=>{
       }
       spread(mask,w);
     }
-    const edge=kind==="brush"&&paperEdge(data,w,h,mask,radius);
+    const edge=(kind==="brush"||graphic.corners)&&paperEdge(data,w,h,mask,radius,false,!!graphic.corners);
     const start=edge?edge.length:0;
     let rgba;
     if(edge){
@@ -873,10 +1022,10 @@ const FerryEffects=(()=>{
         const i=y*w+x;
         if(mask[i]<radius*2)rgba.fill(edge[y],i*4,i*4+3);
       }
-      if(graphic.ink.length===2)grain(data,w,h,mask,2*radius,rgba,start);
-      else if(bridgeEdges)bridgeBrush(data,w,h,mask,2*radius,rgba,start,bridgeEdges);
+      if(graphic.ink?.length===2)grain(data,w,h,mask,2*radius,rgba,start);
+      else if(kind==="brush"&&bridgeEdges)bridgeBrush(data,w,h,mask,2*radius,rgba,start,bridgeEdges);
     }else{
-      const side=kind==="brush"&&paperEdge(data,w,h,mask,radius,true);
+      const side=(kind==="brush"||graphic.corners)&&paperEdge(data,w,h,mask,radius,true,!!graphic.corners);
       const samples=side?mask.slice():mask;
       if(side)for(let y=0;y<h;y++)samples.fill(0,y*w,y*w+side.length);
       rgba=restorePaper(data,w,h,samples,radius,rows,true,true);
@@ -885,7 +1034,7 @@ const FerryEffects=(()=>{
         if(mask[i]<radius*2)rgba.fill(side[x],i*4,i*4+3);
       }
     }
-    if(kind==="ink"||kind==="edge"||kind==="dye"||kind==="chalk")texture(data,w,h,mask,2*radius,rgba);
+    if(!graphic.corners&&["ink","edge","dye","chalk"].includes(kind))texture(data,w,h,mask,2*radius,rgba);
     const colors=[0,0,0];
     let count=0;
     const sample=kind==="neon"||kind==="chalk"||kind==="shine"?Math.round(radius*.55):0;
@@ -898,12 +1047,13 @@ const FerryEffects=(()=>{
       }
     }
     const rgb=colors.map(c=>Math.round(c/Math.max(1,count)));
-    const accent=kind==="ruby"?"#d80941":"rgb("+rgb.join(",")+")";
+    const accent=graphic.corners?"#201a20":kind==="ruby"?"#d80941":"rgb("+rgb.join(",")+")";
     if(kind==="brush"){
       const ink=graphic.ink.map(([x,y,a,b,slope])=>[x+box[0],y+box[1],a,b,slope]);
-      return {rgba,kind,ink,foreground:"#060606"};
+      return {rgba,kind,ink,stacked:graphic.stacked,foreground:"#060606"};
     }
-    return {rgba,angle,kind,accent,foreground:"#fff"};
+    const bounds=graphic.corners&&!joined?box:null;
+    return {rgba,angle,kind,accent,bounds,foreground:"#fff"};
   }
 
   function paintBrush(ctx,{ink,w:width,h:height},text){
@@ -950,14 +1100,20 @@ const FerryEffects=(()=>{
   }
 
   function paint(canvas,ctx,layer,text){
-    const {w,h,kind,angle}=layer;
-    const pixels=ctx.createImageData(w,h);
+    const {kind,angle,bounds}=layer;
+    const pixels=ctx.createImageData(layer.w,layer.h);
     pixels.data.set(layer.rgba);ctx.putImageData(pixels,0,0);
     if(kind==="brush"){
-      paintBrush(ctx,layer,text);
+      if(layer.stacked){
+        const lines=text.split("\n");
+        if(lines.length===layer.ink.length){
+          lines.forEach((line,i)=>paintBrush(ctx,{...layer,ink:[layer.ink[i]]},line));
+        }else paintBrush(ctx,{...layer,ink:[[0,0,layer.w,layer.h,0]]},text);
+      }else paintBrush(ctx,layer,text);
       return canvas;
     }
-    ctx.translate(w/2,h/2);ctx.rotate(angle);
+    const [left,top,w,h]=bounds||[0,0,layer.w,layer.h];
+    ctx.translate(left+w/2,top+h/2);ctx.rotate(angle);
     const size=Math.round(Math.min(w,h)*.6);
     ctx.font="italic 900 "+size+"px system-ui, sans-serif";
     ctx.textBaseline="alphabetic";
@@ -967,13 +1123,13 @@ const FerryEffects=(()=>{
     if(!a||!b)return null;
     const vertical=kind==="ink"?3.2:kind==="edge"?2.1:["chalk","dye"].includes(kind)?Math.min(3,Math.max(1,h*a*.78/(w*b))):1.15;
     const sine=Math.abs(Math.sin(angle)),cosine=Math.cos(angle);
-    const scale=.90*Math.min(w/(a*cosine+vertical*b*sine),h/(a*sine+vertical*b*cosine));
+    const scale=(bounds?.82:.90)*Math.min(w/(a*cosine+vertical*b*sine),h/(a*sine+vertical*b*cosine));
     ctx.scale(scale,scale*vertical);
     const x=(m.actualBoundingBoxLeft-m.actualBoundingBoxRight)/2;
     const y=(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2;
     const rim=kind==="edge",glow=kind==="neon"||kind==="ruby"||kind==="chalk"||kind==="shine";
     ctx.shadowColor=glow?layer.accent:kind==="ink"?"#f40052":"#fff";
-    ctx.shadowBlur=Math.max(3,size*scale*(glow?.18:.08));
+    ctx.shadowBlur=Math.max(3,size*scale*(glow&&!bounds?.18:.08));
     ctx.lineJoin="round";
     ctx.lineWidth=size*(rim?.045:.07);
     ctx.strokeStyle=glow?layer.accent:kind==="ink"?"#dc0343":"#fff";

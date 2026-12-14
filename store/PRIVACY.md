@@ -1,31 +1,47 @@
-# Panel Ferry privacy notice
+# Panel Ferry privacy policy
 
-Panel Ferry requests the website or publisher catalog you choose. The publisher and its image hosts receive the requests required to show that content and may see your IP address or use cookies in the publisher browser.
+Updated December 15, 2026
 
-Recognition and the default translator run on your device. Android includes its primary ML Kit recognition models. Its translation engine automatically fetches and caches the models it needs. Model downloads tell the platform provider, Hugging Face or the Tesseract distribution which model the device requests. The app stores imported images, offline chapters, corrections, OCR results and translation history on the device.
+## Reading and importing
 
-## Optional Firebase account
+You can read as a guest. Panel Ferry requests the websites and publisher catalogs you choose. The original chapters feed requests recent titles, links and thumbnails from public listings. The publisher and its image hosts may see your IP address and use cookies in the publisher browser. If a web import uses the import service, the service receives the public URL and requests the content.
 
-Guest reading works without an account. The original chapters feed requests recent titles, episode links and thumbnails from public publisher listings.
+## Recognition and translation
 
-If you create an account, Firebase Authentication processes your email address and password for sign-in, verification and password recovery. Firestore in Belgium stores a versioned record identified by your Firebase user ID. It contains followed starter series, reading preferences, and positions and bookmarks for public chapters from the built-in catalog. Sync leaves artwork, translated text, custom feed addresses and arbitrary pasted websites on the device. Your verified account controls access to its sync document.
+The default scanner and translator run on your device. The device may download language models from the platform provider, Hugging Face or the Tesseract distribution. Those providers see the model requested and your IP address.
 
-Use Settings to sign out or choose **Delete cloud account**. Deletion clears synced data and removes the Firebase Auth account. An empty record keyed by a Firebase ID prevents older sessions from restoring deleted content. Local files and reading data remain on the device until you remove them or clear app storage. App operators maintain a private account entitlement for the owner.
+On Android, Google ML Kit collects device and app details, installation identifiers, language selections, recognized languages, input and output sizes, model events, performance and error data over HTTPS for diagnostics and usage analytics.
 
-## Optional AI Horde translation
+## Optional online AI
 
-Panel Ferry checks your sign-in before using **AI Horde**. After you select this option and confirm, the reader sends recognized text, the chapter title, language choices, nearby dialogue and earlier translations directly to AI Horde. Volunteer server operators can read that text. The reader uses anonymous access to AI Horde and keeps your Firebase credentials and artwork on your device for this mode. Change the engine under **Settings → Translation** to stop using this provider.
+Online AI requires sign-in. AI Horde receives the chapter title, recognized text, nearby dialogue, previous translations and language choices. Volunteer server operators can read the submitted text. Panel Ferry uses anonymous access to AI Horde.
 
-## Optional Context AI and web imports
+Context AI sends the chapter title, recognized text, nearby dialogue, previous translations and language choices to Cloudflare Workers AI. When you enter chapter notes or request a new translation of edited source text, the selected AI services receive that information. **All AI** can use both services. **Cloud image recognition** separately allows cropped artwork to go to Cloudflare. You can change these choices in **Settings → Translation**.
 
-If you enable Context AI, Panel Ferry sends recognized text, nearby lines and language choices to Cloudflare Workers AI. The separate **Cloud image recognition** option also sends cropped comic artwork with nearby recognized dialogue and language choices. With that option off, Panel Ferry keeps artwork on your device during translation. The relay checks your Firebase sign-in and keeps daily quota counts keyed by a hash of your account ID. The relay does not store the submitted crops, OCR text, or translations, and the model request omits publisher URLs and account details. You can turn off either option in **Settings → Translation**.
+The Context AI relay verifies your Firebase sign-in. It keeps daily counts under a hash of the account ID and clears earlier counts on the next accepted request after the UTC day changes. The relay processes text, translations and crops in memory. Online providers manage their own systems and processing.
 
-The web reader uses IndexedDB for accounts, offline artwork and local reading data. It caches app files in your browser for offline launch. If an enabled publisher import service is used, it receives the public publisher URL and requests that content. Account sync uses the same project and access controls as the mobile app.
+## Account and sync
 
-## Device controls
+Firebase Authentication processes your email address and password for sign-in, verification and recovery. Once verified, your account can sync reading settings, followed built-in titles, positions and bookmarks for catalog chapters. Firestore in Belgium stores this data under your user ID until account deletion. The operator manages a separate entitlement for the app owner.
 
-Use **Shelf → Remove** to remove a chapter. **Settings → Clear translation & OCR cache** clears reusable recognition and translation results. Use the Offline translation packs section for model storage. Use app storage controls to clear other local reading data. Sign out before transferring a device. The app uses no advertising or in-app billing.
+Panel Ferry sends account requests over HTTPS. The mobile app protects the sign-in token with device storage. The web reader uses browser storage for its session, artwork, offline files and reading data. Sign out before giving someone else access to your device.
 
-## Publisher checklist
+## Device storage and sharing
 
-Before publication, add the publisher’s legal name, support contact, date and externally accessible account deletion and privacy URLs. Review the final Google Play and App Store disclosures with those details.
+Imported images, private website links, saved corrections, offline chapters and translation history stay on the device until you remove them or clear storage. Use **Shelf → Remove** for a chapter or **Settings → Clear translation & OCR cache** for cached results. Your device may display chapter titles in notifications. When you save or share a chapter, the chosen destination receives the exported file.
+
+Panel Ferry uses no advertising or in-app billing.
+
+# Delete your Panel Ferry account
+
+You can delete your cloud account from a web browser or the app. Open **Settings → Account** and sign in with the email you used for Panel Ferry. Choose **Sign in → Forgot password?** to request a password reset.
+
+Select **Delete account**, enter your password again and confirm **Delete account**. If the connection breaks during deletion, sign in again and repeat those steps to finish.
+
+## What gets deleted
+
+On successful deletion, Panel Ferry erases synced settings, bookmarks, followed titles and reading positions and removes the Firebase sign-in account. For accounts with sync, an empty closed record with the former user ID stays in Firestore indefinitely to prevent older sessions from restoring deleted data.
+
+## What stays on your device
+
+Local chapters, corrections and downloads stay on each device. Remove chapters from **Shelf**, clear app or site storage and delete exported files separately where you saved them.

@@ -93,8 +93,12 @@ final class TranslationWork {
     private void showProgress() {
         lastProgress = SystemClock.elapsedRealtime();
         NotificationManager manager = activity.getSystemService(NotificationManager.class);
-        if (manager.areNotificationsEnabled()) {
-            manager.notify(TranslationService.NOTIFICATION_ID, activity.notifications.progress(work));
+        try {
+            if (manager.areNotificationsEnabled()) {
+                manager.notify(TranslationService.NOTIFICATION_ID, activity.notifications.progress(work));
+            }
+        } catch (SecurityException ignored) {
+            // A notification permission change during a scan must not lose the chapter.
         }
     }
 

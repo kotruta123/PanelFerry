@@ -93,11 +93,19 @@
   const scriptLetters=(text,target)=>(text.match(targetScripts[target.split("-")[0]]||/\p{Script=Latin}/gu)||[]).length;
   function translatedText(value,job,target){
     if(typeof value!=="string"||!["en","ru"].includes(target))return value;
+    // A pickup can come back as a mix of two Russian constructions,
+    // «заехать за ней» and «забрать её». Keep the person and verb together.
+    if(target==="ru"&&job.dialogue&&/데리러|迎えに|去接|\b(?:pick .+ up|buscar(?:la|lo))\b/iu.test(job.text)){
+      value=value.replace(/(^|\s)за\s+(ней|ним|ними)\s+заберу(?!\p{L})/giu,
+        (_,gap,pronoun)=>gap+({ней:"её",ним:"его",ними:"их"})[pronoun.toLowerCase()]+" заберу");
+    }
     if(job.from==="es"&&job.dialogue)return value.replace(/[¡¿]/gu,"").replace(/\*([^*]+)\*/gu,"$1").trim();
     if(job.from!=="ko")return value;
     // Korean confirmation questions often translate to declarative word order in Russian.
-    if(target==="ru"&&job.dialogue&&/잖아(?:요)?[?？]$/u.test(job.text)&&!/[?？]/u.test(value))
+    if(target==="ru"&&job.dialogue&&/(?:잖아|거든)(?:요)?[?？]$/u.test(job.text)&&!/[?？]/u.test(value))
       value=value.trim().replace(/[.!…]*([»”"']*)$/u,"?$1");
+    if(target==="en"&&job.dialogue&&/거든(?:요)?[?？]$/u.test(job.text)&&!/[?？]/u.test(value))
+      value=value.trim().replace(/[.!…]*$/u,"").replace(/(?:,\s*)?(?:you know|okay)$/iu,"")+", you know?";
     // A surprised follow-up with 네? can keep declarative word order in
     // either language. Restore its intonation only when both clauses arrived.
     if(job.dialogue&&/[?？][^?？.!]*[가-힣]네(?:요)?[?？]$/u.test(job.text)&&
@@ -229,7 +237,10 @@
     };
     check();
     const doc=JSON.parse(JSON.stringify(page));doc.target=to;doc.originalOnly=false;
-    const title={text:doc.title||"",lang:FerryLanguage.detect(doc.title,doc.lang)};
+    // “Raw” flags an untranslated edition on a chapter listing. Translating
+    // that metadata as “draft” changes the meaning of the title.
+    const heading=doc.title?.replace(/\s+\braw\s+(?=chapter\s+\d)/iu," ")||"";
+    const title={text:heading,lang:FerryLanguage.detect(heading,doc.lang)};
     const speech=new Set(doc.items.flatMap(item=>item.type==="image"?item.regions||[]:[]));
     const engines=new Set();
     const all=[title,...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
@@ -243,7 +254,7 @@
       // Drawn sounds can sit between two halves of one sentence. Resolve
       // known effects before numbering the actual dialogue for translation.
       if(speech.has(rec)&&!rec.incomplete&&!rec.edited&&typeof FerryHorde!=="undefined"){
-        const sound=FerryHorde.soundEffect(rec.text,to,!!rec.effect);
+        const sound=FerryHorde.soundEffect(rec.text,to,!!rec.effect,rec.graphic);
         if(sound){
           if(community&&!rec.effect)reactions.push(rec.text);
           rec.translated=sound;
@@ -270,11 +281,15 @@
       return {rec,from,lettering,parts:units.flatMap(split)};
     });
     const groups=new Map(),approved=new Set(),jobs=new Map(),links=[];
+    const notes=ai&&options.translationNotes?"Chapter notes: "+options.translationNotes.replace(/\s+/gu," ").slice(0,320):"";
+    const history=ai&&options.chapter?options.chapter.split("\n"):[];
+    if(!community)while(history.length&&history.join("\n").length>550)history.shift();
     for(const [i,e] of ordered.entries()){
       // Completed siblings still supply their original scene positions during a panel retry.
-      if(community&&options.retrying&&e.lettering&&!e.rec.translationIssue&&e.rec.translationProvider===aiName&&
+      if(ai&&options.retrying&&e.lettering&&!e.rec.translationIssue&&
+        (e.rec.translationProvider===aiName||community&&hordeMode==="all"&&e.rec.translationProvider==="Context AI")&&
         usable(e.rec.translated,{text:e.rec.text,from:e.from,dialogue:true,community},to)){
-        engines.add(aiName);continue;
+        engines.add(e.rec.translationProvider);continue;
       }
       delete e.rec.edited;delete e.rec.translationIssue;delete e.rec.translationProvider;
       if(e.from===to||!/\p{L}/u.test(e.rec.text)){e.rec.translated=e.rec.text;continue;}
@@ -282,22 +297,29 @@
         if(!cloud){e.rec.translated=e.rec.text;e.rec.translationIssue="Source language uncertain.";continue;}
         e.from="";
       }
-      const {text:nearby,position}=cloud?cloudContext(ordered,i,options.neighbors,ai?1600:3500,community):{text:""};
+      // Keep complete bilingual turns alongside the current scene on both
+      // providers. The cloud endpoint accepts at most 1600 context characters.
+      const memory=e.lettering?[history.join("\n"),notes].filter(Boolean).join("\n"):"";
+      const limit=ai&&!community?1600-(memory?memory.length+1:0):community?1600-(notes?notes.length+1:0):3500;
+      const {text:nearby,position}=cloud?cloudContext(ordered,i,options.neighbors,limit,community):{text:""};
       const context=community&&e.lettering?[options.chapter,
-        reactions.length?"Spoken reactions (reference only): "+reactions.slice(-6).join(" "):"",nearby].filter(Boolean).join("\n"):nearby;
+        reactions.length?"Spoken reactions (reference only): "+reactions.slice(-6).join(" "):"",notes,nearby].filter(Boolean).join("\n"):
+        [memory,nearby].filter(Boolean).join("\n");
       const group=JSON.stringify([e.from,context,e.lettering]);
       if(!groups.has(group))groups.set(group,[]);
       const refs=e.parts.map(text=>{
         const dialogue=e.lettering;
         const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,text]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v13",hordeMode,dialogue,e.from,to,context,position,text]):
-          cloud?JSON.stringify(["pf29",ai?"context-ai-v5":"cloud",dialogue,e.from,to,context,text]):localKey;
+        const key=community?JSON.stringify(["pf29","horde-v14",hordeMode,dialogue,e.from,to,context,position,text]):
+          cloud?JSON.stringify(["pf29",ai?"context-ai-v6":"cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){const j={key,localKey,text,from:e.from,context,position,dialogue,community};jobs.set(key,j);groups.get(group).push(j);}
         return jobs.get(key);
       });links.push([e.rec,refs]);
     }
-    const entries=[...jobs.values()],hits=await FerryData.read("phrases",entries.map(j=>j.key));check();
+    const entries=[...jobs.values()];
+    const hits=options.fresh?[]:await FerryData.read("phrases",entries.map(j=>j.key));
+    check();
     let done=0;
     hits.forEach((value,i)=>{
       if(ai&&!session)return;
@@ -342,6 +364,7 @@
               // If the worker truncated an entire large reply, two half
               // batches usually suffice. Skip this pass for individual gaps.
               if(limit===6&&missing.length<8)continue;
+              if(limit===3&&missing.length===1&&hordeMode==="all")continue;
               const revision=limit<firstLimit;
               for(const batch of cloudBatches(missing,true,true,limit)){
                 check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);
