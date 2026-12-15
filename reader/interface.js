@@ -12,7 +12,7 @@ const FerryUI=(()=>{
     "Translate offline for free without an account or daily chapter limit. Sign in for AI translation with story context: up to two free chapters a day. AI needs the internet.":"Переводите офлайн бесплатно, без регистрации и дневного лимита глав. Войдите для перевода с ИИ, который учитывает сюжет: до двух глав в день бесплатно. Для ИИ нужен интернет.",
     "Offline translation is free and needs no account. Download the language packs once while online.":"Офлайн-перевод бесплатный и доступен без регистрации. Сначала загрузите языковые пакеты через интернет.",
     "No account is needed for offline translation. Sign in for AI translation and to sync your reading progress and followed series.":"Для офлайн-перевода регистрация не нужна. Войдите, чтобы переводить с ИИ и синхронизировать место чтения и подписки на серии.",
-    "AI can improve dialogue using story context. Sign in to use it; an internet connection is required.":"ИИ может точнее перевести диалоги с учётом сюжета. Для этого войдите в аккаунт и подключитесь к интернету.",
+    "AI can improve dialogue using story context. Sign in and connect to the internet to use it.":"ИИ может точнее перевести диалоги с учётом сюжета. Для этого войдите в аккаунт и подключитесь к интернету.",
     "Sign in to use AI translation. Offline translation needs no account.":"Войдите для перевода с ИИ. Для офлайн-перевода аккаунт не нужен.",
     "Start the next chapter while you read. Only online AI counts toward the daily limit.":"Готовить следующую главу, пока вы читаете. Дневной лимит расходуется только при переводе с онлайн-ИИ.",
     "On-device":"На устройстве",
@@ -686,6 +686,8 @@ const FerryUI=(()=>{
     "Cloud AI could not prepare a panel image.": "Облачный ИИ не смог подготовить изображение кадра.",
     "Cloud AI image recognition": "Распознавание через облачный ИИ",
     "Interface language": "Язык интерфейса",
+    "Switch interface to English": "Переключить интерфейс на английский",
+    "Switch interface to Russian": "Переключить интерфейс на русский",
     "Main navigation": "Главное меню",
     "Mobile navigation": "Мобильное меню",
     "Skip to content": "Перейти к содержимому",
@@ -758,7 +760,7 @@ const FerryUI=(()=>{
       .replace(/^AI is busy$/,"ИИ занят").replace(/^(\d+) sources couldn’t refresh\. Saved chapter links are available\.$/,"Не обновлено источников — $1. Доступны сохранённые ссылки на главы.");
   }
   const original=new WeakMap();
-  const skip="script,style,svg,textarea,.art,.bodycopy,.release-meta [dir=auto],.find-hit span,.meta strong,.scan h2,.catalog-heading>div,.catalog-title strong,.catalog-title span:not(.catalog-badge),.catalog-chapter strong,.reader h1,.focus-top span,.resume-card p,.rowbtn strong,.next-card strong,p[lang],#uiLanguages button,#targetLanguage option";
+  const skip="script,style,svg,textarea,.art,.bodycopy,.release-meta [dir=auto],.find-hit span,.meta strong,.scan h2,.catalog-heading>div,.catalog-title strong,.catalog-title span:not(.catalog-badge),.catalog-chapter strong,.reader h1,.focus-top span,.resume-card p,.rowbtn strong,.next-card strong,p[lang],#targetLanguage option";
   const attributes=["aria-label","placeholder","title","alt"];
   function update(node){
     const value=node.nodeValue;

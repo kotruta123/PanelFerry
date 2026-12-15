@@ -50,4 +50,15 @@ plan={blocked:true};
 assert.ok(await membership.permit({}, {engine:"device"}));
 assert.equal(await membership.permit({}, {engine:"horde"},true),null);
 assert.equal(requests,1);
+// Offline access is independent of verification, plan availability and AI quota.
+for(const verified of [false,true]){
+  profile={verified};
+  for(const status of [null,{remaining:0},{blocked:true,remaining:0}]){
+    plan=status;
+    for(const engine of ["device","portable"]){
+      assert.deepEqual(Object.keys(await membership.permit({}, {engine},true)),[]);
+    }
+  }
+}
+assert.equal(requests,1);
 console.log("Guest offline translation bypasses sign-in, chapter limits and network checks; all online AI options require sign-in.");

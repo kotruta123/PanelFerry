@@ -42,6 +42,10 @@ try{
     await call("Emulation.setDeviceMetricsOverride",{width,height:800,deviceScaleFactor:2,mobile:width<700});
     for(const locale of ["ru","en"]){
       await language(locale);
+      assert.deepEqual(await evaluate('[...document.querySelectorAll("#uiLanguages button")].map(button=>({text:button.textContent,label:button.getAttribute("aria-label")}))'),[
+        {text:"EN",label:locale==="ru"?"Переключить интерфейс на английский":"Switch interface to English"},
+        {text:"RU",label:locale==="ru"?"Переключить интерфейс на русский":"Switch interface to Russian"}
+      ]);
       await until('document.querySelector(".hero-art").naturalWidth>0');
       const layout=await evaluate(`(()=>{
         const art=document.querySelector(".hero-art"),button=document.querySelector("#openform button");
@@ -97,6 +101,24 @@ try{
   await until('document.querySelector("#localeStatus").textContent==="Обработано разделов 4 из 8"');
   await language("en");
   assert.equal(await evaluate('document.querySelector("#localeStatus").textContent'),"4 of 8 sections processed");
+  // Account-only settings need the same translations as the guest screens.
+  await evaluate(`window.originalProfile=FerryAccount.profile;
+    FerryAccount.profile=()=>({verified:true});`);
+  await click('[data-do="settings"]');
+  await click('[data-pref="engine"][data-val="horde"]');
+  for(const locale of ["ru","en"]){
+    await language(locale);
+    assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-pref=hordeMode]")].map(button=>button.textContent)'),
+      locale==="ru"?["Стандарт","Быстрый","Повторная проверка","Проверка несколькими ИИ"]:
+        ["Standard","Fast","Second opinion","Multiple AI checks"]);
+    for(const mode of ["standard","fast","team","all"]){
+      await click('[data-pref="hordeMode"][data-val="'+mode+'"]');
+      const help=await evaluate('document.querySelector(".horde-options>.small").textContent');
+      assert.match(help,locale==="ru"?/[А-Яа-яЁё]/:/[A-Za-z]/);
+      if(locale==="ru")assert.doesNotMatch(help,/\b(?:Uses|Sends|second|Another|available|needs)\b/);
+    }
+  }
+  await evaluate('FerryAccount.profile=window.originalProfile;delete window.originalProfile');
   await click('[data-pref="engine"][data-val="device"]');
   await click('[data-do="home"]');
   await call("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});

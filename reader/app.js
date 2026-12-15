@@ -551,7 +551,7 @@
     const engines=[["device","On-device"],["portable","Offline language packs"],["horde","AI translation"]];
     if(contextReady())engines.push(["ai","Cloud AI"]);
     const tabs=picker("engine",engines);
-    if(!FerryAccount.profile())return tabs+'<p class="small muted">AI can improve dialogue using story context. Sign in to use it; an internet connection is required.</p>';
+    if(!FerryAccount.profile())return tabs+'<p class="small muted">AI can improve dialogue using story context. Sign in and connect to the internet to use it.</p>';
     if(selectedEngine()==="ai")return tabs+'<p class="small muted">The cloud service receives recognized text and nearby dialogue. If the daily allowance runs out, you can retry the remaining passages later.</p>';
     const sharing='<p class="small muted">Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.</p>';
     if(selectedEngine()!=="horde")return tabs+(screen==="choose"&&FerryAccount.profile()?sharing:"");

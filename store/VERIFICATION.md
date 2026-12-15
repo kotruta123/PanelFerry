@@ -1,6 +1,21 @@
 # Panel Ferry verification
 
-Version 2.10.2 uses build 16 on Android and iOS. GitHub Actions prepares the web and mobile builds from one commit. The contextual AI Worker requires a verified account with opt-in. Earlier live checks confirmed origin and verified-account enforcement. Automated Context AI translation tests use mocked model responses.
+## 2.13.2 review
+
+Version 2.13.2 uses build 43 on Android and iOS. The review covers the simpler home illustration, English and Russian controls, guest offline access and the updated first-run guide.
+
+- All 19 shared-reader JavaScript suites pass, including Chromium tests for the guide, localization, account dialogs and offline translation entry.
+- The home illustration is a bundled SVG. English and Russian layouts pass at widths of 320, 390, 768 and 1280 pixels without horizontal overflow. Desktop and phone screenshots were also inspected.
+- Guest tests exercise both offline engines without membership requests or sign-in. Offline access also remains available for unverified accounts, unavailable plans, exhausted AI allowances and blocked online accounts.
+- The browser test starts with saved AI preferences, verifies the guest falls back to on-device translation and completes a simulated translation with the network offline. AI controls open sign-in without changing the selected offline engine. Signed-in AI mode descriptions, screen-reader language labels, live counters and language switching are covered.
+- All 36 backend tests pass with Node.js 22. The independent NumPy reference passes with a maximum logit error of 0.0182. The web build and whitespace checks pass.
+- The synchronized GitHub Actions run for commit `da47b8d` passed Android lint, APK and AAB builds, package checks, the Android emulator smoke test, iOS simulator and device builds, and web deployment. An initial Maven Central rate limit required a retry.
+
+Translation responses in the access and localization fixtures are simulated. These checks establish account behavior and interface wording. Real chapter translation quality, signed physical-device installs and app-store submission require separate verification. The test APK uses a CI debug certificate. The Android App Bundle and device IPA require release signing.
+
+## Historical 2.10.2 verification
+
+Version 2.10.2 used build 16 on Android and iOS. Earlier live checks confirmed origin and verified-account enforcement for the contextual AI Worker. The measurements below describe those earlier builds. Automated Context AI translation tests use mocked model responses.
 
 ## Earlier build verification
 
