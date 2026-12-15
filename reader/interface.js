@@ -14,6 +14,8 @@ const FerryUI=(()=>{
     "Paste a link or import a comic. Choose a language, then tap a translated bubble to check the original.":"Вставьте ссылку или выберите комикс на устройстве. Укажите язык и нажмите на переведённую реплику, чтобы увидеть оригинал.",
     "Done":"Готово",
     "Reading plan":"Тариф",
+    "Manga Translator":"Перевод манги",
+    "This account is blocked.":"Перевод для этого аккаунта приостановлен.",
     "Open the chapter in the latest reader.":"Откройте главу в обновлённом приложении.",
     "Could not check the reading plan. Try again.":"Не удалось проверить тариф. Повторите попытку.",
     "AI":"ИИ",
@@ -27,10 +29,7 @@ const FerryUI=(()=>{
     "Check the suggestion before saving.": "Проверьте вариант перед сохранением.",
     "Checking the draft": "Проверка черновика",
     "All AI": "Все ИИ",
-    "Use all AI?": "Использовать все ИИ?",
-    "Use all AI": "Использовать все ИИ",
     "AI and Cloud AI draft in parallel. Another available model checks disagreements. Cloud AI needs a verified email and available quota.": "ИИ и облачный ИИ переводят параллельно. При расхождениях перевод проверяет ещё одна доступная модель. Для облачного ИИ нужны подтверждённая почта и свободный лимит.",
-    "AI volunteers and the cloud service receive recognized text and chapter context. With a verified email, Cloud AI can propose a second draft within its free allowance. AI continues when the allowance runs out.": "Волонтёры ИИ и облачный сервис получают распознанный текст и контекст главы. Если почта подтверждена, облачный ИИ предложит второй вариант в пределах бесплатного лимита. Когда лимит исчерпан, ИИ продолжит перевод.",
     "Download or share": "Скачать или поделиться",
     "Translated chapter": "Переведённая глава",
     "Finish translating the chapter before exporting.": "Дождитесь окончания перевода главы перед сохранением.",
@@ -154,7 +153,9 @@ const FerryUI=(()=>{
     "Preferred language": "Предпочитаемый язык",
     "Used when opening a chapter.": "Используется при открытии главы.",
     "Translation engine": "Способ перевода",
-    "AI uses volunteer servers. Cloud AI shares a daily cloud allowance.": "ИИ работает на серверах добровольцев. У облачного ИИ общий дневной лимит.",
+    "Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.":"Онлайн-перевод передаёт название главы, текст, заметки и соседние реплики на внешние серверы. Операторы могут читать запросы.",
+    "Signed in":"Вход выполнен",
+    "Administrator accounts are protected from deletion.":"Аккаунт администратора защищён от удаления.",
     "Cloud AI in Automatic": "Облачный ИИ в авторежиме",
     "Use Cloud AI when available, with on-device fallback. A verified account is required.": "Использовать облачный ИИ, если он доступен, иначе переводить на устройстве. Требуется подтверждённая учётная запись.",
     "Cloud translation is awaiting deployment.": "Облачный перевод пока недоступен.",
@@ -312,6 +313,7 @@ const FerryUI=(()=>{
     "Dialogue could not be saved to this device.": "Не удалось сохранить реплику на устройстве.",
     "Dialogue saved.": "Реплика сохранена.",
     "Edit dialogue": "Изменить реплику",
+    "Apply to other exact matches in this chapter": "Применить к другим точным совпадениям в этой главе",
     "Edits are saved with this chapter on your device.": "Изменения сохраняются вместе с главой на этом устройстве.",
     "Save correction": "Сохранить исправление",
     "Manual correction": "Исправлено вручную",
@@ -401,10 +403,6 @@ const FerryUI=(()=>{
     "Your saved chapters remain available. You can download the pack again when translating.": "Сохранённые главы останутся доступны. Пакет можно загрузить заново при переводе.",
     "Remove pack": "Удалить пакет",
     "Could not remove this pack.": "Не удалось удалить пакет.",
-    "Use AI?": "Использовать ИИ?",
-    "Processing time depends on the volunteer queue.": "Скорость зависит от очереди на серверах добровольцев.",
-    "Volunteer operators can read the chapter title, recognized text, nearby dialogue and earlier translations. AI receives text only.": "Операторы серверов могут видеть название главы, распознанный текст, соседние реплики и предыдущие переводы. В ИИ передаётся только текст.",
-    "Use AI": "Использовать ИИ",
     "AI mode": "Режим ИИ",
     "Fast": "Быстрый",
     "AI team": "Команда ИИ",
@@ -570,7 +568,7 @@ const FerryUI=(()=>{
     "Mobile navigation": "Мобильное меню",
     "Skip to content": "Перейти к содержимому",
     "Panel Ferry home": "Главная Panel Ferry",
-    "Panel Ferry · Translation reader": "Panel Ferry · Чтение с переводом",
+    "Panel Ferry: Manga Translator": "Panel Ferry: Перевод манги",
     "Translate on this device.": "Перевод выполняется на этом устройстве.",
     "Ready": "Готово",
     "Paused": "Пауза",
@@ -669,7 +667,7 @@ const FerryUI=(()=>{
     document.documentElement.lang=locale;
     window.PanelHost?.language?.(locale);
     window.webkit?.messageHandlers?.panel?.postMessage({kind:"language",locale});
-    document.title=locale==="ru"?ru["Panel Ferry · Translation reader"]:"Panel Ferry · Translation reader";
+    document.title=locale==="ru"?ru["Panel Ferry: Manga Translator"]:"Panel Ferry: Manga Translator";
     for(const button of group.querySelectorAll("button"))button.setAttribute("aria-pressed",String(button.lang===locale));
     visit(document.body);
   }

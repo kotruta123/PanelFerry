@@ -14,7 +14,9 @@ On Android, Google ML Kit collects device and app details, installation identifi
 
 ## Optional online AI
 
-Online AI requires sign-in. Depending on your settings, Panel Ferry sends the chapter title, recognized text, nearby dialogue, previous translations and language choices to AI Horde, Cloudflare Workers AI or both. The selected services also receive any chapter notes and text corrections you submit for translation. Panel Ferry uses anonymous access to AI Horde. Volunteer server operators can read the text you send.
+After signing in, choose a translation method in **Settings → Translation** or in the chapter’s translation options. The chapter screen explains text sharing alongside the online choices. Selecting **AI** or **All AI** and starting translation sends text using that choice, without a second confirmation. You can change the choice before your next translation.
+
+**AI** uses AI Horde. **Cloud AI** uses Cloudflare Workers AI. **All AI** can send the same passage to both services for comparison. These services receive the chapter title, recognized text, nearby dialogue, previous translations, language choices and any chapter notes or text corrections you submit for translation. Panel Ferry uses anonymous access to AI Horde. Independent server operators can read the text you send.
 
 Enabling **Cloud image recognition** also sends cropped artwork to Cloudflare for recognition and translation. Review these choices in **Settings → Translation**.
 
@@ -22,7 +24,7 @@ The Cloudflare translation service checks your Firebase sign-in and chapter acce
 
 ## Account and sync
 
-Google Firebase Authentication processes your email address and password for sign-in, verification and recovery. Once verified, your account can sync reading settings, followed built-in titles, positions and bookmarks for catalog chapters. Google Cloud Firestore in Belgium stores this data under your user ID until account deletion. The membership service uses the verified email in your sign-in token to identify the administrator.
+Google Firebase Authentication processes your email address and password for sign-in, verification and recovery. Once verified, your account can sync reading settings, followed built-in titles, positions and bookmarks for catalog chapters. Google Cloud Firestore in Belgium stores this data under your user ID until account deletion. The membership service identifies the administrator using the verified email in the sign-in token and an account ID hash. It keeps the owner’s hash until the service operator changes the designated owner.
 
 Panel Ferry sends account requests over HTTPS. The mobile app protects the sign-in token with device storage. The web reader uses browser storage for its session, artwork, offline files and reading data. Sign out before giving someone else access to your device.
 
@@ -38,6 +40,14 @@ Email verification is required for Plus. For a complimentary code, the service s
 
 Google Play handles Android payments and payment details. To match a purchase to your account, Panel Ferry sends Google Play a hash of your account ID and checks the purchase token with Google. The membership service stores the encrypted token, a token hash, subscription status, renewal and expiry details, and the last check time. Checks remove inactive purchases once recovery ends. Cleanup also removes stale purchase records 60 days after the later of expiry or the last check. Google keeps its own transaction records.
 
+## Reader activity, moderation and appeals
+
+The membership service records a hash of your account ID and the time of your most recent activity with that service, rounded down to a 15-minute interval. The administrator can search these records and see the block status, reason and date. **Settings → Reading plan** shows the first 16 characters of your hash as your **Reader ID**.
+
+Routine cleanup removes the activity record for an unblocked account after 90 days of inactivity. A block for spam, abuse, fraud, rights violations or other misuse keeps the record until the administrator lifts the block or you delete the account. Lifting a block clears the reason and block date. The ordinary activity retention period then applies.
+
+A block stops translations, gift redemption and purchase verification. You can still check your status, manage Google Play billing and delete your reader account. To appeal, use **Public support** below and include only your reader ID and a brief explanation. GitHub issues are public. Posting your ID links it to your public GitHub profile. Keep personal details and payment information private.
+
 ## Advertising
 
 Free accounts may see a banner outside the reader. On Android, Panel Ferry requests non-personalized ads from Google AdMob. Google’s User Messaging Platform checks whether a consent form is required. Where available, use **Settings → Reading plan → Ad privacy choices** to review your selection.
@@ -50,11 +60,13 @@ You can delete your cloud account from a web browser or the app. Open **Settings
 
 Select **Delete account**, enter your password again and confirm **Delete account**. If the connection breaks during deletion, sign in again and repeat those steps to finish.
 
+Blocked readers can delete their own accounts. Only the protected account used to administer the service has self-deletion disabled.
+
 To stop renewal, open **Google Play → Payments & subscriptions → Subscriptions**, select **Panel Ferry** and choose **Cancel subscription**. An active Google Play subscription continues to bill after account deletion. Deletion removes the account link used to restore Plus. A new account with the same email has a different ID.
 
 ## What gets deleted
 
-On successful deletion, Panel Ferry erases synced settings, bookmarks, followed titles, reading positions, chapter reservations, purchase tokens and subscription records, complimentary access and code attempt counts. It removes the Firebase sign-in account and detaches your account from any redeemed codes. The service keeps the code inventory and dates to prevent reuse.
+On successful deletion, Panel Ferry erases synced settings, bookmarks, followed titles, reading positions, chapter reservations, reader activity and block records, purchase tokens and subscription records, complimentary access and code attempt counts. It removes the Firebase sign-in account and detaches your account from any redeemed codes. The service keeps the code inventory and dates to prevent reuse.
 
 To block older sessions, the membership service flags a hash of your account ID for one hour and removes it during the next cleanup after that period. For accounts with sync, an empty closed record with the former user ID stays in Firestore indefinitely to prevent older sessions from restoring deleted data. The separate translation request counts expire at the daily reset described in the privacy policy.
 

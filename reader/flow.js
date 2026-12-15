@@ -40,6 +40,9 @@ const FerryFlow=(()=>{
       return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete&&r.text?.trim()&&!knownSound(r)).map(r=>({lang:r.lang,text:r.text,lettering}));
     });
   }
+  function effectHistory(items){
+    return items.flatMap(item=>item.regions||[]).filter(r=>r.effect&&!r.incomplete).map(r=>r.text).slice(-5);
+  }
   function chapterContext(doc,first,target,scene){
     const title=(doc.title||"").slice(0,160);
     const heading=doc.translatedTitle&&doc.translatedTitle!==doc.title?
@@ -140,6 +143,7 @@ const FerryFlow=(()=>{
     return {
       chapter:chapterContext(doc,index,doc.target,[{type:"image",regions:[region]}]),
       neighbors:{
+        effects:effectHistory([...doc.items.slice(Math.max(0,index-5),index),before]),
         before:contextRows([...doc.items.slice(Math.max(0,index-4),index),before]),
         after:contextRows([after,...doc.items.slice(index+1,index+5)])
       }
@@ -275,9 +279,11 @@ const FerryFlow=(()=>{
     function showSounds(i){
       const item=doc.items[i];
       if(!target||!item.regions?.length||typeof FerryHorde==="undefined")return;
+      const recent=effectHistory(doc.items.slice(Math.max(0,i-5),i));
       for(const row of item.regions){
         if(row.incomplete||row.edited||!row.effect)continue;
-        const text=FerryHorde.soundEffect(row.text,target,true,row.graphic);
+        const text=FerryHorde.soundEffect(row.text,target,true,row.graphic,recent);
+        recent.push(row.text);
         if(text)row.translated=text;
       }
     }
@@ -419,7 +425,9 @@ const FerryFlow=(()=>{
             }
           }
           const first=selected[0]??0,last=selected.at(-1)??0;
-          const lookahead=doc.items.slice(last+1,last+(contextAI?5:3));
+          const lookahead=doc.items.slice(last+1,last+5);
+          if(!contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
+            selected.some(i=>doc.items[i].regions?.some(r=>/^끊지\s*마(?:세요)?[.!…]*$/u.test(r.text))))break;
           // Use spare capacity when scanning is ahead, but never hold a
           // full eight-line scene waiting for extra panels.
           if(!intro&&!heldFragment&&imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
@@ -437,7 +445,8 @@ const FerryFlow=(()=>{
             titleDone=true;doc.translatedTitle=doc.translatedTitle||doc.title;break;
           }
           const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
-          const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-(contextAI?16:2)),first)),
+          const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-(contextAI?16:6)),first)),
+            effects:effectHistory(doc.items.slice(Math.max(0,first-5),first)),
             after:contextRows(lookahead)};
           const chapter=contextAI?chapterContext(doc,first,target,subset.items):"";
           const retrying=subset.items.some(it=>it.translationIssue||it.detailedRetry);

@@ -96,11 +96,21 @@
     }
     visit(document.body, document.documentElement.lang || "");
     flush();
-    let next = document.querySelector("a[rel~=next],link[rel~=next]");
+    const policy=window.__panelFerryClean&&window.__panelFerryAdPolicy;
+    function validNext(link){
+      if(!link.getAttribute("href"))return false;
+      if(!policy)return true;
+      try{
+        const destination=new URL(link.href);
+        return policy.samePublisher(destination,location)&&!policy.adURL(destination)&&
+          !link.closest(policy.slots)&&!destination.username&&!destination.password;
+      }catch{return false;}
+    }
+    let next=Array.from(document.querySelectorAll("a[rel~=next],link[rel~=next]")).find(validNext);
     if (!next) {
       const labels = new Set(["next", "next chapter", "next page", "следующая глава", "следующая страница", "次の話", "次のページ", "次へ", "다음 화", "다음화", "다음 페이지", "下一話", "下一话", "下一章"]);
       next = Array.from(document.querySelectorAll("a[href]")).find(a => labels.has((a.getAttribute("aria-label") || a.title || a.textContent ||
-      "").trim().toLowerCase().replace(/^[ ›»→➜]+|[ ›»→➜]+$/g, "")));
+      "").trim().toLowerCase().replace(/^[ ›»→➜]+|[ ›»→➜]+$/g, ""))&&validNext(a));
     }
     if (items.length > 4000 || JSON.stringify(items).length > 1200000)throw Error("The page is too large. Open a single chapter.");
     if(window.__panelFerryLayout)window.__panelFerryLayout.register(targets);

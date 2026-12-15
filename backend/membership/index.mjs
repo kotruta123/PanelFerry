@@ -1,12 +1,13 @@
 import {createRemoteJWKSet, jwtVerify} from "jose";
 import {digest, packageName, RequestError, validDigest, validToken} from "./play.mjs";
+import {administration, moderation, removal} from "./ledger.mjs";
 export {Membership} from "./ledger.mjs";
 
 const firebaseKeys = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const googleKeys = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"));
 const route = "/v1/membership";
 const notificationRoute = "/v1/google-play-notifications";
-const administration = new Set(["admin", "create", "revoke"]);
+const reasons = new Set(["spam","abuse","fraud","rights","other"]);
 const invalid = () => new RequestError(400, "INVALID_REQUEST", "Invalid membership request.");
 
 function token(request) {
@@ -76,14 +77,21 @@ async function body(request) {
 
 function action(input, auth, redeemable) {
   const op = input?.op;
-  if (!["status","claim","check","verify","redeem","admin","create","revoke","delete"].includes(op)) throw invalid();
-  if (op === "delete" && Date.now() - auth.login > 600_000) {
+  if (!["status","claim","check","verify","redeem"].includes(op) && !administration.has(op) && !removal.has(op)) throw invalid();
+  if (removal.has(op) && Date.now() - auth.login > 600_000) {
     throw new RequestError(403, "RECENT_LOGIN", "Sign in again before deleting your account.");
   }
-  if (["verify","redeem","admin","create","revoke"].includes(op) && !auth.verified) {
+  if ((op === "verify" || op === "redeem" || administration.has(op)) && !auth.verified) {
     throw new RequestError(403, "VERIFY_EMAIL", "Verify your email first.");
   }
   if (administration.has(op) && !auth.admin) throw new RequestError(403, "FORBIDDEN", "Administrator access required.");
+  if (moderation.has(op)) {
+    const {query="", blockedOnly=false, accountId, reason} = input;
+    if (typeof query !== "string" || !/^[a-f0-9]{0,64}$/i.test(query.trim()) || typeof blockedOnly !== "boolean") throw invalid();
+    if (op !== "readers" && !validDigest(accountId)) throw invalid();
+    if (op === "block" && !reasons.has(reason)) throw invalid();
+    return {op, query:query.trim().toLowerCase(), blockedOnly, accountId, reason:op === "block" ? reason : ""};
+  }
   if (op === "claim" || op === "check") {
     if (!validDigest(input.chapter)) throw invalid();
     return {op, chapter:input.chapter};

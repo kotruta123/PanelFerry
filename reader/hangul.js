@@ -58,6 +58,22 @@ const FerryHangul = (() => {
     return [...scores].sort((a,b)=>b[1]-a[1]).slice(0,2);
   }
 
+  // Compare a slanted, single-syllable silhouette against upright type.
+  // The neural reader must independently agree on the character.
+  async function matchBrush(crop,text){
+    const font=await fonts();
+    if(!font)return;
+    const {width:w,height:h}=crop;
+    const corrected=new OffscreenCanvas(w,h),ctx=corrected.getContext("2d");
+    ctx.fillStyle="#fff";ctx.fillRect(0,0,w,h);
+    ctx.transform(1,0,.19,1,-.095*h,0);
+    ctx.drawImage(crop,0,0);
+    const data=ctx.getImageData(0,0,w,h).data;
+    const [first,second]=closest(stretched(data,w,[0,0,w,h],false),font);
+    if(first?.[0]===text)return first[1];
+    if(second?.[0]===text&&first[1]-second[1]<.015)return second[1];
+  }
+
   // A low-confidence OCR line can still have evenly spaced, individually legible syllables.
   async function readSyllables(data,width,height,line,inverted){
     const [x,y,w,h]=line;
@@ -204,5 +220,5 @@ const FerryHangul = (() => {
     }
     return clean/total>=.85?[a,b,Math.max(c,r+1),d]:box;
   }
-  return {recover,readSyllables,sameLineInk,trailingInk,includePunctuation};
+  return {recover,readSyllables,sameLineInk,trailingInk,includePunctuation,matchBrush};
 })();

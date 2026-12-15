@@ -51,12 +51,20 @@ try{
     "Pages must allow rendering direct HTTPS images.");
   for(const [language,file] of [["en","index.html"],["ru","ru.html"]]){
     const page=folder=>fs.readFileSync(path.join(buildRoot,"outputs","pages",folder,file),"utf8");
-    const privacy=page("privacy"),deletion=page("account-deletion");
-    assert.ok(privacy.includes('href="../account-deletion/'+file+'"')&&privacy.includes("AI Horde"));
+    const privacy=page("privacy"),deletion=page("account-deletion"),terms=page("terms");
+    assert.ok(privacy.includes("AI Horde")&&privacy.includes("Cloudflare Workers AI"));
+    assert.ok(privacy.includes("90")&&privacy.includes("15-")&&privacy.includes("16"));
     assert.ok(deletion.includes('href="../#account-'+language+'"')&&deletion.includes("Firebase"));
-    for(const text of [privacy,deletion]){
+    assert.ok(terms.includes("Google Play")&&terms.includes("00:00")&&terms.includes("Panel Ferry Plus"));
+    const pages={privacy,"account-deletion":deletion,terms};
+    for(const [folder,text] of Object.entries(pages)){
       assert.ok(text.includes('<html lang="'+language+'">')&&text.includes("Panel Ferry"));
-      assert.doesNotMatch(text,/\*\*|<script/);
+      assert.ok(text.includes('href="https://github.com/kotruta123/PanelFerry/issues"'));
+      assert.ok(text.includes('href="'+(language==="en"?"ru.html":"index.html")+'"'));
+      for(const target of Object.keys(pages)){
+        if(target!==folder)assert.ok(text.includes('href="../'+target+'/'+file+'"'),folder+" links to "+target);
+      }
+      assert.doesNotMatch(text,/\*\*|<script|volunteer|волонт[её]р|TERMS-DRAFT|\[Legal name|\[Date\]/iu);
     }
   }
 }finally{

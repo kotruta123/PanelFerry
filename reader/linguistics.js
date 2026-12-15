@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=47;
+  const recognitionVersion=48;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -834,7 +834,8 @@
     async function scanPanel(img,language,detailed,probeRaw){
       if((language==="ko"||probeRaw)&&paddle){
         const rows=await paddle.read(img,detailed);check();
-        if(rows&&(language==="ko"||rows.some(r=>r.confidence>=.82&&/[가-힣]{3}/u.test(r.text)))){
+        if(rows&&(language==="ko"||rows.some(r=>r.confidence>=.82&&/[가-힣]{3}/u.test(r.text)||
+            r.confidence>=.94&&(r.display||r.isolated||r.graphic?.single)))){
           if(page.comic){
             const banner=FerryDialogue.promotionHeader(rows,img.naturalWidth,img.naturalHeight);
             if(banner){
@@ -857,6 +858,17 @@
           }
           if(result.length){
             titleCard(img,result);
+            // A raw chapter may already have English or Spanish dialogue
+            // beside a Korean sound. Keep those complete lines in the
+            // original script instead of classifying the whole page as Korean.
+            if(probeRaw&&result.some(r=>r.display||r.isolated||r.graphic?.single)){
+              const latin=rows.filter(r=>!r.effect&&r.confidence>=.86&&!hangul.test(r.text)&&
+                /\p{Script=Latin}{2}/u.test(r.text)&&!result.some(other=>FerryDialogue.coverage(r.box,other.box)>.35));
+              if(latin.length){
+                result.push(...FerryDialogue.finish(latin,img.naturalWidth,img.naturalHeight,detect,language));
+                result.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
+              }
+            }
             if(rows.some(r=>/[(（][)）]/u.test(r.text)||/^[(（][^가-힣]{0,4}[)）]$/u.test(r.text))){
               const secondary=await recognize(img,language,false,detailed).catch(()=>[]);
               for(const region of result){
@@ -928,7 +940,8 @@
         if(Math.max(edge[j],edge[j+1],edge[j+2])<20)black++;
       }
       // Outlined effects can cross dark art or the white margin above it.
-      const rimmed=paddle&&highlights>=3&&paper>width*.03&&black>0;
+      const continuation=p.regions.some(r=>r.graphic?.single);
+      const rimmed=paddle&&highlights>=3&&(paper>width*.03||continuation)&&black>0;
       const illustrated=typeof FerryEffects!=="undefined"&&(highlights>=4&&paper<width*.24||rimmed);
       if(!nearEdge&&!illustrated&&Math.max(paper,black)<width*.24)return;
       fetchPanel(i+1);
@@ -946,7 +959,11 @@
         else effects=await FerryEffects.detect(data,width,depth*2).catch(()=>[]);
         check();
         for(const row of effects){
-          if(!crosses(row.box[1]*depth*2,row.box[3]*depth*2))continue;
+          const topEdge=row.box[1]*depth*2,bottomEdge=topEdge+row.box[3]*depth*2;
+          // A tall outlined effect can end exactly at the cut. In that case
+          // the full-panel scan rejects its last stroke as part of the border.
+          const touches=row.graphic?.single&&topEdge<depth-3&&Math.abs(bottomEdge-depth)<=3;
+          if(!touches&&!crosses(topEdge,row.box[3]*depth*2))continue;
           const frame=FerryLettering.effectSeam(ctx,width,depth*2,row);
           if(!frame)continue;
           const {left,top,w,h,strokes}=frame,upper=depth-top,lower=h-upper;

@@ -27,7 +27,7 @@ if(!chrome){
 }
 
 const reader=new URL("../reader/",import.meta.url);
-const scripts=["web-bridge","reading-data","sources","catalog","releases","library"]
+const scripts=["publisher-policy","web-bridge","reading-data","sources","catalog","releases","library"]
   .map(file=>readFileSync(new URL(file+".js",reader),"utf8")).join("\n");
 const browser=await openChromium(new URL("sources.js",reader).href);
 try{

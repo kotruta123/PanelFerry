@@ -120,9 +120,9 @@ def check_account():
 
 def smoke():
     launch()
+    locate("Skip", button=True)
+    tap("Skip", button=True)
     locate("Translate a page")
-    locate("Your first chapter", scroll=True)
-    tap("Done", scroll=True, button=True)
     locate("New original chapters", scroll=True)
     tap("Try the sample chapter", scroll=True, up=False)
     open_russian_sample()

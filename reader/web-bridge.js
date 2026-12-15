@@ -6,18 +6,14 @@ const FerryWeb=(()=>{
   const supportedImage=/^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i;
   const imagePath=/\.(?:png|jpe?g|gif|webp|avif|bmp)$/i;
   const skip="script,style,noscript,template,svg,form,input,button,video,audio,canvas,iframe,object,embed,head,[hidden],[aria-hidden='true']";
-  const adSlot="ins.adsbygoogle,[data-ad-slot],[data-ad-client],[data-ad-format],[data-ad-zone],[data-ad-unit],"+
-    "[data-ad-placement],[data-advertisement],[id^=google_ads_],[id^=div-gpt-ad],[id^=ad-slot-],"+
-    "[aria-label='Advertisement' i],.ad-banner,.ad-overlay,.ad-container,.sponsored-banner,.exo-native-widget,.ad-placeholder";
-  const adCopy=/\b(?:join\s+instacams|cam\s+to\s+cam\s+now|create\s+your\s+ai\s+girl|your\s+ai\s+slut\s+is\s+waiting)\b/i;
+  const policy=window.__panelFerryAdPolicy;
   const promotionalImage=(src,className,alt,id)=>{
     const value=[src,className,alt,id].join(" ");
     return /\b(?:logo|banner|sponsor|advert(?:isement)?|promo(?:tion)?|avatar|watermark)\b/i.test(value)||
       /\b(?:read|watch)\s+(?:manga|manhwa|webtoon|comics?)\s+online\b/i.test(value)||
       /\b(?:manga|manhwa|webtoon|comics?)\s+online\s+(?:free|for\s+free)\b/i.test(value);
   };
-  const overlays="[role=dialog],[class*='toast' i],[class*='popup' i],[class*='push-notification' i],[style*='fixed' i]";
-  const storySelector=".reading-content,.read-content,#chapter-images,#comic_view_area,#toonLayer,.wt_viewer,.viewer_img,.chapter-content,.reader-area,.comic-reader";
+  const storySelector=policy.story;
   const block=new Set("ADDRESS ARTICLE ASIDE BLOCKQUOTE CAPTION DD DIV DL DT FIGCAPTION FIGURE FOOTER H1 H2 H3 H4 H5 H6 HEADER LI MAIN NAV OL P PRE SECTION TABLE TD TH TR UL BR".split(" "));
   const chapterNext=/^(?:next|next chapter|next page|следующая глава|следующая страница|次の話|次のページ|次へ|다음 화|다음화|다음 페이지|下一話|下一话|下一章)$/iu;
 
@@ -175,13 +171,13 @@ const FerryWeb=(()=>{
           blocked=true;
         }
       }
-      return blocked;
+      return blocked||policy.adURL(url);
     };
   }
   function snapshot(source,blocks){
     const url=source.url;
+    if(blocks?.(new URL(url)))throw Error("The link matches an advertising filter. You can turn off ad filtering in Settings.");
     if(supportedImage.test(source.mime)){
-      if(blocks?.(new URL(url)))throw Error("The link matches an advertising filter. You can turn off ad filtering in Settings.");
       return {url,title:new URL(url).hostname,items:[{type:"image",src:url}]};
     }
     if(source.mime==="text/plain"&&!/^\s*<(?:!doctype|html|head|body|main|article|section|div|p|img|h[1-6])\b/i.test(source.body)){
@@ -198,12 +194,11 @@ const FerryWeb=(()=>{
     for(const element of content.querySelectorAll(skip))element.remove();
     let ads=0;
     if(blocks){
-      for(const el of content.querySelectorAll(adSlot+","+overlays)){
-        const reader=storySelector+",article,main";
-        if(!content.contains(el)||el.matches(reader)||el.querySelector(reader))continue;
-        if(el.matches(adSlot)||adCopy.test((el.textContent||"").slice(0,800))){
-          el.remove();ads++;
-        }
+      for(const el of content.querySelectorAll(policy.slots+","+policy.overlays+",a[href]")){
+        if(!content.contains(el))continue;
+        const href=targetURL(el.getAttribute("href"),url);
+        const ad=el.matches(policy.slots)||href&&blocks(href)||el.matches(policy.overlays)&&policy.promotional(el);
+        if(ad&&!policy.protectsContent(el)){el.remove();ads++;}
       }
     }
     const story=content.querySelector(storySelector)||content.querySelector("article,main");
@@ -253,12 +248,26 @@ const FerryWeb=(()=>{
     for(const node of content.childNodes)visit(node,{lang:rootLang,secondary:false,level:0});
     flush();
     if(!items.length)throw Error("No readable content was available without running the publisher’s scripts. Try importing the images or CBZ.");
-    const next=content.querySelector("a[rel~=next],link[rel~=next]")||Array.from(content.querySelectorAll("a[href]")).find(a=>
-      chapterNext.test((a.getAttribute("aria-label")||a.getAttribute("title")||a.textContent).trim().replace(/[›»→]+$/u,"").trim()));
-    const nextURL=targetURL(next?.getAttribute("href"),url),warnings=[];
+    const base=new URL(url),warnings=[];
+    function nextLink(link){
+      const candidate=targetURL(link.getAttribute("href"),url);
+      if(!candidate||!policy.samePublisher(candidate,base)||blocks?.(candidate))return "";
+      return candidate.href;
+    }
+    let next="";
+    for(const link of content.querySelectorAll("a[rel~=next],link[rel~=next]")){
+      next=nextLink(link);
+      if(next)break;
+    }
+    if(!next)for(const link of content.querySelectorAll("a[href]")){
+      const label=link.getAttribute("aria-label")||link.getAttribute("title")||link.textContent;
+      if(!chapterNext.test(label.trim().replace(/[›»→]+$/u,"").trim()))continue;
+      next=nextLink(link);
+      if(next)break;
+    }
     if(items.length>=500)warnings.push("Only the first 500 readable sections were imported.");
     if(ads)warnings.push("Filtered "+ads+" identified advertising elements.");
-    return {url,title,publisherTitle,lang:rootLang,items,next:nextURL?.hostname===new URL(url).hostname?nextURL.href:"",warnings,blockedAds:ads,
+    return {url,title,publisherTitle,lang:rootLang,items,next,warnings,blockedAds:ads,
       comic:!!story?.matches(storySelector)&&items.some(item=>item.type==="image")};
   }
   function open(raw,token,blockAds=true){

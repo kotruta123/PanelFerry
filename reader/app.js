@@ -241,6 +241,7 @@
     put(current).catch (() => { });
   }
   function change(view, keep = false) {
+    if(view!=="home")FerryWelcome.leave();
     FerryLayout.close();
     clearTimeout(progressTimer);clearTimeout(toastTimer);$("#toast").textContent="";
     if (screen==='loading'){
@@ -359,10 +360,13 @@
       '<label class="field" for="link">Website or chapter link</label><div class="inputwrap">'+ic("link")+
       '<input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste a link" required>'+
       '<button class="btn primary" type="submit">Open page '+ic("arrow")+'</button></div><p id="formerror" class="error" role="alert"></p></form>'+
-      '<div class="actions">'+action("importFiles","Import comic or images","image","linkbtn")+
-      (browser?action("testWebChapter","Open Korean test chapter","book","linkbtn"):"")+'</div>'+
+      '<div class="hero-actions"><label class="hero-language">'+ic("globe")+optionPref("target",Object.entries(FerryTargets).map(([k,v])=>[k,v.native]))+'</label>'+
+      action("importFiles","Import comic or images","image","linkbtn")+'</div>'+
       (browser&&!FerryWeb.relayAvailable?'<p class="small">Open a site that allows browser imports, or bring your own images or CBZ.</p>':"")+
-      '</div>'+action("sample","Try the sample chapter","book","sample-link")+'</section>'+recent+releasesSection();
+      '</div>'+action("sample","Try the sample chapter","book","sample-link")+'</section>'+recent+releasesSection()+
+      '<footer class="home-actions">'+action("replayTour","Quick guide","book","linkbtn")+
+      (browser?action("testWebChapter","Open Korean test chapter","scan","linkbtn"):"")+
+      action("terms","Terms of use","","linkbtn")+action("privacy","Privacy policy","","linkbtn")+'</footer>';
     FerryWelcome.home(main,{prefs,ic,optionPref});
     if(link)$("#link").value=link;
     if(focused)$("#link").focus({preventScroll:true});
@@ -483,7 +487,7 @@
       pref("Text size","Applies to the reading text.",picker("size",[[17,"Small"],[20,"Medium"],[24,"Large"]]))+
       '</div></details>'+group("translationPreferences","globe","Translation")+
       pref("Preferred language","Used when opening a chapter.",optionPref("target",Object.entries(FerryTargets).map(([k,v])=>[k,v.native])))+
-      pref("Translation engine",FerryAccount.profile()?"AI uses volunteer servers. Cloud AI shares a daily cloud allowance.":"Translate on this device.",engineControls())+
+      pref("Translation engine",FerryAccount.profile()?"Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.":"Translate on this device.",engineControls())+
       (FerryAccount.profile()&&contextReady()?pref("Cloud AI in Automatic","This option sends recognized text and nearby dialogue to the cloud service for translation. On-device translation continues when the free quota is full.",
         action(prefs.contextAI?"contextOff":"contextOn",prefs.contextAI?"Turn off":"Enable for Automatic"))+
       pref("Cloud image recognition","Use Cloud AI to recheck panels that the local scan could not read.",
@@ -549,7 +553,8 @@
     }
     const tabs=picker("engine",[...engines,["portable","Expanded offline"]]);
     if(selectedEngine()==="ai")return tabs+'<p class="small muted">The cloud service receives recognized text and nearby dialogue. If the daily allowance runs out, you can retry the remaining passages later.</p>';
-    if(selectedEngine()!=="horde")return tabs;
+    const sharing='<p class="small muted">Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.</p>';
+    if(selectedEngine()!=="horde")return tabs+(screen==="choose"&&FerryAccount.profile()?sharing:"");
     const help={
       standard:"Uses the preferred available translator with chapter context.",
       fast:"Sends one request to the first available compatible model. Queue times vary.",
@@ -558,7 +563,7 @@
     };
     return '<div class="horde-options">'+tabs+'<p class="field">AI mode</p>'+
       picker("hordeMode",[["standard","Standard"],["fast","Fast"],["team","AI team"],["all","All AI"]])+
-      '<p class="small muted">'+help[prefs.hordeMode]+'</p></div>';
+      '<p class="small muted">'+help[prefs.hordeMode]+'</p>'+(screen==="choose"?sharing:"")+'</div>';
   }
   const dialogueCount=value=>value+(value===1?" dialogue line":" dialogue lines");
   const pendingNotes=new WeakMap();
@@ -1114,25 +1119,50 @@
     }catch(e){if(form.isConnected)toast(e.message);}
     finally{if(form.isConnected)button.disabled=false;}
   }
-  async function storeCorrection(rec,i,index,region){
-    const item=rec.doc.items[i],prior=item.regions;
-    const regions=prior.slice();
-    if(index<0)regions.push(region);else regions[index]=region;
-    const previous={regions:prior,translationIssue:item.translationIssue,aiIssue:item.aiIssue,ocrReview:item.ocrReview};
-    item.regions=regions;
-    item.translationIssue=regions.find(r=>r.translationIssue)?.translationIssue||"";
-    item.aiIssue=regions.find(r=>r.aiIssue)?.aiIssue||"";
-    if(prior[index]?.incomplete&&!regions.some(r=>r.incomplete))item.ocrReview=false;
+  function matchingLines(rec,source){
+    if(rec.inFlight||!source?.text||source.incomplete)return [];
+    const key=text=>text.normalize("NFC").trim().replace(/\s+/gu," ");
+    const original=key(source.text);
+    const matches=[];
+    rec.doc.items.forEach((item,i)=>item.regions?.forEach((row,j)=>{
+      if(row!==source&&!row.edited&&!row.incomplete&&row.continued===undefined&&row.text&&
+        row.lang===source.lang&&!!row.effect===!!source.effect&&key(row.text)===original)matches.push([i,j]);
+    }));
+    return matches;
+  }
+  async function storeCorrection(rec,i,index,region,repeat=false){
+    const source=rec.doc.items[i].regions[index];
+    const matches=repeat?matchingLines(rec,source):[];
+    const previous=new Map();
+    for(const [section,line] of [[i,index],...matches]){
+      const item=rec.doc.items[section];
+      if(!previous.has(section)){
+        previous.set(section,{regions:item.regions,translationIssue:item.translationIssue,aiIssue:item.aiIssue,ocrReview:item.ocrReview});
+        item.regions=item.regions.slice();
+      }
+      if(line<0)item.regions.push(region);
+      else if(section===i&&line===index)item.regions[line]=region;
+      else item.regions[line]={...item.regions[line],text:region.text,translated:region.translated,
+        edited:true,translationProvider:"Manual correction",translationIssue:"",aiIssue:""};
+    }
+    for(const section of previous.keys()){
+      const item=rec.doc.items[section];
+      item.translationIssue=item.regions.find(r=>r.translationIssue)?.translationIssue||"";
+      item.aiIssue=item.regions.find(r=>r.aiIssue)?.aiIssue||"";
+      if(section===i&&source?.incomplete&&!item.regions.some(r=>r.incomplete))item.ocrReview=false;
+    }
     if(!await put(rec).catch(()=>false)){
-      Object.assign(item,previous);
+      for(const [section,prior] of previous)Object.assign(rec.doc.items[section],prior);
       throw Error("Dialogue could not be saved to this device.");
     }
-    if(live?.rec===rec)live.flow.saveItem(i);
+    if(live?.rec===rec)for(const section of previous.keys())live.flow.saveItem(section);
   }
   function editLine(i,j){
     const r=current?.doc.items[i]?.regions?.[j];if(!r)return;
+    const repeats=matchingLines(current,r).length;
     dialog("Edit dialogue",'<form id="dialogueForm" data-item="'+i+'" data-line="'+j+'"><label class="field" for="lineSource">Recognized text · '+esc(lang(r.lang))+'</label><textarea id="lineSource" rows="3" required>'+esc(r.text)+'</textarea><label class="field" for="lineTarget">Translation · '+esc(lang(current.doc.target))+'</label><textarea id="lineTarget" rows="3" required>'+esc(r.translated||r.text)+'</textarea><p id="lineStatus" role="status" class="small muted">Edits are saved with this chapter on your device.</p>'+
-      '<div class="actions">'+(!current.inFlight&&["ai","horde"].includes(selectedEngine())?
+      (repeats?'<label class="reader-filter"><input type="checkbox" id="repeatCorrection"><span>Apply to other exact matches in this chapter</span> ('+repeats+')</label>':"")+
+      '<div class="actions">'+(!current.inFlight&&current.doc.id!==sample.id&&FerryAccount.profile()?
         '<button class="btn" type="button" data-do="translateLine">Translate this line again</button>':"")+
       '<button class="btn primary" type="submit">Save correction</button></div></form>');
   }
@@ -1150,7 +1180,7 @@
     try{
       const chapterKey=await membership.permit(rec.doc);
       if(!chapterKey||current!==rec||!form.isConnected)return;
-      const request={lang:row.lang,items:[{type:"image",regions:[{lang:row.lang,text}]}]};
+      const request={lang:row.lang,items:[{type:"image",regions:[{lang:row.lang,text,effect:row.effect,graphic:row.graphic}]}]};
       const result=await FerryDevice.translate(request,rec.doc.target,"",p=>status.textContent=FerryUI.engine(p),approvePacks,
         ()=>current===rec&&form.isConnected,{chapterKey,...options,...FerryFlow.lineContext(rec.doc,i,row),fresh:true});
       if(!form.isConnected)return;
@@ -1170,7 +1200,7 @@
     button.disabled=true;
     try{
       await storeCorrection(current,item,line,{...r,text,translated,edited:true,incomplete:false,
-        translationProvider:"Manual correction",translationIssue:"",aiIssue:""});
+        translationProvider:"Manual correction",translationIssue:"",aiIssue:""},!!$("#repeatCorrection")?.checked);
       if(form.isConnected){closeModal();refreshRead();toast("Dialogue correction saved.");}
     }catch{if(form.isConnected)toast("Your correction could not be saved. Check device storage.");}
     finally{if(form.isConnected)button.disabled=false;}
@@ -1224,6 +1254,9 @@
     return true;
   }
   let live=null,liveRequest=0,backgroundLink=null,queuedNext=null,upNext=null,libraryContext=null;
+  FerryAccess.subscribe(()=>{
+    if(FerryAccess.plan()?.blocked&&live?.flow.status().running)live.flow.pause();
+  });
   function viewing(ctx){return screen==="read"&&current===ctx?.rec;}
   function remember(ctx){return ctx?.flow&&live===ctx?draftWrite({...ctx.flow.header(),progress:ctx.rec?.progress||0,anchor:ctx.rec?.anchor,bookmark:!!ctx.rec?.bookmark}):Promise.resolve();}
   function stopLive(){
@@ -1513,22 +1546,23 @@
     const u=FerryAccount.profile();
     const buttons=!u?action("accountIn","Sign in","lock","btn primary")+action("accountNew","Create account"):
       (u.verified?action("accountSync","Sync now"):action("accountCheck","I verified my email")+action("accountVerify","Resend email"))+
-      action("accountOut","Sign out")+action("accountDelete","Delete account","","linkbtn");
+      action("accountOut","Sign out")+'<span id="deleteControl"></span>';
     const status=u?FerryAccount.status():"Sign in to translate chapters and sync your reading progress and followed series.";
-    return pref(u?esc(u.email):"Guest",esc(status),FerryAccount.configured?'<div class="actions">'+buttons+'</div>':"")+
+    return pref(u?"Signed in":"Guest",esc(status),FerryAccount.configured?'<div class="actions">'+buttons+'</div>':"")+
       action("privacy","Privacy policy","","linkbtn");
   }
   function authDialog(mode){
-    const reset=mode==="reset",remove=mode==="remove",create=mode==="create",signed=FerryAccount.profile();
+    const reset=mode==="reset",remove=mode==="remove",create=mode==="create";
+    if(remove&&(!FerryAccess.plan()||FerryAccess.plan().admin||FerryAccess.plan().deletionProtected))return;
     const title=remove?"Delete account":reset?"Reset password":create?"Create a Panel Ferry account":"Sign in to Panel Ferry";
     const intro=remove?"Cancel any subscription in Google Play separately. Enter your password to delete your account and synced data. Local chapters stay on this device.":
       reset?"Firebase will email a link to reset your password.":"Use online AI and sync reading preferences, catalog progress and followed series across devices.";
-    dialog(title,'<p>'+esc(intro)+'</p><form id="accountForm"><label class="field" for="accountEmail">Email</label><input id="accountEmail" type="email" autocomplete="email" required'+(remove?' readonly value="'+esc(signed?.email)+'"':"")+'>'+
+    dialog(title,'<p>'+esc(intro)+'</p><form id="accountForm">'+(remove?"":'<label class="field" for="accountEmail">Email</label><input id="accountEmail" type="email" autocomplete="username" required>')+
       (reset?"":'<label class="field" for="accountPass">Password</label><input id="accountPass" type="password" autocomplete="'+(create?"new-password":"current-password")+'" required '+(create?'minlength="10"':"")+'>')+
       '<p class="error" id="accountError" role="alert"></p><div class="actions"><button class="btn primary" type="submit">'+esc(remove?"Delete account":reset?"Send reset link":create?"Create account":"Sign in")+'</button>'+
       (mode==="signIn"?action("accountNew","Create account","","linkbtn")+action("accountReset","Forgot password?","","linkbtn"):"")+'</div></form>');
     $("#accountForm").onsubmit=async e=>{
-      e.preventDefault();const email=$("#accountEmail").value,input=$("#accountPass"),password=input?.value||"",button=e.target.querySelector('button[type="submit"]'),error=$("#accountError");button.disabled=true;
+      e.preventDefault();const email=$("#accountEmail")?.value||"",input=$("#accountPass"),password=input?.value||"",button=e.target.querySelector('button[type="submit"]'),error=$("#accountError");button.disabled=true;
       try{
         if(reset)await FerryAccount.reset(email);else if(remove)await FerryAccount.removeAccount(password);else await FerryAccount.enter(email,password,create);
         closeModal();
@@ -1537,7 +1571,11 @@
           $("#account").scrollIntoView({block:"center"});
         }
         toast(reset?"If the email is registered, a reset link is on its way.":remove?"Cloud account deleted.":create?"Check your email for a verification link.":"Signed in.");
-      }catch(err){error.textContent=err.message;if(input)input.value="";}finally{button.disabled=false;}
+      }catch(err){
+        error.textContent=err.code==="ADMIN_PROTECTED"?"Administrator accounts are protected from deletion.":
+          err.code==="UNAVAILABLE"?"Could not check the reading plan. Try again.":err.message;
+        if(input)input.value="";
+      }finally{button.disabled=false;}
     };
   }
   async function openSynced(url){
@@ -1574,6 +1612,7 @@
     }
     if (a === "close")return closeModal();
     if (a === "updates")return window.panelFerryShowUpdates();
+    if(a==="replayTour")return FerryWelcome.replay(main,{prefs,ic,optionPref});
     if (a === "sample")return sampleOpen();
     if(a==="testWebChapter"&&browser)return openLink(new URL("fixtures/korean-chapter.html",document.baseURI).href);
     if(a==="exportChapter"&&current&&!current.doc.originalOnly){
@@ -1603,18 +1642,6 @@
     if(a==="cloudVisionOff"||a==="cloudVisionConfirm"){
       if(a==="cloudVisionConfirm"&&!allowEngine("ai"))return;
       prefs.cloudVision=a==="cloudVisionConfirm";savePrefs(false);closeModal();settings();return;
-    }
-    if(a==="useAllAI"){
-      if(selectedEngine()!=="horde"||!allowEngine("horde"))return;
-      prefs.hordeMode="all";savePrefs(false);closeModal();
-      if(screen==="choose")chooseView(true);else settings();
-      return;
-    }
-    if(a==="useHorde"){
-      if(!allowEngine("horde"))return;
-      prefs.engine="horde";savePrefs(false);closeModal();
-      if(screen==="choose")chooseView(true);else settings();
-      return;
     }
     if (a === "importFiles")return importDialog();
     if (a === "artwork")return originalArtwork();
@@ -1736,19 +1763,14 @@
       if(r)return openLink(r.url,{titleId:r.titleId||r.url,series:r.title,chapter:r.name,url:r.url,language:r.lang});
     }
     if(a==="readCloud")return openSynced(b.dataset.val);
-    if(a==="terms")return dialog("Terms of use",
-      '<div class="stack"><p>Use Panel Ferry only with content you have permission to access and translate. Follow the publisher’s terms.</p>'+
-      '<p>Share original pages or translations only if you have the right to distribute them.</p>'+
-      '<p>Text recognition and translation can miss words or change their meaning. Check important passages against the original.</p>'+
-      '<p>Keep your password private and sign out on shared devices.</p></div>');
     if(a==="subscriptionPolicy")return dialog("Subscriptions and refunds",
       '<div class="stack"><p>Monthly Google Play subscriptions renew automatically until you cancel. Check the price and billing date at checkout.</p>'+
       '<p>In Google Play, open Payments &amp; subscriptions → Subscriptions → Panel Ferry. Choose Cancel subscription and follow the prompts.</p>'+
       '<p>Access normally continues through the paid period. Uninstalling the app or deleting your account leaves renewal active.</p>'+
       '<p>To request a refund, follow the Google Play instructions below. Eligibility depends on the purchase, your location and applicable law.</p>'+
       action("refundHelp","Google Play refund policy","globe","linkbtn")+'</div>');
-    if(a==="privacy"||a==="accountRemoval"||a==="refundHelp"){
-      const folder=a==="privacy"?"privacy/":"account-deletion/";
+    if(a==="privacy"||a==="accountRemoval"||a==="refundHelp"||a==="terms"){
+      const folder=a==="privacy"?"privacy/":a==="terms"?"terms/":"account-deletion/";
       const url=a==="refundHelp"?"https://support.google.com/googleplay/answer/2479637?hl="+FerryUI.language:
         new URL(folder+(FerryUI.language==="ru"?"ru.html":""),browser?document.baseURI:"https://kotruta123.github.io/PanelFerry/").href;
       if(browser)return window.open(url,"_blank","noopener,noreferrer");
@@ -1770,15 +1792,6 @@
       if(k==="notifyUpdates"||k==="notifyReady")return setNotification(k,b.dataset.val);
       if(k==="engine"&&!allowEngine(b.dataset.val))return;
       if(k==="hordeMode"&&(selectedEngine()!=="horde"||!allowEngine("horde")))return;
-      if(k==="hordeMode"&&b.dataset.val==="all"&&prefs.hordeMode!=="all"){
-        return dialog("Use all AI?",'<p>AI volunteers and the cloud service receive recognized text and chapter context. With a verified email, Cloud AI can propose a second draft within its free allowance. AI continues when the allowance runs out.</p>'+
-          '<div class="actions">'+action("useAllAI","Use all AI","","btn primary")+action("close","Cancel")+'</div>');
-      }
-      if(k==="engine"&&b.dataset.val==="horde"&&prefs.engine!=="horde"){
-        return dialog("Use AI?",'<p>Processing time depends on the volunteer queue.</p>'+
-          '<p>Volunteer operators can read the chapter title, recognized text, nearby dialogue and earlier translations. AI receives text only.</p>'+
-          '<div class="actions">'+action("useHorde","Use AI","","btn primary")+action("close","Cancel")+'</div>');
-      }
       prefs[k] = k === "size" ? Number(b.dataset.val) : k === "engine" ? translationEngine(b.dataset.val) : b.dataset.val;
       savePrefs();
       if(screen==="choose")chooseView(true);else settings();
@@ -1819,7 +1832,12 @@
     if(e.target.id==="chapterArtworkLanguage"){changeArtworkLanguage(e.target.value);return;}
     if(e.target.id==="sourceLanguage"){sourceOverride=e.target.value;if(live&&live.flow.doc===page)remember(live);else if(page&&page.id!==sample.id)draftWrite({stage:"ready",page,override:sourceOverride});}
     if(e.target.id==="targetLanguage"){prefs.target=e.target.value;savePrefs();const b=main.querySelector('[data-do="translateNow"]');if(b)b.innerHTML=ic("arrow")+esc("Translate to "+lang(prefs.target));}
-    if(e.target.dataset.setting){prefs[e.target.dataset.setting]=e.target.value;savePrefs();}
+    if(e.target.dataset.setting){
+      const key=e.target.dataset.setting;
+      if(!["target","artLanguage","scope","theme"].includes(key))return;
+      prefs[key]=e.target.value;savePrefs();
+      if(key==="target")for(const select of document.querySelectorAll('select[data-setting="target"]'))select.value=prefs.target;
+    }
   });
   document.addEventListener("input", e => {
     if(e.target.id==="translationNotes"&&page){pendingNotes.set(page,e.target.value);return;}
@@ -1914,6 +1932,7 @@
   window.addEventListener("online",()=>{FerryLibrary.foreground();FerryAccount.foreground();});
   window.addEventListener("pageshow",()=>FerryLibrary.foreground());
   window.ferryBack = () => {
+    if(FerryWelcome.back())return true;
     if (modal.firstChild) {
       closeModal();
       return true;
@@ -1933,7 +1952,7 @@
     recordsReady=true;
     if (screen === "home" || screen === "shelf")render();
     resumeInterrupted();
-  }).catch (() => { }).finally(()=>FerryAccount.connect({removeMembership:FerryAccess.remove,collect:collectSync,apply:applySync,changed:()=>{
+  }).catch (() => { }).finally(()=>FerryAccount.connect({protectDeletion:FerryAccess.protectDeletion,removeMembership:FerryAccess.remove,collect:collectSync,apply:applySync,changed:()=>{
     if(FerryAccess.sessionChanged()&&!FerryAccount.profile()&&live?.flow.header().target)live.flow.pause();
     resumeInterrupted();
     if(screen==="home")FerryWelcome.updateGuide(main);

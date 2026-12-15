@@ -18,10 +18,13 @@ if(!chrome){
 const reader=new URL("../reader/",import.meta.url);
 const line="스, 슬아… 왔어…?";
 const chapter=`<!doctype html><html lang="ko"><head><title>Illustrated chapter</title>
-<script src="/unexpected.js"></script></head>
+<script src="/unexpected.js"></script><link rel="next" href="/ads/skip"></head>
 <body><nav>Menu</nav><article><p>${line}</p><figure><img src="/images/promo-banner.png" alt="Read Manga Online in English Free"><img src="/tracker.gif" data-src="art.png" width="240" height="930"><figcaption>Caption</figcaption></figure>
 <div class="ad-container"><p>Sponsor copy</p><img src="/ad.png"></div><iframe src="/frame.html"></iframe>
 <div class="toast-card" style="position: fixed"><p>Join InstaCams / Cam to Cam now!</p></div>
+<a href="https://cdn.ads.example/pop"><img src="/trap.png">Click here</a>
+<a href="/popunder.php?chapter=2">Open offer</a><div class="ad-popup">Popup</div>
+<div role="dialog" class="cookie-consent"><p>Cookies and advertisement choices</p></div>
 <p>Keep this dialogue about advertisements.</p><img src="https://cdn.ads.example/promo.png">
 <img src="https://cdn.ads.example/a/allowed.png" width="250" height="300">
 <p>End of chapter</p><a href="next.html" aria-label="NEXT"></a></article></body></html>`;
@@ -40,9 +43,9 @@ const fixture=`<!doctype html><meta charset="UTF-8"><script>window.FERRY_WEB_CON
   check(token==="test"&&snapshot.url===url,"capture token and source");
   check(snapshot.title==="Illustrated chapter"&&snapshot.lang==="ko","metadata");
   check(snapshot.next===location.origin+"/preview/next.html","same-origin next chapter");
-  check(snapshot.blockedAds===3,"ad removal count");
+  check(snapshot.blockedAds===6,"ad removal count");
   const texts=snapshot.items.filter(row=>row.type==="text").map(row=>row.text);
-  check(JSON.stringify(texts)===JSON.stringify(["Menu",${JSON.stringify(line)},"Caption","Keep this dialogue about advertisements.","End of chapter"]),"reader text order");
+  check(JSON.stringify(texts)===JSON.stringify(["Menu",${JSON.stringify(line)},"Caption","Cookies and advertisement choices","Keep this dialogue about advertisements.","End of chapter"]),"reader text order and consent controls");
   const images=snapshot.items.filter(row=>row.type==="image").map(row=>row.src);
   check(JSON.stringify(images)===JSON.stringify([location.origin+"/images/promo-banner.png",location.origin+"/preview/art.png","https://cdn.ads.example/a/allowed.png"]),"lazy image and network rule filtering");
   const promo=snapshot.items.find(row=>row.src===location.origin+"/images/promo-banner.png");
@@ -83,6 +86,7 @@ const fixture=`<!doctype html><meta charset="UTF-8"><script>window.FERRY_WEB_CON
   }finally{window.fetch=originalFetch;}
   const original=await capture(url,"unfiltered",false);
   check(original.snapshot.items.some(row=>row.text?.includes("Sponsor copy")),"ad opt-out");
+  check(original.snapshot.items.some(row=>row.text?.includes("Open offer")),"popup filter opt-out");
   const direct=await capture(location.origin+"/test-image.png","picture",true);
   check(direct.snapshot.items.length===1&&direct.snapshot.items[0].type==="image","direct image");
   const picture=await FerryWeb.imageBlob(direct.snapshot.items[0].src);
@@ -112,7 +116,7 @@ const server=createServer((req,res)=>{
   }
   const routes={
     "/":{type:"text/html; charset=utf-8",body:fixture},
-    "/web-bridge.js":{type:"text/javascript",body:readFileSync(new URL("web-bridge.js",reader))},
+    "/web-bridge.js":{type:"text/javascript",body:["publisher-policy.js","web-bridge.js"].map(file=>readFileSync(new URL(file,reader),"utf8")).join("\n")},
     "/publisher-network.txt":{type:"text/plain",body:"+ads.example\n-cdn.ads.example/a/allowed"},
     "/publisher-blocklist.json":{type:"application/json",body:"[]"},
     "/preview/chapter.html":{type:"text/html; charset=utf-8",body:chapter},
@@ -143,7 +147,7 @@ try{
     });
   });
   assert.equal(result,"passed");
-  assert.deepEqual(requests.filter(path=>/\/(?:unexpected.js|tracker.gif|ad.png|frame.html|art.png)$/.test(path)),[],
+  assert.deepEqual(requests.filter(path=>/\/(?:unexpected.js|tracker.gif|ad.png|frame.html|trap.png|art.png)$/.test(path)),[],
     "Detached publisher HTML must not load publisher assets");
   console.log("Browser import retained text/image order, blocked ads before loading assets, honored opt-out, and opened a direct image.");
 }finally{

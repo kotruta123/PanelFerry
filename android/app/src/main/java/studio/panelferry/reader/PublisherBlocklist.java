@@ -12,9 +12,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Network rules for the separate publisher browser. */
 final class PublisherBlocklist {
+    private static final Pattern AD_PATH = Pattern.compile(
+        "^/(?:ads|adserver|adverts|advertisement|adclick|popunder|popcash)(?:/|(?:\\.php)?(?:\\?|$))",
+        Pattern.CASE_INSENSITIVE);
     private final Set<String> blockedHosts = new HashSet<>(), allowedHosts = new HashSet<>();
     private final Map<String, List<String>> blockedPaths = new HashMap<>(), allowedPaths = new HashMap<>();
 
@@ -45,7 +49,7 @@ final class PublisherBlocklist {
             if (dot < 0) break;
             key = key.substring(dot + 1);
         }
-        return blocked;
+        return blocked || path != null && AD_PATH.matcher(path).find();
     }
 
     private static boolean startsWith(String value, List<String> prefixes) {

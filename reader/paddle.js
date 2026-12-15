@@ -27,13 +27,21 @@ const FerryPaddle=(()=>{
           worker.onerror=event=>{clearTimeout(timer);reject(Error(event.message));};
           worker.postMessage({image,detail,artwork:artwork.get(img)},[image]);
         });
-        artwork.set(img,rows.filter(r=>["illustrated","glow","rose"].includes(r.effect)));
+        artwork.set(img,rows.filter(r=>r.isolated||["illustrated","glow","rose"].includes(r.effect)));
         return rows;
       }catch{
         failed=true;close();
       }finally{rejectPending=null;}
     }
     return {read,close};
+  }
+  // The isolated block is a second opinion on the syllable. A matching
+  // full line can also contain punctuation outside that tight crop.
+  function punctuated(row,block){
+    if(!block.isolated||row.effect||row.confidence<.94)return false;
+    const text=FerryDialogue.clean(row.text,"ko");
+    return text.startsWith(block.text)&&/^[가-힣][!?…~.]+$/u.test(text)&&
+      FerryDialogue.sensible(text,row.confidence,true)&&FerryDialogue.coverage(row.box,block.box)>.6;
   }
   // A second scale can recover a clipped syllable but lose another line in the same panel.
   function reconcile(rows,retry){
@@ -55,6 +63,12 @@ const FerryPaddle=(()=>{
         continue;
       }
       const prior=merged[match];
+      if(punctuated(row,prior))merged[match]=row;
+      if(prior.display||prior.isolated||punctuated(prior,row))continue;
+      if(row.display||row.isolated){
+        merged[match]=row;
+        continue;
+      }
       const before=prior.text.replace(/\s/gu,""),after=row.text.replace(/\s/gu,"");
       const expands=after.length>before.length&&after.includes(before);
       const shrinks=before.length>after.length&&before.includes(after);
@@ -83,9 +97,16 @@ const FerryPaddle=(()=>{
     const lettering=rows.filter(r=>r.effect&&!rows.some(line=>!line.effect&&line.confidence>=.8&&
       line.box[2]>r.box[2]*1.6&&line.text.replace(/\s/gu,"").length>=r.text.length+2&&
       FerryDialogue.coverage(line.box,r.box)>.8));
+    const blocks=rows.filter(row=>row.isolated&&!rows.some(full=>punctuated(full,row)));
     for(let row of rows){
       if(row.effect||lettering.some(word=>FerryDialogue.coverage(word.box,row.box)>.4))continue;
+      if(row.isolated&&!blocks.includes(row))continue;
+      if(!row.isolated&&blocks.some(block=>row.box[2]<block.box[2]*1.6&&FerryDialogue.coverage(row.box,block.box)>.6))continue;
       const [x,y,w,h]=row.box;
+      // Textures and partial inscriptions cut by two edges are unsafe to
+      // erase. A single cut can still be recovered with the adjacent strip.
+      if((x===0||x+w>=.999)&&(y===0||y+h>=.999)&&w<.23&&h*height<width*.1&&
+        !row.outlined&&!row.onPaper&&row.confidence<.94)continue;
       // Tiny lettering under a publisher mark can otherwise block the
       // adjacent speech and keep a successful scan in the retry queue.
       if(h*height<width*.055&&w<.17&&(

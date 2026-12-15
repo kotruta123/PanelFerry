@@ -245,7 +245,14 @@
     const engines=new Set();
     const all=[title,...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
     const reactions=[];
+    const effects=[...(options.neighbors?.effects||[])];
+    const scene=!cloud?[...(options.neighbors?.before||[]).slice(-6),...all.filter(r=>speech.has(r)&&!r.effect&&!r.incomplete),
+      ...(options.neighbors?.after||[]).slice(0,4)].map(r=>r.text.trim()).join("\n"):"";
     const ordered=all.filter(rec=>{
+      if(speech.has(rec)&&rec.edited&&rec.translated?.trim()&&(!page.target||page.target===to)){
+        engines.add("Manual correction");
+        return false;
+      }
       if(options.cloudVision&&contextAvailable&&speech.has(rec)&&rec.visionTarget===to&&rec.translated?.trim()&&rec.translationProvider){
         engines.add(rec.translationProvider);return false;
       }
@@ -254,10 +261,12 @@
       // Drawn sounds can sit between two halves of one sentence. Resolve
       // known effects before numbering the actual dialogue for translation.
       if(speech.has(rec)&&!rec.incomplete&&!rec.edited&&typeof FerryHorde!=="undefined"){
-        const sound=FerryHorde.soundEffect(rec.text,to,!!rec.effect,rec.graphic);
-        if(sound){
+        const sound=FerryHorde.soundEffect(rec.text,to,!!rec.effect,rec.graphic,effects);
+        if(rec.effect)effects.push(rec.text);
+        const local=sound||(!cloud&&!rec.effect&&FerryHorde.localDialogue?.(rec.text,to,scene));
+        if(local){
           if(community&&!rec.effect)reactions.push(rec.text);
-          rec.translated=sound;
+          rec.translated=local;
           rec.translationProvider="Translation memory";
           delete rec.translationIssue;
           engines.add(rec.translationProvider);
@@ -443,7 +452,7 @@
           if(onlineOnly)throw Error(reason);
           progress("Using on-device translation",done,entries.length);
         }
-        if(cloud&&pendingJobs().length){
+        if(cloud&&!options.fresh&&pendingJobs().length){
           const missing=pendingJobs(),values=await FerryData.read("phrases",missing.map(job=>job.localKey));check();
           await accept(missing,values,ai?"On-device translation":"Translation memory");
         }
@@ -490,7 +499,8 @@
         for(const [stage,pair] of route.entries()){
           check();const target=pair.endsWith("-en")?"en":to;
           const keys=result.map(text=>JSON.stringify(["pack26",quality,pair,target,text]));
-          const saved=await FerryData.read("phrases",keys),indices=keys.map((_,i)=>i).filter(i=>!saved[i]);
+          const saved=options.fresh?[]:await FerryData.read("phrases",keys);
+          const indices=keys.map((_,i)=>i).filter(i=>!saved[i]);
           if(indices.length){
             if(!approved.has(pair)&&!await installed(pair)){
               if(!await confirm([pair]))throw Error("Language model download paused.");approved.add(pair);
@@ -517,6 +527,11 @@
     for(const [rec,refs] of links){
       const stalled=refs.find(j=>j.issue||!j.value);
       rec.translated=stalled?rec.text:refs.map(j=>speech.has(rec)?smoothDialogue(j.value,to):j.value).join(" ");
+      // Apply speaker and context repairs after cache lookup. A different
+      // panel may reuse the same draft with different neighboring dialogue.
+      if(!stalled&&!cloud&&speech.has(rec)&&!rec.effect&&typeof FerryHorde!=="undefined"){
+        rec.translated=FerryHorde.localDialogue?.(rec.text,to,scene,rec.translated)||rec.translated;
+      }
       if(stalled)rec.translationIssue=stalled.issue||"Translation was unavailable for this passage.";
       if(!stalled)rec.translationProvider=[...new Set(refs.map(job=>job.provider))].join(" · ");
       const issue=refs.find(job=>job.aiIssue)?.aiIssue;

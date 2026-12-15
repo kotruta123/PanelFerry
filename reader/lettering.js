@@ -22,7 +22,10 @@ const FerryLettering=(()=>{
     const glyph=region.ink?.length?Math.min(85,Math.max(5,h*height/region.ink.length)):h*height;
     const margin=(region.effect==="red"?Math.max(30,width*.05):Math.min(30,Math.max(3,glyph*.27)))*scale;
     const px=region.paddle?Math.min((margin+extraWidth)/width,x*.9,(1-x-w)*.9):margin/width;
-    const py=region.paddle?Math.min(margin/height,y*.99,(1-y-h)*.99):margin/height;
+    // Display type can begin just below a hard panel edge. Its detector
+    // measures the full ink band, so keep vertical padding inside the gutter.
+    const vertical=region.display?Math.min(margin,Math.max(4,h*height*.08)):margin;
+    const py=region.paddle?Math.min(vertical/height,y*.99,(1-y-h)*.99):vertical/height;
     let box=[x-px,y-py,w+2*px,h+2*py];
     if(region.effect==="illustrated"){
       // Extend the free end of the effect even if the other end is clipped.
@@ -823,7 +826,8 @@ const FerryLettering=(()=>{
         (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||repair(pixels,w,h,lines);
       // Short printed reactions can use headline type even without an
       // exclamation point. Preserve that emphasis on verified uniform paper.
-      const enlarged=burst||region.paddle&&!region.outlined&&layer?.uniform&&lines.length===1&&lines[0][3]>=W*.22;
+      const enlarged=burst||region.paddle&&!region.outlined&&layer?.uniform&&lines.length===1&&
+        (region.display||lines[0][3]>=W*.22);
       return layer&&{box:[x/W,y/H,w/W,h/H],w,h,burst:enlarged,...layer};
     }finally{canvas.width=canvas.height=1;}
   }
@@ -930,6 +934,7 @@ const FerryLettering=(()=>{
       while(end<layer.h&&luminance(layer.rows[end])>215)end++;
       if(end-start>=layer.h*.45)return {frame,inset,textFrame:[l/W,(top+start)/H,(r-l)/W,(end-start)/H]};
     }
+    if(region.display)inset=Math.max(inset,Math.ceil(W*.035));
     return {frame,inset};
   }
 

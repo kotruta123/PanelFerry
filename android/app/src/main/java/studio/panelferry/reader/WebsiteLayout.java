@@ -95,6 +95,7 @@ final class WebsiteLayout {
 
     private boolean open(String url, String id, int ref, double position, boolean filtered) {
         if (!ReaderActivity.https(url) || id.isEmpty() || id.length() > 80) return false;
+        if (filtered && activity.publisherAd(Uri.parse(url))) return false;
         activity.ads.hide();
         close(null);
         token = id;
@@ -148,7 +149,7 @@ final class WebsiteLayout {
             retained = null;
         } else {
             discardRetained();
-            browser = activity.makePublisherBrowser();
+            browser = activity.makePublisherBrowser(blockAds);
         }
         browser.getSettings().setSupportZoom(true);
         browser.getSettings().setBuiltInZoomControls(true);

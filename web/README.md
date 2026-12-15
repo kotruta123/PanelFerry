@@ -8,7 +8,7 @@ The [public test site](https://kotruta123.github.io/PanelFerry/) is built from `
 
 The Pages workflow publishes a static build. Open CORS-enabled URLs and import PNG, JPEG, WebP, ZIP, or CBZ without a relay. Supported publishers that block CORS require the [publisher import Worker](../backend/web-import/README.md). The browser extracts readable text, links for supported chapter navigation, and artwork from static markup. Sites that require browser sessions, JavaScript-generated panels, or gated content can be opened using **Publisher site** when an import is available. The mobile apps retain their separate native publisher WebView. Image ads baked into the art are subject to the reader’s separate promotional-image detection.
 
-The browser never activates imported publisher scripts, frames, or popups. The ad filter removes known network URLs and recognized static ad slots before the reader loads their images. Native ad filtering also detects delayed overlays in open shadow roots.
+The browser never activates imported publisher scripts, frames, or popups. The ad filter removes known network URLs and recognized static ad slots before the reader loads their images. Mobile publisher views also filter delayed overlays in open shadow roots and suppress unsolicited popup navigation when filtering is enabled.
 
 ## Cloud configuration
 
@@ -19,7 +19,7 @@ The Pages build uses the deployed public Worker origins in `reader/web-config.js
 | `PANELFERRY_IMPORT_ORIGIN` | Supported publisher import and image relay |
 | `PANELFERRY_AI_ORIGIN` | Context AI for verified readers |
 
-Cloudflare Workers Free has an account-wide daily allocation of 10,000 AI Neurons. The Context AI Worker also enforces reader and service quotas. **Context AI** uses Gemma 4 to translate recognized text with nearby dialogue. **Cloud image recognition** optionally sends cropped artwork and nearby dialogue to Gemma 4 when local OCR needs help. Use **Automatic** for local fallback. **AI Horde** uses the free volunteer-hosted chat API directly and requires no Cloudflare allowance. [Context AI Worker](../backend/cloud-ai/README.md) · [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+Cloudflare Workers Free has an account-wide daily allocation of 10,000 AI Neurons. The Context AI Worker also enforces reader and service quotas. **Context AI** uses Gemma 4 to translate recognized text with nearby dialogue. **Cloud image recognition** optionally sends cropped artwork and nearby dialogue to Gemma 4 when local OCR needs help. Use **Automatic** for local fallback. **AI Horde** uses the public chat API directly and requires no Cloudflare allowance. [Context AI Worker](../backend/cloud-ai/README.md) · [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 To move the test site to a custom domain, update Pages and DNS, allow the new origin in both Workers, and add the new hostname to Firebase’s authorized domains if account actions use that hostname. Browser storage belongs to its original origin. Sign in and sync supported metadata before switching domains. [GitHub Pages custom domains](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages/about-custom-domains-and-github-pages)
 

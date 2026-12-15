@@ -352,7 +352,8 @@ const FerryEffects=(()=>{
       const a=r-l+1,c=b-t+1;
       let edge=0,light=0,dark=0,colored=0;
       // Avoid merging in the ruler or hairline at a cut panel edge.
-      if(l>1&&t>0&&r<w-2&&b<h-1&&count>w*w*.00012&&a>w*.008&&c>w*.012&&a<w*.60&&c<w*.60){
+      const wideStroke=c>w*.22&&a>w*.12&&count>a*c*.15;
+      if((l>1||wideStroke)&&r<w-2&&t>0&&b<h-1&&count>w*w*.00012&&a>w*.008&&c>w*.012&&a<w*.60&&c<w*.60){
         for(let j=0;j<count;j++){
           const i=queue[j],p=i*4;
           if(Math.max(data[p],data[p+1],data[p+2])-Math.min(data[p],data[p+1],data[p+2])>16)colored++;
@@ -366,7 +367,10 @@ const FerryEffects=(()=>{
           }
         }
       }
-      if(!edge||light/edge<.58||colored>count*.25){
+      // A thin oval can surround the printed word and touch a giant
+      // sound below it. Keep the balloon rim out of both stroke groups.
+      const thinOutline=Math.max(a,c)>w*.12&&count<a*c*.055&&count<Math.max(a,c)*w*.009;
+      if(!edge||thinOutline||light/edge<.58||colored>count*.25){
         for(let j=0;j<count;j++)map[queue[j]]=0;
         continue;
       }
@@ -376,6 +380,12 @@ const FerryEffects=(()=>{
       for(let j=groups.length-1;j>=0;j--){
         const other=groups[j];
         if(l>other.r+gap||r<other.l-gap||t>other.b+gap||b<other.t-gap)continue;
+        const overlap=Math.min(r,other.r)-Math.max(l,other.l);
+        // A wide row of small printed dialogue can sit just above the top
+        // stroke of an impact. Keep the two baselines independent.
+        if(t>other.b&&b-t>w*.28&&other.b-other.t<w*.17&&other.r-other.l>w*.36&&other.parts.length>=5)continue;
+        if(Math.max(b-t,other.b-other.t)>w*.28&&Math.min(b-t,other.b-other.t)<w*.17&&
+           (t>other.b||b<other.t)&&overlap<.32*Math.min(r-l,other.r-other.l))continue;
         if(Math.max(r,other.r)-Math.min(l,other.l)>.78*w)continue;
         l=Math.min(l,other.l);r=Math.max(r,other.r);t=Math.min(t,other.t);b=Math.max(b,other.b);
         parts.push(...other.parts);
@@ -386,11 +396,14 @@ const FerryEffects=(()=>{
     }
     const repeated=groups.filter(g=>g.parts.length>=12&&g.parts.length<=48&&g.parts.length%4===0&&
       g.light>g.edge*.75&&g.dark<g.edge*.20&&g.r-g.l<w*.58&&g.b-g.t<w*.52);
-    return {map,bounds,repeated,groups:groups.filter(g=>{
+    const isolated=groups.filter(g=>g.parts.length>=2&&g.parts.length<=6&&g.dark<g.edge*.02&&g.light>g.edge*.93&&
+      g.b-g.t>w*.075&&g.b-g.t<w*.20&&g.r-g.l>(g.b-g.t)*.72&&g.r-g.l<(g.b-g.t)*1.12);
+    return {map,bounds,repeated,isolated,groups:groups.filter(g=>{
       const a=g.r-g.l+1,c=g.b-g.t+1;
+      const large=c>w*.26&&a>c*.75&&a<c*1.24&&g.parts.length<=6;
       return g.parts.length>=2&&g.parts.length<=18&&a>w*.085&&c>w*.07&&
         a<w*.68&&c<w*.5&&a>c*.62&&a<c*3.1&&g.dark>g.edge*(c>w*.24?.055:.16)&&
-        g.dark<g.edge*.56&&g.light>g.edge*.79;
+        g.dark<g.edge*(large?.85:.56)&&g.light>g.edge*.79;
     })};
   }
 
@@ -398,7 +411,7 @@ const FerryEffects=(()=>{
   // actually spans the join. Ordinary panel edges need no extra read.
   function crossesBrush(data,w,h){
     const {map,bounds,groups}=brushGroups(data,w,h,new Int32Array(w*h));
-    return groups.some(g=>g.t<h/2-3&&g.b>h/2+3&&brushWord(g,map,w,bounds));
+    return groups.some(g=>g.t<h/2-3&&g.b>=h/2-1&&brushWord(g,map,w,bounds));
   }
 
   function brushWord(group,map,w,bounds){
@@ -429,6 +442,7 @@ const FerryEffects=(()=>{
     if(/^힐[쯤꿈끔폼]$/u.test(word))return "힐끔";
     if(/^[멤멍멈]칫$/u.test(word))return "멈칫";
     if(/^저[박벽백]$/u.test(word))return "저벅";
+    if(word==="초악")return "촤악";
     if(word==="성금")return "성큼";
     return word;
   }
@@ -445,6 +459,21 @@ const FerryEffects=(()=>{
       pixels.data.fill(0,i,i+3);
     }
     ctx.putImageData(pixels,0,0);
+    // A tall single syllable often loses its rightmost vowel in a tight
+    // horizontal crop. Check padded silhouettes at two pitches and verify
+    // uncertain agreements against the independent Hangul raster model.
+    if(!ellipsis&&c>w*.24&&a>c*.74&&a<c*1.25&&parts.length<=6){
+      const padded=(pad,pitch)=>readLine(-a*pad,-c*pad,a*(1+2*pad),c*(1+2*pad),pitch,0,crop);
+      const one=await padded(.1,1.15);
+      if(/^[가-힣]$/u.test(one.text)&&one.confidence>=.48){
+        const two=await padded(.15,1.05);
+        if(two.text===one.text&&two.confidence>=.48){
+          const strong=Math.min(one.confidence,two.confidence)>=.89;
+          const matched=!strong&&typeof FerryHangul!=="undefined"&&await FerryHangul.matchBrush(crop,one.text);
+          if(strong||matched>=.77)return {text:one.text,angle,confidence:strong?one.confidence:matched,single:true};
+        }
+      }
+    }
     const votes=new Map();
     const settings=ellipsis?[[2.1,0],[2.25,0],[2.6,0]]:[[1.3,0],[1.7,0],[1.7,-.17],[1.3,-.17]];
     if(w<500&&!ellipsis)settings.push([1.3,0,true],[1.7,0,true],[2.1,0,true]);
@@ -456,6 +485,10 @@ const FerryEffects=(()=>{
       if(!/^[가-힣]{1,5}[!?…]*$/u.test(text)||reading.confidence<.64)continue;
       const prior=votes.get(text);
       if(prior&&Math.max(prior,reading.confidence)>=.74){
+        // The clipped double consonant on the left of 빠 is often decoded
+        // as two entire syllables. Only join them in a single square of ink.
+        if(l===1&&text==="비버"&&c>w*.26&&a<c*1.1&&a>c*.8)
+          return {text:"빠",angle,confidence:Math.max(prior,reading.confidence),single:true};
         return {text,angle,confidence:Math.max(prior,reading.confidence)};
       }
       votes.set(text,reading.confidence);
@@ -495,12 +528,33 @@ const FerryEffects=(()=>{
       graphic:{kind:"brush",width:w,seeds,count,ink,stacked:true}};
   }
 
+  // The detector sometimes splits a single printed Hangul block into
+  // separate upper and lower words. Only reread it on clear white paper.
+  async function printBlock(data,w,h,group,readLine){
+    const {l,t,r,b}=group,a=r-l+1,c=b-t+1;
+    const pad=Math.ceil(c*.10);
+    if(l<pad||t<pad||r+pad>=w||b+pad>=h)return;
+    for(let y=t-pad;y<=b+pad;y++)for(let x=l-pad;x<=r+pad;x++){
+      if(x>=l-1&&x<=r+1&&y>=t-1&&y<=b+1)continue;
+      if(data[4*(y*w+x)+1]<200)return;
+    }
+    const one=await readLine(l,t,a,c,1.25);
+    if(one.confidence<.95||!/^[가-힣]$/u.test(one.text))return;
+    const two=await readLine(l-pad,t-pad,a+2*pad,c+2*pad,1.4);
+    if(two.confidence<.94||two.text!==one.text)return;
+    return {...one,isolated:true,onPaper:true,box:[l/w,t/h,a/w,c/h]};
+  }
+
   async function outlinedWords(data,w,h,queue,readLine){
-    const {map,bounds,groups,repeated}=brushGroups(data,w,h,queue);
+    const {map,bounds,groups,repeated,isolated}=brushGroups(data,w,h,queue);
     const found=[];
     let attempts=0;
     for(const group of groups){
       if(attempts>=5)break;
+      // Do not seed the repair from thin pieces of a balloon outline
+      // that run close to the crossing strokes of a large sound.
+      if(group.b-group.t>w*.24)group.parts=group.parts.filter(id=>bounds[id][5]>w*w*.0004);
+      if(group.parts.length<2)continue;
       const word=brushWord(group,map,w,bounds);
       if(!word)continue;
       attempts++;
@@ -509,6 +563,10 @@ const FerryEffects=(()=>{
       found.push({...word,...reading});
     }
     const rows=repeated.map(group=>repeatedSound(group,map,bounds,w,h)).filter(Boolean);
+    for(const group of isolated.slice(0,4)){
+      const block=await printBlock(data,w,h,group,readLine);
+      if(block)rows.push(block);
+    }
     found.sort((a,b)=>a.l-b.l);
     while(found.length){
       const word=found.shift();
@@ -521,9 +579,11 @@ const FerryEffects=(()=>{
         const right=found.find(other=>other.text.length===1&&other.l>word.r&&other.l-word.r<height&&
           height>w*.2&&Math.abs((other.t+other.b)-(word.t+word.b))<height&&
           Math.abs(other.b-other.t-height)<height*.35);
-        if(!right)continue;
-        pair.push(right);
-        found.splice(found.indexOf(right),1);
+        if(!right&&!word.single)continue;
+        if(right){
+          pair.push(right);
+          found.splice(found.indexOf(right),1);
+        }
       }
       const top=Math.min(...pair.map(p=>p.t)),bottom=Math.max(...pair.map(p=>p.b)),right=pair.at(-1).r;
       const seeds=pair.flatMap(p=>p.parts.map(id=>{
@@ -533,6 +593,7 @@ const FerryEffects=(()=>{
       const ink=pair.map(p=>[p.l-l,p.t-top,p.r-p.l+1,p.b-p.t+1,p.angle]);
       const count=pair.reduce((sum,p)=>sum+p.count,0);
       const graphic={kind:"brush",width:w,seeds,count,ink};
+      if(word.single&&pair.length===1)graphic.single=true;
       const box=[l/w,top/h,(right-l+1)/w,(bottom-top+1)/h];
       rows.push({text:pair.map(p=>p.text).join(""),confidence:Math.min(...pair.map(p=>p.confidence)),box,effect:"illustrated",graphic});
     }
@@ -999,7 +1060,8 @@ const FerryEffects=(()=>{
     const {kind,angle,width}=graphic;
     const mask=Uint8Array.from(strokes,value=>value?0:254);
     spread(mask,w);
-    const repair=graphic.stacked?.004:graphic.corners?.007:({chalk:.010,dye:.009,brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012);
+    const repair=graphic.stacked?.004:graphic.corners?.007:graphic.single?.009:
+      ({chalk:.010,dye:.009,brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012);
     const radius=Math.max(3,Math.round(width*repair));
     const rows=Array.from({length:h},(_,y)=>data.slice(y*w*4,y*w*4+3));
     // On dark panels the red glow can extend well beyond the outline.
@@ -1012,7 +1074,7 @@ const FerryEffects=(()=>{
       }
       spread(mask,w);
     }
-    const edge=(kind==="brush"||graphic.corners)&&paperEdge(data,w,h,mask,radius,false,!!graphic.corners);
+    const edge=(kind==="brush"||graphic.corners)&&paperEdge(data,w,h,mask,radius,false,!!graphic.corners||!!graphic.single);
     const start=edge?edge.length:0;
     let rgba;
     if(edge){
@@ -1050,13 +1112,13 @@ const FerryEffects=(()=>{
     const accent=graphic.corners?"#201a20":kind==="ruby"?"#d80941":"rgb("+rgb.join(",")+")";
     if(kind==="brush"){
       const ink=graphic.ink.map(([x,y,a,b,slope])=>[x+box[0],y+box[1],a,b,slope]);
-      return {rgba,kind,ink,stacked:graphic.stacked,foreground:"#060606"};
+      return {rgba,kind,ink,stacked:graphic.stacked,single:graphic.single,foreground:"#060606"};
     }
     const bounds=graphic.corners&&!joined?box:null;
     return {rgba,angle,kind,accent,bounds,foreground:"#fff"};
   }
 
-  function paintBrush(ctx,{ink,w:width,h:height},text){
+  function paintBrush(ctx,{ink,w:width,h:height,single},text){
     let [l,t,w,h,angle]=ink[0];
     let xCenter=l+w/2,yCenter=t+h/2;
     if(ink.length===2){
@@ -1080,7 +1142,7 @@ const FerryEffects=(()=>{
     const b=m.actualBoundingBoxAscent+m.actualBoundingBoxDescent;
     const x=(m.actualBoundingBoxLeft-m.actualBoundingBoxRight)/2;
     const y=(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2;
-    const scale=Math.min(w/a,h/b),vertical=Math.min(scale*(trailing?2.95:2.15),h*.79/b);
+    const scale=Math.min(w/a,h/b),vertical=Math.min(scale*(trailing?2.95:single?2.6:2.15),h*.79/b);
     // Include the rotated rim when lettering against a physical page edge.
     const sine=Math.abs(Math.sin(angle)),cosine=Math.cos(angle);
     const wide=(a+size*.09+b*.08)*scale,tall=(b+size*.09)*vertical;

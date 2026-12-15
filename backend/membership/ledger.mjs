@@ -1,11 +1,17 @@
-import {digest, mismatch, Play, RequestError, unavailable, validToken} from "./play.mjs";
+import {digest, mismatch, Play, RequestError, unavailable, validDigest, validToken} from "./play.mjs";
 
 const day = 86_400_000;
 const freeLimit = 2;
 const recheck = 15 * 60_000;
+const activityWindow = 15 * 60_000;
+export const moderation = new Set(["readers","block","unblock"]);
+export const administration = new Set(["admin","create","revoke",...moderation]);
+export const removal = new Set(["protectDeletion","delete"]);
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const invalidCode = () => new RequestError(400, "INVALID_CODE", "This code is invalid, revoked or already used.");
 const noCode = () => new RequestError(409, "CODE_UNAVAILABLE", "Refresh your codes and check their current status.");
+const protectedAccount = () => new RequestError(403, "ADMIN_PROTECTED", "The administrator account is protected.");
+const blocked = () => new RequestError(403, "BLOCKED", "This account is blocked.");
 
 function generateCode() {
   const bytes = crypto.getRandomValues(new Uint8Array(25));
@@ -30,6 +36,7 @@ export class Membership {
     this.storage = state.storage;
     this.sql = state.storage.sql;
     this.play = new Play(env);
+    this.configuredOwner = env.ADMIN_UID_SHA256;
     this.inflight = new Map();
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS chapters (day INTEGER, reader TEXT, chapter TEXT, PRIMARY KEY(day,reader,chapter));" +
@@ -41,7 +48,12 @@ export class Membership {
         "expires INTEGER, renewing INTEGER, recovery INTEGER, ack INTEGER);" +
       "CREATE INDEX IF NOT EXISTS account_subscriptions ON subscriptions(reader);" +
       "CREATE TABLE IF NOT EXISTS attempts (reader TEXT, op TEXT, window INTEGER, count INTEGER, PRIMARY KEY(reader,op));" +
-      "CREATE TABLE IF NOT EXISTS deletions (reader TEXT PRIMARY KEY, until INTEGER);"
+      "CREATE TABLE IF NOT EXISTS deletions (reader TEXT PRIMARY KEY, until INTEGER);" +
+      "CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id=1), reader TEXT NOT NULL);" +
+      "CREATE TABLE IF NOT EXISTS readers (reader TEXT PRIMARY KEY, seen INTEGER NOT NULL, blocked INTEGER NOT NULL DEFAULT 0, " +
+        "reason TEXT NOT NULL DEFAULT '');" +
+      "CREATE INDEX IF NOT EXISTS recent_readers ON readers(seen DESC,reader);" +
+      "CREATE INDEX IF NOT EXISTS blocked_readers ON readers(blocked) WHERE blocked>0;"
     );
   }
 
@@ -56,6 +68,7 @@ export class Membership {
     this.sql.exec("DELETE FROM gifts WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM deletions WHERE until <= ?", now);
     this.sql.exec("DELETE FROM subscriptions WHERE MAX(checked,expires) < ?", now - 60 * day);
+    this.sql.exec("DELETE FROM readers WHERE seen<? AND blocked=0", now - 90 * day);
     this.nextCleanup = now + 3_600_000;
   }
 
@@ -65,8 +78,50 @@ export class Membership {
     }
   }
 
+  // Only a signed, verified match for ADMIN_EMAIL can establish the first
+  // pin. Changing it requires an explicit matching server-side UID hash.
+  role(auth) {
+    const pinned = this.first("SELECT reader FROM owner WHERE id=1")?.reader;
+    const configured = this.configuredOwner;
+    const candidate = auth.verified && auth.admin;
+    const matches = configured === undefined ? !pinned || pinned === auth.reader
+      : validDigest(configured) && configured === auth.reader;
+    const admin = candidate && matches;
+    if (admin && pinned !== auth.reader) {
+      this.sql.exec("INSERT OR REPLACE INTO owner VALUES (1,?)", auth.reader);
+      this.sql.exec("UPDATE readers SET blocked=0,reason='' WHERE reader=?", auth.reader);
+    }
+    return {admin, deletionProtected:admin || pinned === auth.reader || configured === auth.reader || (!pinned && candidate)};
+  }
+
+  readerState(reader, now) {
+    const seen = Math.floor(now / activityWindow) * activityWindow;
+    const row = this.first("SELECT seen,blocked,reason FROM readers WHERE reader=?", reader);
+    if (!row) this.sql.exec("INSERT INTO readers(reader,seen) VALUES (?,?)", reader, seen);
+    else if (row.seen < seen) this.sql.exec("UPDATE readers SET seen=? WHERE reader=?", seen, reader);
+    return {blocked:!!row?.blocked, blockedAt:row?.blocked || 0, reason:row?.reason || ""};
+  }
+
+  moderate(admin, action, now) {
+    const {op, accountId, reason, query, blockedOnly} = action;
+    if (op !== "readers") {
+      if (accountId === admin) throw protectedAccount();
+      const target = this.first("SELECT blocked FROM readers WHERE reader=?", accountId);
+      if (!target) throw new RequestError(404, "READER_NOT_FOUND", "This reader is unavailable.");
+      if (op === "block" && !target.blocked) {
+        this.sql.exec("UPDATE readers SET blocked=?,reason=? WHERE reader=?", now, reason, accountId);
+      } else if (op === "unblock" && target.blocked) {
+        this.sql.exec("UPDATE readers SET blocked=0,reason='' WHERE reader=?", accountId);
+      }
+    }
+    const filter = blockedOnly ? " AND blocked>0" : "";
+    const rows = this.sql.exec("SELECT reader AS accountId, seen AS lastSeenAt, blocked AS blockedAt, reason FROM readers " +
+      "WHERE reader GLOB ?" + filter + " ORDER BY seen DESC, reader LIMIT 50", query + "*").toArray();
+    return {readers:rows.map(row => ({...row, blocked:!!row.blockedAt, admin:row.accountId === admin}))};
+  }
+
   erase(reader, now) {
-    for (const table of ["chapters", "gifts", "attempts", "subscriptions"]) {
+    for (const table of ["chapters", "gifts", "attempts", "subscriptions", "readers"]) {
       this.sql.exec("DELETE FROM " + table + " WHERE reader=?", reader);
     }
     this.sql.exec("UPDATE codes SET usedBy=NULL WHERE usedBy=?", reader);
@@ -122,6 +177,7 @@ export class Membership {
     return {
       stats:{
         ...today,
+        blockedReaders:this.first("SELECT COUNT(*) AS n FROM readers WHERE blocked>0").n,
         activeSubscriptions:this.first("SELECT COUNT(DISTINCT reader) AS n FROM subscriptions WHERE expires>? AND ack=1", now).n,
         activeGifts:this.first("SELECT COUNT(*) AS n FROM gifts WHERE expires>?", now).n,
         availableCodes:this.first("SELECT COUNT(*) AS n FROM codes WHERE redeemed=0 AND revoked=0").n,
@@ -200,6 +256,7 @@ export class Membership {
     const sealed = active || recoverable ? await this.play.seal(reader, token) : null;
     this.storage.transactionSync(() => {
       this.checkOpen(reader);
+      if (requester && this.first("SELECT 1 FROM readers WHERE reader=? AND blocked>0", reader)) throw blocked();
       if (this.first("SELECT 1 FROM subscriptions WHERE id=? AND sealed IS NULL", id)) throw mismatch();
       if (retired && retired !== id) {
         this.sql.exec("INSERT OR REPLACE INTO subscriptions VALUES (?,?,NULL,?,0,0,0,0)", retired, reader, Date.now());
@@ -227,7 +284,8 @@ export class Membership {
       if (row.recovery && row.checked + recheck > now) continue;
       try {
         await this.reconcile(await this.play.open(reader, row.sealed), reader);
-      } catch {
+      } catch (error) {
+        if (error.code === "BLOCKED") throw error;
         // Never show a paywall or request another purchase when access is unknown.
         throw unavailable();
       }
@@ -240,12 +298,19 @@ export class Membership {
       await this.reconcile(action.token);
       return {ok:true};
     }
-    const {reader, admin, verified} = auth;
-    if (action.op === "delete") return this.storage.transactionSync(() => this.erase(reader, Date.now()));
+    const {reader, verified} = auth;
+    const {admin, deletionProtected} = this.role(auth);
+    if (removal.has(action.op)) {
+      if (deletionProtected) throw protectedAccount();
+      if (action.op === "protectDeletion") return {canDelete:true, accountId:reader};
+      return this.storage.transactionSync(() => this.erase(reader, Date.now()));
+    }
     this.checkOpen(reader);
-    if (["admin","create","revoke"].includes(action.op) && !admin) {
+    if (administration.has(action.op) && !admin) {
       throw new RequestError(403, "FORBIDDEN", "Administrator access required.");
     }
+    const state = this.readerState(reader, Date.now());
+    if (state.blocked && action.op !== "status") throw blocked();
     if (action.op === "create") {
       action.raw = generateCode();
       action.hash = await digest(action.raw);
@@ -258,19 +323,23 @@ export class Membership {
       if (purchase?.pending) throw new RequestError(409, "PURCHASE_PENDING", "Your purchase is pending.");
       if (!purchase?.active) throw new RequestError(409, "PURCHASE_INACTIVE", "This subscription is inactive.");
     }
-    if (!admin && verified) await this.refresh(reader, Date.now());
+    if (!admin && verified && !state.blocked) await this.refresh(reader, Date.now());
     return this.storage.transactionSync(() => {
       this.checkOpen(reader);
       const now = Date.now();
+      const access = this.readerState(reader, now);
+      if (access.blocked && action.op !== "status") throw blocked();
       let extra;
+      if (moderation.has(action.op)) extra = this.moderate(reader, action, now);
       if (action.op === "create") extra = this.create(action, now);
       if (action.op === "revoke") {
         const revoked = this.sql.exec("UPDATE codes SET revoked=? WHERE id=? AND redeemed=0 AND revoked=0 RETURNING id", now, action.id);
         if (!revoked.toArray().length) throw noCode();
       }
       if (action.op === "redeem") this.redeem(reader, action, now);
-      const plan = this.plan(reader, admin, verified, now);
+      const plan = {...this.plan(reader, admin, verified, now), deletionProtected, ...access};
       const quota = this.daily(reader, plan.plus, now, action);
+      if (access.blocked) return {...plan, ...quota, allowed:false, plus:false, remaining:0, billingReady:false};
       const report = ["admin","create","revoke"].includes(action.op) ? this.report(now) : null;
       return {...plan, ...quota, ...report, ...extra};
     });

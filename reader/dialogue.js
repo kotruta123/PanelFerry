@@ -286,9 +286,12 @@ const FerryDialogue=(()=>{
       const sourceHint=lines.find(r=>r.lang!=="und")?.lang||hint;
       const lang=force||detect(joined,sourceHint);
       const text=clean(joined,lang);
-      if(!sensible(text,confidence,cropped)||promotion(text)||/^(?:https?:\/\/|www\.)?[^\s]+\.(?:com|net|org|io)(?:\/\S*)?$/i.test(text)||
+      const isolated=lines.length===1&&lines[0].isolated&&confidence>=.94&&/^[가-힣]$/u.test(text);
+      if(!isolated&&!sensible(text,confidence,cropped)||promotion(text)||/^(?:https?:\/\/|www\.)?[^\s]+\.(?:com|net|org|io)(?:\/\S*)?$/i.test(text)||
         /^read (?:manga|manhwa|webtoons?) (?:online|on).{0,50}(?:free|english)$/i.test(text))continue;
       results.push({text,lang,confidence,box,ink:lines.map(r=>r.box),cropped,
+        ...(isolated?{isolated:true}:{}),
+        ...(lines.length===1&&lines[0].display?{display:true}:{}),
         ...(lines.every(r=>r.outlined)?{outlined:true}:{}),
         ...(lines.some(r=>r.glowing)?{glowing:true}:{}),
         ...(lang==="ko"&&lines.length>1?{sourceLines:lines.map(r=>clean(r.text,lang))}:{})});
@@ -337,6 +340,7 @@ const FerryDialogue=(()=>{
 
   function visible(region){
     return !!region&&!!normalize(region.text)&&(region.edited||
+      region.isolated&&region.confidence>=.94&&/^[가-힣]$/u.test(region.text)||
       region.effect==="illustrated"&&region.confidence>=.75||
       region.effect==="tilted"&&region.graphic?.print&&region.confidence>=.81||sensible(region.text,region.confidence,!!region.cropped));
   }

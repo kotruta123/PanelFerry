@@ -16,7 +16,7 @@ const bob = {...alice, reader:await digest("bob")};
 const admin = {...alice, reader:await digest("admin"), admin:true};
 const receipt = "purchase_test_token";
 
-function fixture(t) {
+function fixture(t, config={}) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   const storage = {
@@ -37,7 +37,7 @@ function fixture(t) {
       }
     }
   };
-  const ledger = new Membership({storage}, {});
+  const ledger = new Membership({storage}, config);
   const env = {
     CORS_ORIGINS:[origin,app,"panelferry://app","null"].join(","), REDEMPTION_ORIGINS:[origin,app].join(","),
     MEMBERSHIP:{idFromName:v=>v, get:() => ({fetch:(url, req) => ledger.fetch(new Request(url, req))})}
@@ -126,6 +126,132 @@ test("CORS, login, owner-only actions and request validation", async t => {
   await send(alice,{op:"verify",token:receipt},503);
   assert.equal((await send(alice,{op:"status",plus:true})).billingReady,false);
   assert.equal((await send(admin,{op:"status"})).source,"admin");
+});
+
+test("Only a verified owner can pin a UID and neither a stale email nor a replacement UID inherits the role",async t=>{
+  const {send,db,ledger}=fixture(t);
+  const alternate={...alice,admin:true};
+  assert.equal((await send({...alternate,verified:false},{op:"status"})).admin,false);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM owner").get().n,0);
+  const plan=await send(admin,{op:"status"});
+  assert.ok(plan.admin&&plan.deletionProtected);
+  assert.equal(db.prepare("SELECT reader FROM owner").get().reader,admin.reader);
+  const stale={...admin,admin:false,verified:false};
+  const inactive=await send(stale,{op:"status"});
+  assert.equal(inactive.admin,false);
+  assert.equal(inactive.deletionProtected,true);
+  for(const user of [admin,stale]){
+    for(const op of ["protectDeletion","delete"])assert.equal((await send(user,{op},403)).code,"ADMIN_PROTECTED");
+  }
+  const replacement=await send(alternate,{op:"status"});
+  assert.equal(replacement.admin,false);
+  await send(alternate,{op:"admin"},403);
+  await send(alternate,{op:"create",months:3},403);
+  await send(alternate,{op:"block",accountId:admin.reader,reason:"spam"},403);
+  const reopened=new Membership({storage:ledger.storage},{});
+  assert.equal((await reopened.execute(alternate,{op:"status"})).admin,false);
+  assert.equal((await reopened.execute(admin,{op:"status"})).admin,true);
+});
+
+test("An explicit UID hash only pins its verified match, including after server-side recovery",async t=>{
+  const {send,db,ledger}=fixture(t,{ADMIN_UID_SHA256:admin.reader});
+  const mismatch={...alice,admin:true};
+  assert.equal((await send(mismatch,{op:"status"})).admin,false);
+  assert.equal((await send({...admin,admin:false},{op:"status"})).deletionProtected,true);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM owner").get().n,0);
+  assert.equal((await send(admin,{op:"status"})).admin,true);
+  const broken=new Membership({storage:ledger.storage},{ADMIN_UID_SHA256:"invalid"});
+  assert.equal((await broken.execute(admin,{op:"status"})).admin,false);
+  const recovery=new Membership({storage:ledger.storage},{ADMIN_UID_SHA256:alice.reader});
+  assert.equal((await recovery.execute(alice,{op:"status"})).admin,false);
+  assert.equal((await recovery.execute(mismatch,{op:"status"})).admin,true);
+  assert.equal(db.prepare("SELECT reader FROM owner").get().reader,alice.reader);
+  const reopened=new Membership({storage:ledger.storage},{});
+  assert.equal((await reopened.execute(admin,{op:"status"})).admin,false);
+});
+
+test("Moderation accepts existing reader digests and controlled reasons, hides account data and rejects self-blocks",async t=>{
+  const {send}=fixture(t);
+  await send(alice,{op:"status"});
+  const block={op:"block",accountId:reader,reason:"rights"};
+  for(const action of [{op:"readers"},block,{op:"unblock",accountId:reader}])await send(bob,action,403);
+  await send(admin,{op:"readers",query:"example.invalid"},400);
+  await send(admin,{op:"readers",query:"*"},400);
+  await send(admin,{op:"readers",blockedOnly:"yes"},400);
+  await send(admin,{...block,accountId:reader.slice(0,12)},400);
+  await send(admin,{...block,reason:"free text"},400);
+  await send(admin,{...block,accountId:bob.reader},404);
+  assert.equal((await send(admin,{...block,accountId:admin.reader},403)).code,"ADMIN_PROTECTED");
+  const result=await send(admin,{op:"readers",query:"  "+reader.slice(0,16).toUpperCase()+"  "});
+  assert.equal(result.readers.length,1);
+  const row=result.readers[0];
+  assert.deepEqual(row,{accountId:reader,lastSeenAt:row.lastSeenAt,blocked:false,reason:"",blockedAt:0,admin:false});
+  assert.ok(row.lastSeenAt>0&&row.lastSeenAt%900000===0);
+  assert.equal((await send(admin,{op:"readers",query:admin.reader})).readers[0].admin,true);
+  const moderation=await send(admin,{...block,blockedOnly:true});
+  assert.equal(moderation.readers.length,1);
+  const restricted=moderation.readers[0];
+  assert.equal(restricted.reason,"rights");
+  assert.ok(restricted.blocked&&restricted.blockedAt);
+  assert.equal((await send(admin,{op:"admin"})).stats.blockedReaders,1);
+  assert.equal((await send(admin,{...block,blockedOnly:true})).readers[0].blockedAt,restricted.blockedAt);
+  await send(admin,{op:"unblock",accountId:reader});
+  assert.deepEqual((await send(admin,{op:"unblock",accountId:reader,blockedOnly:true})).readers,[]);
+  assert.equal((await send(admin,{op:"admin"})).stats.blockedReaders,0);
+});
+
+test("Restrictions survive cleanup and restarts, stop ongoing chapters, billing and codes, and allow deletion",async t=>{
+  const {send,db,ledger,data}=playFixture(t);
+  const chapter=await digest("existing");
+  await send(alice,{op:"claim",chapter});
+  await send(alice,{op:"verify",token:receipt});
+  const {code}=await send(admin,{op:"create",months:1});
+  const block={op:"block",accountId:reader,reason:"abuse"};
+  await send(admin,block);
+  const status=await send(alice,{op:"status"});
+  assert.equal(status.source,"google");
+  assert.equal(status.reason,"abuse");
+  assert.ok(status.blocked&&status.renewing);
+  assert.equal(status.allowed,false);
+  assert.equal(status.plus,false);
+  assert.equal(status.billingReady,false);
+  assert.equal(status.remaining,0);
+  for(const action of [{op:"claim",chapter},{op:"check",chapter},{op:"verify",token:receipt},{op:"redeem",code}]){
+    assert.equal((await send(alice,action,403)).code,"BLOCKED");
+  }
+  assert.equal(data.lookup,1);
+  assert.equal((await send(admin,{op:"admin"})).stats.availableCodes,1);
+  const reopened=new Membership({storage:ledger.storage},{});
+  assert.equal((await reopened.execute(alice,{op:"status"})).blocked,true);
+  await send(admin,{op:"unblock",accountId:reader});
+  assert.equal((await send(alice,{op:"check",chapter})).allowed,true);
+  await send(admin,block);
+  ledger.clean(Date.now()+91*86400000);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM readers").get().n,1);
+  for(const op of ["protectDeletion","delete"])assert.equal((await send({...alice,login:0},{op},403)).code,"RECENT_LOGIN");
+  for(let i=0;i<2;i++){
+    assert.deepEqual(await send(alice,{op:"protectDeletion"}),{canDelete:true,accountId:reader});
+    assert.deepEqual(await send(alice,{op:"delete"}),{deleted:true});
+  }
+  await send(alice,{op:"status"},401);
+  assert.deepEqual((await send(admin,{op:"readers",query:reader})).readers,[]);
+});
+
+test("A block during a purchase lookup prevents storing or acknowledging the in-flight purchase",async t=>{
+  const {send,ledger,db,data}=playFixture(t);
+  const started=Promise.withResolvers(),resume=Promise.withResolvers();
+  ledger.play.lookup=async()=>{
+    started.resolve();
+    await resume.promise;
+    return interpret(purchase(),Date.now());
+  };
+  const pending=send(alice,{op:"verify",token:receipt},403);
+  await started.promise;
+  await send(admin,{op:"block",accountId:reader,reason:"fraud"});
+  resume.resolve();
+  assert.equal((await pending).code,"BLOCKED");
+  assert.equal(data.ack,0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM subscriptions").get().n,0);
 });
 
 test("concurrent unique chapter claims cap at two, retries and authorizations remain idempotent", async t => {

@@ -371,6 +371,33 @@ assert.equal(soundEffect("안","en",true,heartbeat.graphic),"da!");
 assert.equal(soundEffect("두근","ru",true),"Тук");
 assert.equal(soundEffect("우웅","ru",true),"М-м-м");
 assert.equal(soundEffect("우웅","ru",true,{vibration:true}),"Вж-ж");
+assert.equal(soundEffect("아","en",true,heartbeat.graphic,["쫘"]),"–i–");
+assert.equal(soundEffect("아","en",true,heartbeat.graphic,["쏴"]),"HHH");
+assert.equal(soundEffect("쏴","en"),undefined);
+assert.equal(soundEffect("첨 벙!","en",true),"Splash!");
+assert.equal(soundEffect("バシャッ！","ru",true),"Плеск!");
+assert.equal(soundEffect("哗啦","en",true),"Splash!");
+assert.equal(soundEffect("¡CHOF!","ru",true),"Плеск!");
+const offlineLines=async(to,lines,neighbors)=>{
+  const regions=lines.map(row=>({lang:"ko",...row}));
+  const doc=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions}]},
+    to,"",()=>{},()=>false,()=>true,{engine:"portable",neighbors});
+  return Array.from(doc.items[0].regions,r=>r.translated);
+};
+const clippedDialogue=[{text:"너클?"},{text:"끊지 마."},{text:"빠",effect:true,graphic:{kind:"brush"}},
+  {text:"억",effect:true},{text:"말",isolated:true},{text:"콰",effect:true},{text:"아니겠지..?"}];
+assert.deepEqual(await offlineLines("en",clippedDialogue),
+  ["Brass knuckles?","Don’t interrupt","WH–","–AM!","me.","KRA–","It can’t be… can it?"]);
+assert.deepEqual(await offlineLines("ru",clippedDialogue),
+  ["Кастет?","Не перебивай","Б–","–АХ!","меня.","ГРО–","Не может быть… правда?"]);
+assert.deepEqual(await offlineLines("ru",[{text:"말"}],{before:[{text:"끊지 마세요"}]}),["меня."]);
+assert.deepEqual(await offlineLines("en",[{text:"끊지 마세요"}],{after:[{text:"말"}]}),["Please don’t interrupt"]);
+assert.equal(soundEffect("촤악","en",true),"Splash!");
+assert.deepEqual(await offlineLines("en",[{text:"아니겠지…?",translated:"My correction",edited:true}]),["My correction"]);
+const localDialogue=vm.runInContext("FerryHorde.localDialogue",webContext);
+assert.equal(localDialogue("말","en","전화를 끊지 마.\n말","horse"),"horse");
+assert.equal(localDialogue("아","en","아","Ah"),"Ah");
+assert.equal(localDialogue("15세 이상 이용을 권장합니다.","en",""),"Recommended for ages 15 and up.");
 await webContext.FerryDevice.prepareBrowser("ko","ru");
 webContext.navigator.userActivation.isActive=false;
 const webFallback=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[

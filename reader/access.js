@@ -6,7 +6,7 @@ const FerryAccess=(()=>{
   const account=()=>FerryAccount.profile();
   const watchers=new Set();
   const claims=new Map(),localKeys=new WeakMap();
-  let current=null,identity="",generation=0,sequence=0,applied=0;
+  let current=null,identity=null,generation=0,sequence=0,applied=0;
   let checking=null,restoring=null,checkout=false,nextRestore=0,lastSync=0;
   const changed=()=>watchers.forEach(fn=>fn());
   const error=code=>Object.assign(Error(code),{code});
@@ -23,9 +23,8 @@ const FerryAccess=(()=>{
   }
   function sessionChanged(){
     const profile=account();
-    const key=profile?JSON.stringify([profile.email,profile.verified]):"";
-    if(key===identity)return false;
-    identity=key;
+    if(profile===identity)return false;
+    identity=profile;
     reset();
     if(profile)refresh().catch(()=>{});
     return true;
@@ -104,7 +103,17 @@ const FerryAccess=(()=>{
     const epoch=generation,order=++sequence;
     const {token,uid,signal}=await FerryAccount.membershipSession();
     if(!token||signal.aborted||epoch!==generation)throw error("SIGN_IN");
-    const response=await send(body,token,signal);
+    let response;
+    try{response=await send(body,token,signal);}
+    catch(e){
+      if(epoch===generation&&order>=applied&&e.code==="BLOCKED"){
+        applied=order;
+        if(current)current={...current,blocked:true,plus:false,billingReady:false,remaining:0};
+        changed();
+        if(body.op!=="status")refresh(true).catch(()=>{});
+      }
+      throw e;
+    }
     if(response.accountId!==await digest(uid)||typeof response.plus!=="boolean"||typeof response.admin!=="boolean"||
        !Number.isInteger(response.remaining)||response.remaining<0||response.remaining>2||
        response.limit!==2||!Number.isFinite(response.resetsAt))throw error("UNAVAILABLE");
@@ -112,7 +121,7 @@ const FerryAccess=(()=>{
     if(order>=applied){
       applied=order;
       // The full gift key is only returned to the issuing dialog.
-      const {codes,stats,code,allowed,...plan}=response;
+      const {codes,stats,code,allowed,readers,...plan}=response;
       current=plan;
       lastSync=Date.now();
       changed();
@@ -135,7 +144,7 @@ const FerryAccess=(()=>{
   }
   async function payment(op){
     const plan=current,epoch=generation;
-    if(!plan||!account()?.verified)throw error("VERIFY_EMAIL");
+    if(!plan||(!account()?.verified&&op!=="manage"))throw error("VERIFY_EMAIL");
     if(!android()||(!plan.billingReady&&op!=="manage"))throw error("PLAY_UNAVAILABLE");
     const response=await billing(op,plan);
     if(generation!==epoch)throw error("SIGN_IN");
@@ -189,6 +198,10 @@ const FerryAccess=(()=>{
       return payment("products");
     },
     manage:()=>payment("manage"),
+    async protectDeletion(token,uid){
+      const result=await send({op:"protectDeletion"},token);
+      if(result.canDelete!==true||result.accountId!==await digest(uid))throw error("UNAVAILABLE");
+    },
     async remove(token){
       const response=await send({op:"delete"},token);
       if(!response.deleted)throw error("UNAVAILABLE");

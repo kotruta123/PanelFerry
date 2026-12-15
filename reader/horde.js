@@ -577,6 +577,12 @@ const FerryHorde=(()=>{
     ["부르르",["Shiver","Бр-р"]],["휘익",["Whoosh","Вжух"]],["부글",["Seethe","Гр-р"]],["하아",["Sigh","Эх"]],
     ["궁시렁",["Mutter","Бур-бур"]],["덜컹",["Clunk","Клац"]],["킁",["Sniff","Шмыг"]],["비적",["Shuffle","Шарк"]],
     ["찰칵",["Click!","Щёлк!"]],
+    ["콰",["KRA–","ГРО–"]],["앙",["–SH!","–ХОТ!"]],["빠억",["WHAM!","БАХ!"]],
+    ["억",["–AM!","–АХ!"]],["후",["Huff","Фух"]],["철컥",["Clack!","Клац!"]],
+    ["우둑",["Crack!","Хруст!"]],["웅",["Voom","Вжух"]],["콰악",["CRUNCH!","ХРУСТ!"]],
+    ["부스럭",["Rustle","Шорох"]],["훅",["Whoosh!","Вжух!"]],["휘리릭",["Swish!","Шурх!"]],
+    ["덜덜",["Tremble","Дрожь"]],["주룩",["Drip","Кап"]],["주르륵",["Trickle","Кап-кап"]],
+    ["뚝",["Plop","Кап"]],["쏴",["SHH","ШШ"]],["쾅",["BAM!","БАХ!"]],
     ["졸졸",["Patter","Топ-топ"]],["탁",["Tap","Тук"]],["툭툭",["Tap tap","Тук-тук"]],
     ["푸쉬",["Psssh","Пш-ш"]],["으으",["Ugh","У-у"]],["꼬옥",["Cling","Хвать"]],["꽈악",["Clench","Хрусть"]],
     ["파",["Pa","Та"]],["바",["Pa","Та"]],["박",["Pak!","Тах!"]],
@@ -602,11 +608,28 @@ const FerryHorde=(()=>{
     ["トン",["Tap","Тук"]],["バン",["Bang!","Бах!"]],["ガン",["Clang!","Лязг!"]],["ボン",["Boom!","Бум!"]],
     ["ドカ",["Wham!","Бах!"]],["ゴゴ",["Rumble","Гул"]],["啪",["Smack!","Хлоп!"]],["轰",["Boom!","Бум!"]],
     ["轟",["Boom!","Бум!"]],["嘭",["Pop!","Хлоп!"]],["嗖",["Whoosh","Вжух"]],["咔",["Click","Щёлк"]],
-    ["咣",["Clang!","Лязг!"]],["哐",["Crash!","Грохот!"]]
+    ["咣",["Clang!","Лязг!"]],["哐",["Crash!","Грохот!"]],
+    ["ザア",["SHHH","ШШШ"]],["ザー",["SHHH","ШШШ"]],["バシャ",["Splash!","Плеск!"]],
+    ["バシャッ",["Splash!","Плеск!"]],["ドサッ",["Thud!","Бух!"]],["ゴン",["Bonk!","Тук!"]],
+    ["哗啦",["Splash!","Плеск!"]],["嘩啦",["Splash!","Плеск!"]],["滴答",["Drip","Кап-кап"]],
+    ["咚咚",["Thump thump","Тук-тук"]],["砰砰",["Bang bang!","Бах-бах!"]]
   ]);
-  function soundEffect(text,to,drawn=false,graphic){
+  function soundEffect(text,to,drawn=false,graphic,recent=[]){
     if(!text||!["en","ru"].includes(to))return;
-    if(drawn&&impactSounds.has(text))return impactSounds.get(text)[to==="ru"?1:0];
+    if(drawn){
+      const key=text.replace(/\s+/gu,"").replace(/[!！….~]+$/u,"");
+      if(impactSounds.has(key))return impactSounds.get(key)[to==="ru"?1:0];
+      if(/^(?:철[벅퍽썩]|찰[박빡]|첨[벙벅]|풍덩|촤아*악|파샥|¡?(?:CHOF|CHAPOTE[OÓ]|SPLASH))$/iu.test(key))
+        return to==="ru"?"Плеск!":"Splash!";
+      if(/^콰아*앙$/u.test(key))return to==="ru"?"ГРОХОТ!":"CRASH!";
+      if(/^쏴아+$/u.test(key))return to==="ru"?"ШШШ":"SHHH";
+      // Large effects can span several images. Disambiguate a continuation
+      // from an interjection or the middle of 쫘아악 using the preceding art.
+      if(/^아{1,4}$/u.test(key)&&(/쏴아*$/u.test(recent.slice(-4).join(""))||graphic?.kind==="brush"&&graphic.single))
+        return to==="ru"?"ШШ":"HHH";
+      if(key==="빠"&&graphic?.kind==="brush")return to==="ru"?"Б–":"WH–";
+      if(/^[가-힣]+$/u.test(key)&&drawnSounds.has(key))text=key+(/([!！….~]+)$/u.exec(text)?.[1]||"").replace(/！/gu,"!");
+    }
     if(drawn&&/^쫑알쫑알\s+쫑알쫑알$/u.test(text))return to==="en"?"Blah blah\nblah blah":"Бла-бла\nбла-бла";
     if(/^ㅇ[?？]$/u.test(text))return to==="ru"?"А?":"Huh?";
     if(drawn&&/^(?:BANG|¡?PUM|ドン|咚|砰)[!！]*$/iu.test(text)){
@@ -664,6 +687,32 @@ const FerryHorde=(()=>{
   // original explicitly names the speaker/listener or contains a vocative.
   function spokenKorean(text,value,to,scene){
     const line=text.replace(/\s+/gu,""),ru=to==="ru";
+    if(/^너클[?？]+$/u.test(line))return ru?"Кастет?":"Brass knuckles?";
+    if(/^아니겠지[.…]*[?？]+$/u.test(line))return ru?"Не может быть… правда?":"It can’t be… can it?";
+    const age=line.match(/^(?:만)?(\d{1,2})세이상(?:의)?(?:독자(?:에게|께)?|이용자(?:에게|께)?)?(?:의)?(?:감상|열람|이용)?을?권장(?:합니다|드립니다)[.!]?$/u);
+    if(age)return ru?"Рекомендуется для читателей от "+age[1]+" лет.":"Recommended for ages "+age[1]+" and up.";
+    const polite=line.includes("마세요");
+    if(/^(?:내|제)?말(?:을)?끊지마(?:세요)?[.!…]*$/u.test(line)){
+      if(polite)return ru?"Не перебивайте меня.":"Please don’t interrupt me.";
+      return ru?"Не перебивай меня.":"Don’t interrupt me.";
+    }
+    // 말 can be a horse, words, or the delayed object of 끊지 마.
+    // Require the other half of the exchange to rule out a phone call.
+    if(/^(?:끊지마(?:세요)?|말)[.!…]*$/u.test(line)&&!/(?:전화|통화|수화기)/u.test(scene)){
+      if(/^말/u.test(line)&&/(?:^|\n)끊지\s*마(?:세요)?[.!…]*(?:\n|$)/u.test(scene))return ru?"меня.":"me.";
+      if(/^끊지/u.test(line)&&/(?:^|\n)말[.!…]*(?:\n|$)/u.test(scene)){
+        if(polite)return ru?"Не перебивайте":"Please don’t interrupt";
+        return ru?"Не перебивай":"Don’t interrupt";
+      }
+    }
+    if(/^(?:거|거기)?누구없(?:소|나요|어요)[!?.…]*$/u.test(line))return ru?"Есть тут кто-нибудь?!":"Is anyone there?!";
+    if(/^여기맞(?:제|지|죠)[?？]+$/u.test(line))return ru?"Это здесь, да?":"This is the place, right?";
+    if(/^설마[?？]+$/u.test(line))return ru?"Неужели?":"Could it be?";
+    if(/^나(?:를)?알아요[?？]+$/u.test(line))return ru?"Вы меня знаете?":"Do you know me?";
+    if(/^문제있어요[?？]+$/u.test(line))return ru?"Есть проблемы?":"Is there a problem?";
+    if(/^지금뭐하시는겁니까[!?？]*$/u.test(line))return ru?"Что вы делаете?!":"What are you doing?!";
+    if(/^이곳은성당입니다[!.]*$/u.test(line))return ru?"Это церковь!":"This is a church!";
+    if(/^성경$/u.test(line)&&/성당|신부님|하느님/u.test(scene))return ru?"Библия":"Holy Bible";
     // A clipped reaction often lacks a gendered speaker in the panel.
     // Prefer a natural gender-neutral equivalent in Russian.
     if(/^(?:ㅅㅂ)?그럼그렇지[.!…]*$/u.test(line)){
@@ -791,7 +840,7 @@ const FerryHorde=(()=>{
     }
     return units;
   }
-  // The optional cloud draft runs alongside the first volunteer job. Limit
+  // The optional cloud draft runs alongside the first text request. Limit
   // its wait and keep the latest scene within the server's context budget.
   async function parallelDraft(batch,signal,waiting){
     if(batch.mode!=="all"||batch.revision||typeof FerryCloudAI==="undefined"||!FerryCloudAI.available()){
@@ -808,7 +857,7 @@ const FerryHorde=(()=>{
         .then(r=>{
           if(!Array.isArray(r.texts)||r.texts.length!==texts.length)return;
           if(r.texts.every((line,i)=>line&&FerryDevice.usableDialogue(line,texts[i],from,to))){
-            // A complete, validated cloud answer keeps a slow volunteer
+            // A complete, validated cloud answer keeps a slow queued
             // queue from holding the final few panels indefinitely.
             grace=setTimeout(()=>horde.abort(),texts.length<=2?3500:6500);
           }
@@ -910,7 +959,7 @@ const FerryHorde=(()=>{
       if(!first&&(fast||team)&&!responsive(model)){
         model=candidates.find(responsive)||model;
       }
-      // When volunteers are slow, use the next suitable reviewer. A fresh
+      // When a response is slow, use the next suitable reviewer. A fresh
       // pass by the primary can still compare a cloud draft in All AI.
       const routeAll=mode==="all"&&!first&&candidates.some(card=>crowded(card)||!responsive(card));
       // Keep just one job in the queue, even when Flash goes offline.
@@ -1077,5 +1126,9 @@ const FerryHorde=(()=>{
       throw error;
     }finally{clearTimeout(timer);signal.removeEventListener("abort",cancel);}
   }
-  return {translate,soundEffect,maxLines,maxCharacters,canRetry:()=>Date.now()>=waitUntil};
+  function localDialogue(text,to,scene,draft){
+    if(!["en","ru"].includes(to)||!/[가-힣]/u.test(text))return;
+    return koreanLettering(text,to)||spokenKorean(text,draft,to,scene);
+  }
+  return {translate,soundEffect,localDialogue,maxLines,maxCharacters,canRetry:()=>Date.now()>=waitUntil};
 })();

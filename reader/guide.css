@@ -1,0 +1,419 @@
+/* A short, scrollable chapter guide. Its navigation stays within reach while
+   the sample and settings scale with the available height. */
+html.tour-open {
+  overflow:hidden;
+}
+#ferryTour {
+  --tour-navy:#19243a;
+  --tour-coral:#ff714e;
+  --tour-mint:#bce9d5;
+  --tour-paper:#fffaf0;
+  --tour-gap:clamp(16px,5vw,28px);
+  --tour-room:calc(100vh - 40px);
+  --tour-room:calc(100dvh - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  width:min(580px,calc(100% - 32px));
+  max-width:none;
+  max-height:var(--tour-room);
+  padding:0;
+  border:2px solid var(--tour-navy);
+  border-radius:26px;
+  margin:auto;
+  color:var(--ink);
+  background:var(--tour-paper);
+  box-shadow:0 6px 0 var(--tour-navy),0 26px 70px #0914275e;
+  font-family:var(--sans);
+  text-align:left;
+  isolation:isolate;
+}
+:root[data-theme=night] #ferryTour {
+  --tour-paper:var(--panel);
+  border-color:#616979;
+  box-shadow:0 6px 0 #090e1b,0 26px 70px #0007;
+}
+#ferryTour[open] {
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+}
+#ferryTour::backdrop {
+  background:rgb(8 20 41 / 53%);
+  backdrop-filter:blur(8px);
+}
+#ferryTour header,#ferryTour footer {
+  display:flex;
+  flex:none;
+  align-items:center;
+  gap:20px;
+  padding:14px var(--tour-gap);
+}
+#ferryTour header {
+  justify-content:space-between;
+  padding-block:12px;
+}
+#ferryTour footer {
+  border-top:1px solid var(--line);
+  padding-block:16px;
+}
+#ferryTour button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  border-radius:12px;
+  min-height:44px;
+  padding:0 12px;
+  font-weight:700;
+  font-size:14px;
+  line-height:1.25;
+}
+#ferryTour [data-tour=skip],#ferryTour [data-tour=back] {
+  flex:none;
+  white-space:nowrap;
+  color:var(--muted);
+  padding-inline:4px;
+}
+#ferryTour [data-tour=skip]:hover,#ferryTour [data-tour=back]:hover {
+  color:var(--accent);
+}
+#ferryTour .tour-next {
+  margin-left:auto;
+  min-width:146px;
+  min-height:48px;
+  border:2px solid var(--tour-navy);
+  box-shadow:0 3px 0 var(--tour-navy);
+  color:var(--tour-navy);
+  background:var(--tour-coral);
+  font-size:16px;
+}
+#ferryTour .tour-next:hover {
+  background:#ff8a67;
+}
+#ferryTour .tour-next:active {
+  transform:translateY(2px);
+  box-shadow:0 1px 0 var(--tour-navy);
+}
+.tour-locales {
+  display:flex;
+  flex:none;
+  border-radius:12px;
+  border:1px solid var(--line);
+  background:var(--panel);
+  padding:3px;
+  gap:2px;
+}
+#ferryTour .tour-locales button {
+  min-width:40px;
+  min-height:36px;
+  border-radius:9px;
+  padding:0 7px;
+  font-size:13px;
+}
+#ferryTour .tour-locales [aria-pressed=true] {
+  background:var(--ink);
+  color:var(--panel);
+}
+.tour-progress {
+  flex:0 1 152px;
+  min-width:0;
+  color:var(--muted);
+  font-size:13px;
+  font-weight:650;
+  text-align:center;
+}
+.tour-progress progress {
+  display:block;
+  width:100%;
+  height:6px;
+  margin-top:5px;
+  border:none;
+  border-radius:10px;
+  overflow:hidden;
+  appearance:none;
+  background:var(--line);
+  color:var(--tour-coral);
+}
+.tour-progress progress::-webkit-progress-bar { background:var(--line); }
+.tour-progress progress::-webkit-progress-value { background:var(--tour-coral); }
+.tour-progress progress::-moz-progress-bar { background:var(--tour-coral); }
+
+.tour-content {
+  display:flex;
+  flex-direction:column;
+  gap:16px;
+  min-height:0;
+  padding:2px var(--tour-gap) 22px;
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.tour-content>* {
+  flex:none;
+}
+#tourTitle {
+  font:750 clamp(1.55rem,4vw,2.1rem)/1.12 var(--sans);
+  letter-spacing:-.04em;
+  outline:none;
+  text-wrap:balance;
+}
+#tourText {
+  margin:0;
+  color:var(--muted);
+  line-height:1.54;
+  font-size:16px;
+}
+.tour-harbor,.tour-preview,.tour-art {
+  position:relative;
+  border-radius:16px;
+  border:2px solid var(--tour-navy);
+  overflow:hidden;
+  background:var(--tour-mint);
+}
+.tour-harbor {
+  height:clamp(145px,30vh,264px);
+}
+.tour-harbor img {
+  display:block;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  object-position:50% 40%;
+}
+#ferryTour[data-step="4"] .tour-harbor img {
+  object-position:50% 62%;
+}
+.tour-tabs,.tour-themes,.tour-actions {
+  display:flex;
+  gap:10px;
+  flex-wrap:wrap;
+}
+#ferryTour .tour-tabs button,.tour-themes label span,#ferryTour .tour-actions button {
+  border:1px solid var(--line);
+  background:var(--panel);
+}
+#ferryTour .tour-tabs button,.tour-themes label {
+  flex:1 1 0;
+  min-width:0;
+}
+#ferryTour .tour-tabs [aria-pressed=true],.tour-themes input:checked+span {
+  color:var(--tour-navy);
+  border-color:var(--tour-navy);
+  background:var(--tour-mint);
+  box-shadow:inset 0 0 0 1px var(--tour-navy);
+}
+.tour-preview {
+  display:grid;
+  place-items:center;
+  padding:24px;
+  background-image:radial-gradient(#17294228 1px,transparent 1.25px);
+  background-size:6px 6px;
+}
+.tour-preview article {
+  width:min(100%,390px);
+  padding:18px;
+  border:2px solid var(--tour-navy);
+  border-radius:12px;
+  background:var(--panel);
+  box-shadow:4px 4px 0 var(--tour-navy);
+  transform:rotate(-1.5deg);
+}
+.tour-preview strong {
+  display:block;
+  font-size:18px;
+  line-height:1.2;
+}
+.tour-preview p {
+  margin-top:7px;
+  font:1.05rem/1.35 var(--serif);
+}
+.tour-target,#ferryTour legend {
+  display:block;
+  padding:0;
+  font-size:14px;
+  font-weight:700;
+}
+.tour-target select {
+  display:block;
+  margin-top:6px;
+  width:100%;
+  font-size:16px;
+  font-weight:500;
+}
+#ferryTour fieldset {
+  margin:0;
+  padding:0;
+  border:0;
+  min-width:0;
+}
+.tour-themes {
+  margin-top:6px;
+}
+.tour-themes label {
+  position:relative;
+  cursor:pointer;
+}
+.tour-themes input {
+  position:absolute;
+  opacity:0;
+}
+.tour-themes label span {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  min-height:44px;
+  height:100%;
+  border-radius:12px;
+  font-size:14px;
+  font-weight:650;
+}
+.tour-themes input:focus-visible+span {
+  outline:3px solid var(--accent);
+  outline-offset:3px;
+}
+#ferryTour .tour-panel {
+  display:block;
+  padding:0;
+  width:100%;
+  text-align:left;
+}
+.tour-art {
+  display:block;
+}
+.tour-art img {
+  display:block;
+  width:100%;
+}
+.tour-art canvas {
+  position:absolute;
+  pointer-events:none;
+}
+.tour-panel[aria-pressed=true] canvas { display:none; }
+.tour-line {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:14px 0;
+  border-bottom:1px solid var(--line);
+}
+.tour-line span {
+  font:600 1rem/1.35 var(--serif);
+}
+.tour-line strong {
+  flex:none;
+  font-size:14px;
+  color:var(--accent);
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.tour-book {
+  display:flex;
+  align-items:center;
+  gap:14px;
+}
+.tour-book img {
+  width:22%;
+  aspect-ratio:3/4;
+  border-radius:8px;
+  object-fit:cover;
+  object-position:72% center;
+}
+.tour-book span {
+  display:block;
+  margin-top:6px;
+  color:var(--muted);
+  font-size:14px;
+}
+.tour-book i {
+  margin-left:auto;
+  padding:10px;
+  border-radius:50%;
+  color:var(--tour-navy);
+  background:var(--tour-coral);
+}
+#ferryTour .tour-actions button {
+  color:var(--accent);
+  padding-inline:14px;
+  min-height:46px;
+}
+#ferryTour .tour-actions button:hover,#ferryTour .tour-tabs button:hover {
+  border-color:var(--accent);
+}
+@media (max-width:530px) {
+  #ferryTour {
+    width:calc(100% - 20px);
+    border-radius:20px;
+    --tour-gap:16px;
+  }
+  #ferryTour header { gap:12px; }
+  .tour-content { gap:13px; padding-bottom:18px; }
+  .tour-harbor { height:auto;aspect-ratio:1.62; }
+  .tour-preview { padding:18px; }
+  .tour-preview article { padding:14px; }
+  .tour-preview strong { font-size:16px; }
+  .tour-book { gap:10px; }
+  .tour-book i { padding:6px; }
+  .tour-tabs,.tour-themes,.tour-actions { gap:6px; }
+  #ferryTour .tour-tabs button,#ferryTour .tour-actions button {
+    font-size:13px;
+    gap:6px;
+    padding-inline:6px;
+  }
+  .tour-themes label span { font-size:13px; }
+  #tourText { font-size:15px; }
+}
+@media (max-width:390px) {
+  #ferryTour header { gap:8px; }
+  #ferryTour .tour-locales button { min-width:36px; }
+  #ferryTour .tour-tabs .ic,.tour-actions .ic { display:none; }
+  #ferryTour .tour-next { min-width:124px; }
+  .tour-line span { font-size:14px; }
+  .tour-line strong { font-size:13px; }
+  .tour-themes label span { font-size:12px; }
+}
+@media (max-height:680px) {
+  #ferryTour header,#ferryTour footer { padding-block:9px; }
+  .tour-content { gap:10px; padding-bottom:10px; }
+  .tour-harbor { height:min(26vh,182px);aspect-ratio:auto; }
+  .tour-preview { padding:13px; }
+  .tour-preview article { padding:10px; }
+  .tour-preview p { font-size:15px; }
+  .tour-art { width:min(100%,57vh);margin:auto; }
+}
+@media (max-height:520px) and (min-width:560px) {
+  #ferryTour {
+    --tour-gap:16px;
+    --tour-room:calc(100dvh - 18px);
+    width:min(900px,calc(100% - 36px));
+  }
+  .tour-content {
+    display:grid;
+    grid-template-columns:42% minmax(0,1fr);
+    grid-template-rows:auto;
+    grid-auto-rows:max-content;
+    align-items:start;
+    gap:8px 20px;
+  }
+  .tour-content>:first-child {
+    grid-area:1/1/span 5/2;
+    width:100%;
+    align-self:center;
+  }
+  .tour-content>:not(:first-child) { grid-column:2; }
+  .tour-harbor { height:clamp(160px,42vh,260px); }
+  #tourTitle { font-size:1.4rem; }
+  #tourText { font-size:14px; }
+  .tour-tabs,.tour-themes { gap:6px; }
+  #ferryTour .tour-tabs .ic,.tour-actions .ic { display:none; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes tour-appear {
+    from { opacity:0; transform:translateY(12px) scale(.985); }
+  }
+  @keyframes tour-page {
+    from { opacity:0; translate:8px 0; }
+  }
+  #ferryTour[open] { animation:tour-appear .24s ease-out; }
+  .tour-content { animation:tour-page .18s ease-out; }
+  #ferryTour button,.tour-themes span {
+    transition:background-color .15s,transform .15s,box-shadow .15s;
+  }
+}

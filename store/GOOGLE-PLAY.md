@@ -1,6 +1,6 @@
 # Panel Ferry on Google Play
 
-Build 2.12.0 (40) · Android package `studio.panelferry.reader` · December 15, 2026
+Build 2.13.0 (41) · Android package `studio.panelferry.reader` · December 15, 2026
 
 ## Developer and app profiles
 
@@ -12,6 +12,7 @@ Build 2.12.0 (40) · Android package `studio.panelferry.reader` · December 15, 
 | --- | --- |
 | Website | [Panel Ferry](https://kotruta123.github.io/PanelFerry/) |
 | Privacy policy | [English](https://kotruta123.github.io/PanelFerry/privacy/) · [Русский](https://kotruta123.github.io/PanelFerry/privacy/ru.html) |
+| Rules and appeals | [English](https://kotruta123.github.io/PanelFerry/terms/) · [Русский](https://kotruta123.github.io/PanelFerry/terms/ru.html) |
 | Account deletion | [English](https://kotruta123.github.io/PanelFerry/account-deletion/) · [Русский](https://kotruta123.github.io/PanelFerry/account-deletion/ru.html) |
 | Store product name | Panel Ferry Plus |
 | Subscription ID | `panel_ferry_plus_monthly` |
@@ -23,7 +24,7 @@ Build 2.12.0 (40) · Android package `studio.panelferry.reader` · December 15, 
 
 **App name**
 
-Panel Ferry Manga Translator
+Panel Ferry: Manga Translator
 
 **Short description**
 
@@ -45,7 +46,7 @@ Panel Ferry Plus removes the daily chapter limit and app ads. Online services ha
 
 **Название**
 
-Panel Ferry Переводчик манги
+Panel Ferry: Перевод манги
 
 **Краткое описание**
 
@@ -90,6 +91,6 @@ keytool -printcert -jarfile app/build/outputs/bundle/release/app-release.aab
 - **Authorized distribution.** Under **Test and release → App integrity**, enable automatic protection for the Play distribution and test a Play-installed build. It adds a check for unofficial installation. Additional anti-tamper options depend on eligibility. R8 hardens Android bytecode. The shared reader and this repository are public, so their contents can be copied. Protect signing material and service credentials, and keep privileged decisions in the backend. [Automatic protection](https://support.google.com/googleplay/android-developer/answer/10183279?hl=en)
 - **App access.** Provide Google reviewers with a separate verified test login that works without a one-time code. Give the review account a complimentary term long enough for review. In the review notes include the sign-in path, the included sample and a permitted test page. Keep the administrator account reserved for the publisher.
 - **App content.** Complete the rating and audience questionnaires for the actual content available through the catalogs and imported sites. Declare ads and advertising ID use for the monetized build. Describe the dataSync foreground service with an example of a reader starting and pausing translation and include the demonstration requested by Play. Verify account deletion using a disposable account and both public URLs.
-- **Data safety.** Review account emails and identifiers, activity, reading and sync data, chapter hashes, purchase history, optional online text and artwork, and device diagnostics. For ads, include identifiers, interactions, diagnostics and approximate location inferred from IP. Check each SDK and provider's collection and sharing in the final build. [Privacy inventory](PRIVACY.md) · [Google Mobile Ads disclosures](https://developers.google.com/admob/android/next-gen/privacy/play-data-disclosure)
+- **Data safety.** Review account emails, hashed reader IDs, moderation status and reason, activity, reading and sync data, chapter hashes, purchase history, optional online text and artwork, and device diagnostics. For ads, include identifiers, interactions, diagnostics and approximate location inferred from IP. Check each SDK and provider's collection and sharing in the final build. [Privacy inventory](PRIVACY.md) · [Google Mobile Ads disclosures](https://developers.google.com/admob/android/next-gen/privacy/play-data-disclosure)
 - **Distribution rights.** Confirm the commercial terms for publisher catalogs, models and cloud services before enabling paid access. The optional community translation service requests contributions of compute commensurate with commercial use. [Community service guidance](https://haidra.net/what-about-paid-services-on-top-of-the-ai-horde/) · [Third-party notices](NOTICES.md)
 - **Production access.** Personal accounts created after November 13, 2023 need at least 12 testers continuously opted into a closed test for 14 days before applying for production access. Record tester feedback and what changed. Review the pre-launch report and sign-in, purchase, renewal and ad consent results before rollout. [Testing requirements](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en)

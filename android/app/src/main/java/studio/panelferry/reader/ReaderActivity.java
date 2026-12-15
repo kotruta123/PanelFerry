@@ -12,6 +12,8 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.*;
 import android.widget.*;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -143,7 +145,8 @@ public final class ReaderActivity extends Activity {
         root.addView(reader);
         try {
             capture = new String(bytes(getAssets().open("capture.js"), 160000), StandardCharsets.UTF_8);
-            publisherCleaner = new String(bytes(getAssets().open("publisher-clean.js"), 25000), StandardCharsets.UTF_8);
+            publisherCleaner = new String(bytes(getAssets().open("publisher-policy.js"), 16000), StandardCharsets.UTF_8) +
+                "\n" + new String(bytes(getAssets().open("publisher-clean.js"), 25000), StandardCharsets.UTF_8);
             layoutScript = new String(bytes(getAssets().open("publisher-layout.js"), 25000), StandardCharsets.UTF_8);
             JSONArray ads = new JSONArray(new String(bytes(getAssets().open("publisher-blocklist.json"), 16000), StandardCharsets.UTF_8));
             java.util.List<String> extraHosts = new java.util.ArrayList<>();
@@ -236,10 +239,35 @@ public final class ReaderActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         return w;
     }
-    WebView makePublisherBrowser() {
+    WebView makePublisherBrowser(boolean blockAds) {
         WebView w = makeBrowser();
+        // A missing window handler lets target=_blank replace the current page on some WebViews.
         w.getSettings().setSupportMultipleWindows(true);
-        w.setWebChromeClient(new android.webkit.WebChromeClient());
+        if (!blockAds) {
+            w.setWebChromeClient(new WebChromeClient());
+            return w;
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(w, publisherCleaner, java.util.Collections.singleton("*"));
+        }
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                result.cancel();
+                return true;
+            }
+            @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                result.cancel();
+                return true;
+            }
+            @Override public boolean onJsPrompt(WebView view, String url, String message, String fallback, JsPromptResult result) {
+                result.cancel();
+                return true;
+            }
+            @Override public boolean onJsBeforeUnload(WebView view, String url, String message, JsResult result) {
+                result.confirm();
+                return true;
+            }
+        });
         return w;
     }
     boolean publisherAd(Uri uri) {
@@ -312,6 +340,10 @@ public final class ReaderActivity extends Activity {
         token = id;
         initialURL = url;
         if (!https(url)) { finishCapture(message("error", "Choose a public HTTPS website or image.")); return; }
+        if (blockAds && publisherAd(Uri.parse(url))) {
+            blockedPublisher();
+            return;
+        }
         browserPane = new LinearLayout(this);
         browserPane.setOrientation(LinearLayout.VERTICAL);
         browserPane.setBackgroundColor(toolbarColor());
@@ -334,11 +366,15 @@ public final class ReaderActivity extends Activity {
         bar.addView(address, new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(scan);
         browserPane.addView(bar);
-        browser = makePublisherBrowser();
+        browser = makePublisherBrowser(blockAds);
         browser.setWebViewClient(new Publisher(this, blockAds));
         browserPane.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1f));
         if(behind){browserPane.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);root.addView(browserPane,0);}else root.addView(browserPane);
         browser.loadUrl(url);
+    }
+    void blockedPublisher() {
+        finishCapture(message("error", ui("An advertising link was blocked. Open a direct chapter link.",
+            "Рекламная ссылка заблокирована. Откройте прямую ссылку на главу.")));
     }
     void scanSoon() {
         final int current = ++generation;
@@ -447,8 +483,30 @@ class PublisherSafeClient extends WebViewClient {
     @Override public void onPageCommitVisible(WebView w, String url) {
         if (blockAds && ReaderActivity.https(url)) w.evaluateJavascript(activity.publisherCleaner, null);
     }
+    private static String publisherHost(Uri url) {
+        String host = url.getHost();
+        return host == null ? "" : host.toLowerCase(Locale.ROOT).replaceFirst("^(?:www|mobile|m)\\.", "");
+    }
+    private static boolean tappedLink(WebView w, WebResourceRequest req) {
+        if (!req.hasGesture()) return false;
+        // A popunder can run inside a real tap on artwork. An off-site URL must
+        // match the link under that tap before it can replace the chapter.
+        WebView.HitTestResult hit = w.getHitTestResult();
+        return hit != null && (hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+            hit.getType() == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) &&
+            req.getUrl().toString().equals(hit.getExtra());
+    }
     @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest req) {
-        return !ReaderActivity.https(req.getUrl().toString()) || blockAds && activity.publisherAd(req.getUrl());
+        Uri destination = req.getUrl();
+        if (!ReaderActivity.https(destination.toString())) return true;
+        if (!blockAds) return false;
+        if (activity.publisherAd(destination)) return true;
+        if (!req.isForMainFrame()) return false;
+        String current = w == activity.browser ? activity.initialURL : w.getUrl();
+        if (current == null) return false;
+        Uri from = Uri.parse(current);
+        if (publisherHost(from).equals(publisherHost(destination)) && from.getPort() == destination.getPort()) return false;
+        return !tappedLink(w, req);
     }
     @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest req) {
         if (!blockAds || !activity.publisherAd(req.getUrl())) return null;
@@ -458,7 +516,26 @@ class PublisherSafeClient extends WebViewClient {
 }
 
 final class Publisher extends PublisherSafeClient {
+    private boolean committed;
     Publisher(ReaderActivity a, boolean blockAds) { super(a, blockAds); }
+    @Override public void onPageCommitVisible(WebView w, String url) {
+        if (w == activity.browser) {
+            committed = true;
+            activity.initialURL = url;
+        }
+        super.onPageCommitVisible(w, url);
+    }
+    @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest req) {
+        boolean blocked = super.shouldOverrideUrlLoading(w, req);
+        if (blocked && blockAds && !committed && req.isForMainFrame() && req.isRedirect()) {
+            w.post(() -> { if (activity.browser == w && !committed) activity.blockedPublisher(); });
+        }
+        if (blockAds && committed && req.isForMainFrame() && !req.hasGesture() && !req.isRedirect()) {
+            Uri current = Uri.parse(activity.initialURL).buildUpon().fragment(null).build();
+            if (!current.equals(req.getUrl().buildUpon().fragment(null).build())) return true;
+        }
+        return blocked;
+    }
     @Override public void onPageStarted(WebView w, String u, android.graphics.Bitmap icon) { activity.generation++; }
     @Override public void onPageFinished(WebView w, String u) { if (w == activity.browser) activity.scanSoon(); }
     @Override public void onReceivedError(WebView w, WebResourceRequest req, WebResourceError err) {
@@ -505,6 +582,7 @@ final class Assets extends WebViewClient {
         if (path.endsWith(".html")) return "text/html";
         if (path.endsWith(".png")) return "image/png";
         if (path.endsWith(".webp")) return "image/webp";
+        if (path.endsWith(".ttf")) return "font/ttf";
         if (path.endsWith(".wasm")) return "application/wasm";
         if (path.endsWith(".json")) return "application/json";
         return "application/octet-stream";

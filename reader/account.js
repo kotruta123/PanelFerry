@@ -18,7 +18,9 @@ const FerryAccount=(()=>{
     USER_DISABLED:"This account has been disabled."
   };
   function show(message){status=message;events?.changed();}
-  const profile=()=>user?{email:user.email,verified:user.verified}:null;
+  // Keep the address inside the sign-in module. The reader only needs to
+  // distinguish changes to the signed-in account and its verification state.
+  const profile=()=>user?.profile||null;
   // Keep the ID token in memory. An outstanding request belongs to one login.
   async function membershipSession(){
     const signal=await aiSession();
@@ -95,7 +97,9 @@ const FerryAccount=(()=>{
     const row=lookup.users?.[0];if(!row||row.localId!==uid)throw Error("Firebase could not confirm this account.");
     if(user&&user.uid!==uid){aiLifetime?.abort();aiLifetime=null;}
     active={token,refresh,until:clock()+1000*Number(response.expiresIn||response.expires_in||3600)};
-    user={uid,email:row.email,verified:row.emailVerified===true};
+    const verified=row.emailVerified===true;
+    const same=user?.uid===uid&&user.email===row.email&&user.verified===verified;
+    user={uid,email:row.email,verified,profile:same?user.profile:Object.freeze({verified})};
     await store("write",refresh);if(stamp!==epoch)return;
     if(user.verified&&storeId!=="cloud-sync:"+uid){
       storeId="cloud-sync:"+uid;
@@ -192,6 +196,9 @@ const FerryAccount=(()=>{
     const email=user.email,uid=user.uid;const stamp=++epoch;clearTimeout(timer);
     const r=await auth("signInWithPassword",{email,password,returnSecureToken:true});
     if(r.localId!==uid||stamp!==epoch)throw Error("The reauthentication session ended.");
+    // Prove the account is deletable before closing sync or removing any data.
+    await events.protectDeletion(r.idToken,uid);
+    if(stamp!==epoch)throw Error("The reauthentication session ended.");
     if(user.verified){
       let closed=false;
       for(let n=0;n<3;n++){

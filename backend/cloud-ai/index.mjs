@@ -266,6 +266,7 @@ export async function translateRequest(request,env,authenticate=verifiedReader){
       method:"POST",headers:{authorization:request.headers.get("authorization"),"content-type":"application/json"},
       body:JSON.stringify({op:"check",chapter})
     });
+    if(response.status===403)return json(403,{code:"BLOCKED",error:"This account is blocked."});
     if(!response.ok)return json(503,{error:"Could not check the reading plan. Try again."});
     if((await response.json()).allowed!==true)return json(403,{error:"Open the chapter in the latest reader."});
     const modelRequest=requestForModel(batch);

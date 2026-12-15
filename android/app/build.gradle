@@ -30,8 +30,8 @@ android {
         applicationId 'studio.panelferry.reader'
         minSdk 28
         targetSdk 36
-        versionCode 40
-        versionName '2.12.0'
+        versionCode 41
+        versionName '2.13.0'
         def installerAbi = providers.gradleProperty("panelFerryInstallerAbi").orNull
         if (installerAbi) ndk { abiFilters installerAbi }
     }
@@ -71,6 +71,7 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.webkit:webkit:1.17.1'
     implementation 'com.android.billingclient:billing:9.2.1'
     implementation 'com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0'
     implementation 'com.google.android.ump:user-messaging-platform:4.0.0'

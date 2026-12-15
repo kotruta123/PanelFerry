@@ -96,12 +96,15 @@ if(!chrome){
 const dir=mkdtempSync(join(tmpdir(),"ferry-website-"));
 try{
   const html=`<!doctype html><meta charset="utf-8"><title>Panel Ferry layout fixture</title>
+<script>window.popups=0;window.open=()=>{window.popups++;};</script>
+<script>${read("publisher-policy.js")}</script><script>${read("publisher-clean.js")}</script>
+<script>window.open("https://ads.example/first-load");</script>
 <style>body{margin:0} main{padding:0 40px} #lead{height:280px}
 #strip img{display:block;width:420px;border:2px solid #aaa;padding:8px;height:840px;box-sizing:content-box}
 #after{height:1000px} .toast-card{position:fixed;bottom:12px;right:10px}</style>
 <main id="comic"><div id="lead"></div><p id="source">Two <em>source</em> words</p><div id="strip"><img id="panel" alt="Panel"></div><div id="after"></div></main>
 <script>window.requestAnimationFrame=callback=>setTimeout(()=>callback(performance.now()),16);</script>
-<script>${read("publisher-clean.js")}</script><script>${read("publisher-layout.js")}</script>
+<script>${read("publisher-layout.js")}</script>
 <script>
 (async()=>{
   const a = document.createElement("canvas");
@@ -189,6 +192,33 @@ try{
   await until(()=>!card.isConnected,"delayed ad in a publisher component remained visible");
   check(quote.isConnected&&recycled.isConnected,"the ad cleaner removed legitimate comic content");
   check(window.__panelFerryClean.hidden>=3,"removed elements were not counted");
+  check(!window.popups,"a document-start popup opened");
+  const consent=document.createElement("section");
+  consent.className="cookie-consent";
+  consent.style.position="fixed";
+  consent.innerHTML="<p>Advertisement choices</p><button>Manage cookies</button>";
+  const chapter=document.createElement("a");
+  chapter.href="#next";chapter.target="_blank";chapter.textContent="Next chapter";
+  chapter.style.cssText="position:fixed;left:8px;top:8px;z-index:10000;background:white";
+  chapter.addEventListener("click",()=>window.open("https://ad.example/pop"));
+  document.body.append(consent,chapter);
+  for(let i=0;i<2;i++){
+    const trap=document.createElement("a");
+    trap.style.cssText="position:fixed;inset:0;z-index:99999;opacity:0";
+    trap.href="https://random.example/click";
+    const ad=document.createElement("section");
+    ad.className="ad-popup";
+    document.body.style.overflow="hidden";
+    document.body.append(trap,ad);
+    await until(()=>!trap.isConnected&&!ad.isConnected,"repeated ad or tap trap remained visible");
+    check(document.body.style.overflow!=="hidden","ad left the reader unable to scroll");
+  }
+  const indirect=document.createElement("a");
+  indirect.href="https://unrelated.example/";
+  indirect.addEventListener("click",event=>{window.escaped=true;event.preventDefault();});
+  document.body.append(indirect);indirect.click();
+  check(!window.escaped&&consent.isConnected&&chapter.isConnected&&recycled.isConnected,
+    "automatic navigation escaped or content controls disappeared");
   document.documentElement.dataset.result="passed";
 })().catch(error=>{document.documentElement.dataset.result=error.message;});
 </script>`;
@@ -198,6 +228,11 @@ try{
   try{
     const result=await chromium.until('document.documentElement?.dataset.result');
     assert.equal(result,"passed","Chromium fixture");
+    for (const type of ["mousePressed","mouseReleased"]) {
+      await chromium.call("Input.dispatchMouseEvent",{type,x:25,y:15,button:"left",clickCount:1});
+    }
+    await chromium.until('location.hash==="#next"');
+    assert.equal(await chromium.evaluate("window.popups"),0,"chapter tap opened a popunder");
   }finally{await chromium.close();}
   console.log("Chromium passed original restoration, scroll/scale alignment, source reuse, and delayed ad filtering.");
 }finally{

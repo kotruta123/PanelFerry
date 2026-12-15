@@ -127,6 +127,39 @@ const band=new Uint8ClampedArray(200*240*4).fill(255);
 for(let y=42;y<103;y++)for(const x of [44,80,132])band.fill(0,4*(200*y+x),4*(200*y+x+12));
 assert.equal(scanWorker.displayBands(band,200,240).length,1);
 assert.equal(paddle.regions([{text:"신?",confidence:.99,box:[.18,.16,.63,.24],onPaper:true,display:true}],200,240)[0].text,"신?");
+// A narrow white gutter separates the illustration from the enlarged
+// question. Include the two dots and tolerate a gray antialiased crossbar.
+const captionBand=new Uint8ClampedArray(400*320*4).fill(255);
+const bar=(x,y,w,h,tone=0)=>{
+  for(let row=y;row<y+h;row++)captionBand.fill(tone,4*(row*400+x),4*(row*400+x+w));
+};
+bar(0,0,400,60);
+bar(0,60,2,260);
+for(const x of [65,110,148,185])bar(x,68,15,72);
+bar(65,92,135,2,145);
+bar(244,121,10,10);bar(264,121,10,10);bar(295,72,16,60);
+const headline=scanWorker.displayBands(captionBand,400,320);
+assert.equal(headline.length,1);
+assert.equal(headline[0][1],68);
+assert.equal(scanWorker.displayPause(captionBand,400,headline[0],"아니겠지?"),"아니겠지…?");
+bar(244,121,10,10,255);
+assert.equal(scanWorker.displayPause(captionBand,400,headline[0],"아니겠지?"),"아니겠지?");
+const singleBlock={text:"말",box:[.43,.34,.125,.134],confidence:.99,isolated:true,onPaper:true};
+const isolated=paddle.regions([{text:"마",box:[.43,.34,.12,.065],confidence:.57},singleBlock],690,712);
+assert.deepEqual(Array.from(isolated,r=>r.text),["말"]);
+assert.ok(dialog.visible(isolated[0]));
+assert.equal(paddle.regions([{...singleBlock,isolated:false}],690,712).length,0);
+assert.equal(paddle.regions([{...singleBlock,confidence:.62}],690,712).length,0);
+assert.equal(paddle.reconcile([singleBlock],[{...singleBlock,isolated:false,text:"마",confidence:1}])[0].text,"말");
+const questionBlock={...singleBlock,text:"왜"};
+const fullQuestion={text:"왜?",box:[.42,.33,.18,.15],confidence:.96,onPaper:true};
+for(const [a,b] of [[questionBlock,fullQuestion],[fullQuestion,questionBlock]]){
+  for(const rows of [[a,b],paddle.reconcile([a],[b])]){
+    const result=paddle.regions(rows,690,712);
+    assert.deepEqual(Array.from(result,r=>r.text),["왜?"]);
+    assert.deepEqual([...result[0].box],fullQuestion.box,"The repair contains the detached question mark.");
+  }
+}
 const endCard=["원작","작화","각색","제작"].map((text,i)=>({text,confidence:.99,box:[.71,i*.1,.18,.06]}));
 assert.ok(paddle.regions(endCard,690,420).signature);
 assert.equal(dialog.clean("물어보며 꽃아왔을 때나,","ko"),"물어보며 쫓아왔을 때나,");
@@ -598,6 +631,15 @@ for(const detailed of [false,true]){
   assert.deepEqual(Array.from(recovered.items[0].regions,r=>r.text),["어?","왜?"]);
   assert.equal(recovered.items[0].ocrReview,false);
 }
+const mixedPanel={...page,title:"Chapter 7 RAW"};
+const soundRow={text:"콰",box:[.06,.5,.28,.28],effect:"illustrated",graphic:{single:true},confidence:.99};
+const latinLine={text:"There's no one there!",confidence:.98,box:[.28,.27,.39,.04]};
+scanEnv.FerryPaddle={...paddle,scanner:()=>({
+  read:async()=>[soundRow,latinLine,{...latinLine,box:soundRow.box,text:"Noise"}],close(){}
+})};
+const mixed=await scanEnv.FerryLanguage.analyze(mixedPanel,()=>{},()=>true,{}, {},{localBlob:()=>sourceBlob});
+assert.deepEqual(Array.from(mixed.items[0].regions,r=>[r.text,r.lang]),[[latinLine.text,"en"],["콰","ko"]],
+  "An isolated raw sound keeps nearby Latin dialogue and excludes overlapping guesses.");
 delete scanEnv.FerryPaddle;
 
 const missedBoth=await scanEnv.FerryLanguage.analyze(page,()=>{},()=>true,{nativeOCR:true,call:async()=>({lines:[]})},
@@ -913,6 +955,39 @@ if(chrome){
     assert.deepEqual(brush.art,[99,93,121,255]);
     assert.equal(brush.corner,0);
     assert.equal(brush.painted,true);
+    const large=await browser.evaluate(`(async()=>{
+      const panel=document.createElement("canvas");
+      panel.width=panel.naturalWidth=400;panel.height=panel.naturalHeight=420;panel.complete=true;
+      const ctx=panel.getContext("2d",{willReadFrequently:true});
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,400,420);
+      ctx.fillStyle="#305893";ctx.fillRect(0,245,400,175);
+      ctx.strokeStyle="#131313";ctx.lineWidth=1.5;
+      ctx.beginPath();ctx.ellipse(200,150,100,75,0,0,2*Math.PI);ctx.stroke();
+      const pen=(x,y,w,h)=>{
+        ctx.fillStyle="#fff";ctx.fillRect(x-3,y-3,w+6,h+6);
+        ctx.fillStyle="#050505";ctx.fillRect(x,y,w,h);
+      };
+      pen(176,125,17,23);pen(203,125,19,23);pen(185,156,32,20);
+      pen(32,208,89,15);pen(32,262,90,16);pen(133,194,16,150);
+      pen(102,208,16,70);pen(43,313,78,15);pen(77,290,13,35);
+      ctx.fillStyle="#050505";ctx.fillRect(74,313,19,15);
+      const pixels=ctx.getImageData(0,0,400,420).data;
+      const scan=async(x,y,w,h,pitch,angle,source)=>({text:source?"콰":"말",confidence:.99});
+      const rows=await FerryEffects.detect(pixels,400,420,scan);
+      const regions=FerryPaddle.regions(rows,400,420);
+      const output=regions.map(row=>{
+        row.translated=row.effect?"CRASH":"Слово";
+        const result=FerryLettering.artwork(panel,row,regions);
+        return [row.text,!!row.graphic?.single,FerryDialogue.visible(row),!!result];
+      });
+      const weak=await FerryEffects.detect(pixels,400,420,async(x,y,w,h,pitch,angle,source)=>({
+        text:source?(pitch===1.15?"콰":"아"):(pitch===1.25?"말":"마"),confidence:.99
+      }));
+      return {output,weak:weak.length};
+    })()`);
+    assert.deepEqual(large.output,[["말",false,true,true],["콰",true,true,true]],
+      "A printed syllable and the adjacent outlined effect have their own lettering layers.");
+    assert.equal(large.weak,0,"Different readings at two pitches cannot authorize either replacement.");
     const print=await browser.evaluate(`(async()=>{
       const panel=document.createElement("canvas");
       panel.width=panel.naturalWidth=400;panel.height=panel.naturalHeight=220;panel.complete=true;

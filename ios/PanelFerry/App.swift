@@ -142,7 +142,8 @@ private struct PublisherFilter: Sendable {
             guard let dot=key.firstIndex(of:".") else{break}
             key=key[key.index(after:dot)...]
         }
-        return blocked
+        return blocked || path.range(of:#"^/(?:ads|adserver|adverts|advertisement|adclick|popunder|popcash)(?:/|(?:\.php)?(?:\?|$))"#,
+            options:.regularExpression) != nil
     }
 
     func encodedRules()->String? {
@@ -279,7 +280,7 @@ private final class LocalContent: NSObject, WKURLSchemeHandler {
                     guard !path.isEmpty,!path.split(separator:"/").contains(".."),!path.contains("\\") else{throw ReaderError.unavailable}
                     let file=self.root.appendingPathComponent(path)
                     bytes=try Data(contentsOf:file,options:.mappedIfSafe)
-                    let m=["js":"application/javascript","css":"text/css","html":"text/html","wasm":"application/wasm","webp":"image/webp","png":"image/png","json":"application/json"]
+                    let m=["js":"application/javascript","css":"text/css","html":"text/html","wasm":"application/wasm","webp":"image/webp","ttf":"font/ttf","png":"image/png","json":"application/json"]
                     mime=m[file.pathExtension] ?? "application/octet-stream"
                 }
                 guard self.pending.removeValue(forKey:id) != nil,!Task.isCancelled else{return}
@@ -359,6 +360,8 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     private var publisherRules:WKContentRuleList?
     private var publisherFilter:PublisherFilter?
     private var sourceAds=true, layoutAds=true, retainedAds=true
+    private var sourceURL:URL?
+    private var sourceCommitted=false
     private var layoutToken=""
     private var layoutProgress=""
     private var layoutReady=false
@@ -403,7 +406,9 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         NotificationCenter.default.addObserver(self, selector: #selector(extendTranslation(_:)), name: UIApplication.didBecomeActiveNotification, object: nil)
         shell=WKWebView(frame:.zero,configuration:cfg);shell.navigationDelegate=self;shell.scrollView.contentInsetAdjustmentBehavior = .never;pin(shell)
         capture=(try? String(contentsOf:assets.appendingPathComponent("capture.js"),encoding:.utf8)) ?? ""
-        publisherCleaner=(try? String(contentsOf:assets.appendingPathComponent("publisher-clean.js"),encoding:.utf8)) ?? ""
+        publisherCleaner=["publisher-policy.js","publisher-clean.js"].compactMap {
+            try? String(contentsOf:assets.appendingPathComponent($0),encoding:.utf8)
+        }.joined(separator:"\n")
         layoutScript=(try? String(contentsOf:assets.appendingPathComponent("publisher-layout.js"),encoding:.utf8)) ?? ""
         compilePublisherRules(assets)
         shell.load(URLRequest(url:URL(string:"panelferry://app/index.html")!))
@@ -432,8 +437,9 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     private func publisherConfiguration(_ blockAds:Bool)->WKWebViewConfiguration {
         let cfg=WKWebViewConfiguration();cfg.websiteDataStore = .nonPersistent()
         if blockAds {
+            cfg.preferences.javaScriptCanOpenWindowsAutomatically=false
             if let publisherRules {cfg.userContentController.add(publisherRules)}
-            cfg.userContentController.addUserScript(WKUserScript(source:publisherCleaner,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+            cfg.userContentController.addUserScript(WKUserScript(source:publisherCleaner,injectionTime:.atDocumentStart,forMainFrameOnly:false))
         }
         return cfg
     }
@@ -847,9 +853,11 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         var reply:[String:Any]=["id":id]
         switch input["op"] as? String {
         case "open":
-            if let raw=input["url"] as? String,let url=publicURL(raw),!token.isEmpty,token.count<=80,!layoutScript.isEmpty {
-                openLayout(url,token,input["ref"] as? Int ?? -1,offset:input["offset"] as? Double ?? 0,
-                           blockAds:input["blockAds"] as? Bool ?? true);reply["opened"]=true
+            let filtered=input["blockAds"] as? Bool ?? true
+            if let raw=input["url"] as? String,let url=publicURL(raw),!token.isEmpty,token.count<=80,!layoutScript.isEmpty,
+               !filtered || publisherFilter?.blocks(url) != true {
+                openLayout(url,token,input["ref"] as? Int ?? -1,offset:input["offset"] as? Double ?? 0,blockAds:filtered)
+                reply["opened"]=true
             }
         case "close":
             if token==layoutToken {closeLayout()}
@@ -1041,7 +1049,10 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     private func openSource(_ url:URL,_ id:String,behind:Bool=false,blockAds:Bool=true) {
         closeSource();images.reset();token=id;backgroundSource=behind
         sourceAds=blockAds
+        sourceURL=url
+        sourceCommitted=false
         if !behind{retainedLayout=nil}
+        if blockAds,publisherFilter?.blocks(url)==true {blockedPublisher();return}
         let cfg=publisherConfiguration(blockAds)
         let w=WKWebView(frame:.zero,configuration:cfg);w.navigationDelegate=self;source=w
         let cancel=UIButton(type:.system);cancel.setTitle(ui("Cancel", "Отмена"),for:.normal);cancel.addTarget(self,action:#selector(cancelSource),for:.touchUpInside)
@@ -1055,7 +1066,7 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
     }
     @objc private func cancelSource() { finish(["cancelled":true]) }
     @objc private func scanNow() { generation+=1;startScan(generation) }
-    private func closeSource() { backgroundSource=false;generation+=1;source?.navigationDelegate=nil;source?.stopLoading();source=nil;overlay?.removeFromSuperview();overlay=nil }
+    private func closeSource() { backgroundSource=false;generation+=1;source?.navigationDelegate=nil;source?.stopLoading();source=nil;sourceURL=nil;overlay?.removeFromSuperview();overlay=nil }
     private func finish(_ data:[String:Any]) {
         var msg=data;msg["token"]=token
         if !backgroundSource,data["snapshot"] != nil,let w=source {
@@ -1064,11 +1075,45 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         }
         closeSource();emit("panelCaptured",msg)
     }
+    private func blockedPublisher() {
+        finish(["error":ui("An advertising link was blocked. Open a direct chapter link.",
+                           "Рекламная ссылка заблокирована. Откройте прямую ссылку на главу.")])
+    }
+    private func samePublisher(_ url:URL,_ source:URL?)->Bool {
+        func site(_ value:URL)->String? {
+            value.host?.lowercased().replacingOccurrences(of:#"^(?:www|mobile|m)\."#,with:"",options:.regularExpression)
+        }
+        guard let source,url.scheme=="https",url.port==source.port else{return false}
+        return site(url)==site(source)
+    }
     func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
         let url=action.request.url
         let filtered=webView === source ? sourceAds : webView === layout ? layoutAds : webView === retainedLayout && retainedAds
-        if filtered,let url,publisherFilter?.blocks(url)==true {
-            decisionHandler(.cancel);return
+        if filtered {
+            guard let url,let frame=action.targetFrame else{
+                decisionHandler(.cancel);return
+            }
+            if publisherFilter?.blocks(url)==true {
+                decisionHandler(.cancel)
+                if webView === source,frame.isMainFrame,!sourceCommitted {blockedPublisher()}
+                return
+            }
+            if frame.isMainFrame {
+                guard publicURL(url.absoluteString) != nil else{decisionHandler(.cancel);return}
+                if webView === source {
+                    if !samePublisher(url,sourceURL) {
+                        guard !backgroundSource,action.sourceFrame.isMainFrame,action.navigationType == .linkActivated else{
+                            decisionHandler(.cancel)
+                            if !sourceCommitted {blockedPublisher()}
+                            return
+                        }
+                        sourceURL=url
+                    } else if sourceCommitted,action.navigationType == .other,!samePage(url,sourceURL) {
+                        decisionHandler(.cancel)
+                        return
+                    }
+                }
+            }
         }
         if webView === shell {
             decisionHandler(url?.absoluteString=="about:blank" || url?.scheme=="panelferry" && url?.host=="app" ? .allow:.cancel)
@@ -1076,11 +1121,28 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
             decisionHandler(.cancel)
         }else if webView === layout,action.targetFrame?.isMainFrame ?? true,let url,!samePage(url,layoutURL){
             decisionHandler(.cancel)
-            if action.navigationType == .linkActivated,let destination=publicURL(url.absoluteString){
+            if action.navigationType == .linkActivated,(!filtered || action.sourceFrame.isMainFrame),
+               let destination=publicURL(url.absoluteString){
                 emit("panelLayoutEvent",["url":destination.absoluteString,"token":layoutToken])
                 closeLayout()
             }
         }else {decisionHandler(url?.scheme=="https" || url?.absoluteString=="about:blank" ? .allow:.cancel)}
+    }
+    func webView(_ webView:WKWebView,decidePolicyFor response:WKNavigationResponse,decisionHandler:@escaping (WKNavigationResponsePolicy)->Void) {
+        // Check the final destination of server redirects as well as clicked links.
+        if webView === source,sourceAds,response.isForMainFrame,let url=response.response.url,
+           !samePublisher(url,sourceURL) || publisherFilter?.blocks(url)==true {
+            decisionHandler(.cancel)
+            blockedPublisher()
+            return
+        }
+        decisionHandler(.allow)
+    }
+    func webView(_ webView:WKWebView,didCommit navigation:WKNavigation!) {
+        if webView === source {
+            sourceCommitted=true
+            sourceURL=webView.url ?? sourceURL
+        }
     }
     func webView(_ webView:WKWebView,didStartProvisionalNavigation navigation:WKNavigation!) {
         if webView === source {generation+=1}

@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.12.0 (build 40) is a synchronized test release. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.13.0 (build 41) is a synchronized test release. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -27,6 +27,14 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.13.0 release notes
+
+- **Panel Ferry: Manga Translator** opens with an interactive five-step guide in English and Russian. Switch languages and try the original sample, skip at any time or replay it from Settings.
+- The Korean scanner reads isolated speech and large captions, separates overlapping effects, and uses a new scan revision for saved chapters. Offline translation uses nearby dialogue for short exchanges. Apply a correction to unedited exact matches in the same chapter.
+- The reader filters more publisher overlays and unsolicited navigation. Information about sharing text with online models appears beside the controls.
+- Admins can search by reader ID, select a rule violation, and restore access. The service protects the admin account from in-app deletion. Blocking pauses translation access while Play billing is managed separately.
+- Review [Privacy](https://kotruta123.github.io/PanelFerry/privacy/) and [Rules and appeals](https://kotruta123.github.io/PanelFerry/terms/) in English or Russian.
 
 ## 2.12.0 release notes
 
@@ -65,7 +73,7 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 
 - The scanner reads outlined brush lettering and large reactions in speech balloons. Sound effects follow the original position, angle and outline.
 - English and Russian translation keeps split sentences together and distinguishes martial arts titles from names. Chapter headings can translate while images are being scanned.
-- Signed-in readers can select Fast or AI team under AI Horde. AI team uses a second available model to review dialogue. Volunteer queues can delay either pass.
+- Signed-in readers can select Fast or AI team under AI Horde. AI team uses a second available model to review dialogue. Service queues can delay either pass.
 
 ## 2.11.11 release notes
 
@@ -135,7 +143,7 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 
 ## 2.11.0 release notes
 
-- Choose **Translation options → AI Horde** to translate online for free with chapter context. Volunteer servers process the text. Availability and queue times vary. Panel Ferry applies no daily limit to this engine.
+- Choose **Translation options → AI Horde** to translate online for free with chapter context. External servers process the text. Availability and queue times vary. Panel Ferry applies no daily limit to this engine.
 - Select **Context AI** for cloud-only translation with the shared daily allowance. **Automatic** still offers on-device fallback.
 - Read Korean speech with PaddleOCR, including white letters on gradients and dialogue split between images. Open a saved chapter and select **Reprocess chapter** to rescan it.
 
@@ -196,12 +204,6 @@ Open **Reprocess chapter** to apply the updated scanner to a saved chapter.
 - Improve filtering for delayed ad cards and add a separate setting for promotional artwork in the comic reader.
 - Continue on-device after DeepL quota or response failures. Reprocessing uses the current recognizer and retains matching dialogue corrections.
 
-## Draft store listing
+## Store listing and pricing
 
-**Panel Ferry**
-
-Translate websites, manga and webtoons as you read. Paste a link or pick a series from the Library, select a language and start reading translated dialogue inside the speech bubbles. Follow series for new chapter updates or import your own comic images. Compare translated and original artwork, correct a line and save chapters offline. Verified accounts can opt into limited free contextual translation. Some language pairs require a model download.
-
-## Pricing
-
-Panel Ferry has no subscriptions, advertisements, or in-app purchases. Reading and on-device processing are available to guests. Firebase and Cloudflare free plans have provider-controlled limits and terms.
+The [English and Russian listing](GOOGLE-PLAY.md) describes the free reading plan, ads, Plus subscription, and regional pricing.

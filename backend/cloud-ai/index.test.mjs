@@ -191,6 +191,10 @@ test("Text and artwork require an authorized chapter before quota or model usage
       answer=Response.json({allowed},{status});
       assert.equal((await translateRequest(request(payload,headers),env,authenticate)).status,expected);
     }
+    answer=Response.json({code:"BLOCKED"},{status:403});
+    const blocked=await translateRequest(request(payload,headers),env,authenticate);
+    assert.equal(blocked.status,403);
+    assert.equal((await blocked.json()).code,"BLOCKED");
   }
   assert.deepEqual(usage,[]);
   for(const payload of [input,vision]){
@@ -198,7 +202,7 @@ test("Text and artwork require an authorized chapter before quota or model usage
     assert.equal((await translateRequest(request(payload,headers),env,authenticate)).status,200);
   }
   assert.deepEqual(usage,["reserve","text","reserve","artwork"]);
-  assert.equal(checks.length,8);
+  assert.equal(checks.length,10);
   for(const check of checks){
     assert.deepEqual(check,{path:"/v1/membership",method:"POST",authorization:headers.authorization,
       type:"application/json",body:{op:"check",chapter}});

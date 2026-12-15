@@ -1,5 +1,5 @@
 /* PP-OCRv5 mobile text detection and Korean CTC recognition, entirely on the device. */
-importScripts("vendor/ort.wasm.min.js","panels.js","handwriting.js","effects.js","tilt.js");
+importScripts("vendor/ort.wasm.min.js","panels.js","handwriting.js","hangul.js","effects.js","tilt.js");
 ort.env.wasm.numThreads=1;
 ort.env.wasm.wasmPaths=new URL("vendor/",self.location.href).href;
 ort.env.logLevel="error";
@@ -185,32 +185,59 @@ async function recoverBands(groups,rows,pixels,width,height,readLine){
     }
   }
 }
-// A very large isolated question on white paper can be detected as a few
-// empty boxes inside the letters. Find the full band of ink between gutters.
+// Oversized questions can be detected as several empty boxes. Ignore
+// narrow rails at the page edges and tolerate antialiased horizontal bars.
 function displayBands(data,width,height){
   const bands=[];
-  let start=0,top=-1,left=width,right=0,ink=0;
-  const gap=Math.ceil(width*.05);
+  let start=0,top=-1,left=width,right=0,ink=0,soft=0;
+  const gap=Math.ceil(width*.016),rail=Math.max(2,Math.floor(width*.012));
   for(let y=0;y<height;y+=2){
     let l=width,r=0,dark=0,gray=0;
-    for(let x=0;x<width;x+=2){
+    for(let x=rail;x<width-rail;x+=2){
       const tone=data[(y*width+x)*4+1];
       if(tone<45){l=Math.min(l,x);r=x;dark++;}
       else if(tone<225)gray++;
     }
-    if(gray>width*.03||dark>width*.44){
-      start=y+2;top=-1;
-    }else if(dark>=2){
+    soft=gray>width*.04?soft+1:0;
+    if(dark+gray>width*.44||soft>2||soft&&top<0){
+      start=y+2;top=-1;soft=0;
+    }else if(dark>=2||top>=0&&gray>width*.04){
       if(top===-1){top=y;left=width;right=0;ink=0;}
       left=Math.min(left,l);right=Math.max(right,r);ink+=dark*4;
     }else{
-      const h=y-top,w=right-left;
-      if(top>=start+gap&&h>width*.225&&h<width*.37&&w>h*1.35&&left>gap&&right<width-gap&&
+      const h=y-top,w=right-left+2;
+      if(top>=start+gap&&h>width*.14&&h<width*.37&&w>h*1.35&&left>width*.05&&right<width*.95&&
         ink>w*h*.1&&ink<w*h*.5&&bands.length<3)bands.push([left,top,w,h]);
       start=top>=0?y:start;top=-1;
     }
   }
   return bands;
+}
+// A pair of printed dots immediately before a question mark is a pause.
+// Check the independent ink columns because CTC can collapse either dot.
+function displayPause(data,width,[x,y,w,h],text){
+  if(!/[가-힣][.·]?[?？]$/u.test(text))return text;
+  const parts=[];
+  for(let col=x+w-1;col>=x&&col>x+w-h*1.7;col--){
+    let top=y+h,bottom=y;
+    for(let row=y;row<y+h;row++){
+      if(data[4*(row*width+col)+1]>120)continue;
+      top=Math.min(top,row);bottom=row+1;
+    }
+    if(bottom<=top)continue;
+    const part=parts.at(-1);
+    if(part?.l===col+1){
+      part.l=col;part.t=Math.min(part.t,top);part.b=Math.max(part.b,bottom);
+    }else parts.push({l:col,r:col+1,t:top,b:bottom});
+  }
+  const [mark,...other]=parts;
+  if(!mark||mark.b-mark.t<h*.55)return text;
+  let dots=0;
+  for(const p of other){
+    if(p.t<y+h*.66||p.b-p.t>h*.25||p.r-p.l>h*.25||p.r-p.l<h*.04)break;
+    dots++;
+  }
+  return dots>=2?text.replace(/[.·]?([?？])$/u,"…$1"):text;
 }
 // Recover faintly connected letters and dots beside a detected line. Only
 // follow ink on solid black or white paper, stopping at an empty gutter.
@@ -580,11 +607,16 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
       for(const [x,y,w,h] of displayBands(pixels,width,height)){
         const inside=({box:[l,t,a,b]})=>(l+a/2)*width>=x&&(l+a/2)*width<=x+w&&
           (t+b/2)*height>=y&&(t+b/2)*height<=y+h;
-        if(rows.some(row=>inside(row)&&row.confidence>=.8&&/[가-힣]/u.test(row.text)))continue;
+        const existing=rows.filter(inside);
+        const known=existing.find(row=>row.confidence>=.91&&/[가-힣][?!]$/u.test(row.text)&&row.box[2]>=w/width*.88);
         const one=await readLine(x,y,w,h);
-        if(one.confidence<.94||!/[가-힣][?!]$/u.test(one.text))continue;
-        const two=await readLine(x,y,w,h,1.3);
+        if(one.confidence<.94||!/[가-힣][.·…]{0,3}[?!]$/u.test(one.text))continue;
+        const two=known?.text===one.text?known:await readLine(x,y,w,h,1.3);
         if(two.confidence<.91||two.text!==one.text)continue;
+        if(existing.some(row=>row.confidence>=.9&&/[가-힣]/u.test(row.text)&&
+          !compact(one.text).includes(compact(row.text).replace(/[.…!?]+$/u,""))))continue;
+        for(const row of existing)rows.splice(rows.indexOf(row),1);
+        one.text=displayPause(pixels,width,[x,y,w,h],one.text);
         rows.push({...one,onPaper:true,display:true,box:[x/width,y/height,w/width,h/height]});
       }
       // The standard pass remains usable on devices with limited canvas memory.

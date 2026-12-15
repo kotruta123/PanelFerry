@@ -29,11 +29,14 @@ try{
   await until('typeof FerryFlow!=="undefined" && !!document.querySelector("#openform")');
 
   const click=async name=>{
-    const button='document.querySelector(\'[data-do="'+name+'"]\')';
+    const selector='[data-do="'+name+'"]';
+    const button='(document.querySelector(\'#modal '+selector+'\')||document.querySelector(\''+selector+'\'))';
     await until(button+' && !'+button+'.disabled');
     await evaluate(button+".click()");
   };
   const display="document.querySelector('#membership')?.textContent";
+  await until("!!document.querySelector('#ferryTour[open] [data-tour=skip]')");
+  await evaluate("document.querySelector('#ferryTour [data-tour=skip]').click()");
   await click("settings");
   assert.match(await evaluate(display),/as a guest/);
   assert.equal(await evaluate("FerryAccess.claim({}).catch(e=>e.code)"),"SIGN_IN");
@@ -55,6 +58,15 @@ try{
       const action=JSON.parse(init.body);
       test.calls.push(action);
       let extra={};
+      if(test.blocked&&action.op!=="status")return Response.json({code:"BLOCKED"},{status:403});
+      if(["readers","block","unblock"].includes(action.op)){
+        const readerId="a".repeat(64);
+        if(action.accountId===readerId&&action.op==="block")test.reason=action.reason;
+        if(action.accountId===readerId&&action.op==="unblock")test.reason="";
+        extra.readers=[{accountId:userId,admin:true},{accountId:readerId,blocked:!!test.reason,reason:test.reason,
+          blockedAt:Date.now(),lastSeenAt:Date.now()}].filter(row=>
+            (!action.blockedOnly||row.blocked)&&row.accountId.startsWith(action.query||""));
+      }
       if(action.op==="claim"){
         extra.allowed=chapters.has(action.chapter)||chapters.size<2||test.plus;
         if(extra.allowed)chapters.add(action.chapter);
@@ -74,7 +86,8 @@ try{
       if(action.op==="revoke")codes[0].revokedAt=Date.now();
       return Response.json({accountId:userId,limit:2,resetsAt:Date.now()+3600000,admin:test.admin,remaining:Math.max(0,2-chapters.size),
         plus:test.plus||test.admin,billingReady:test.billingReady||false,source:test.play?"google":test.plus?"gift":"free",
-        expiresAt:test.plus?Date.now()+86400000:0,renewing:test.play,codes,stats,...extra});
+        expiresAt:test.plus?Date.now()+86400000:0,renewing:test.play,blocked:!!test.blocked,
+        reason:test.blocked?"spam":"",codes,stats,...extra});
     };
     FerryAccess.sessionChanged();
     await FerryAccess.refresh();
@@ -84,6 +97,13 @@ try{
   assert.doesNotMatch(await evaluate('document.querySelector("main").textContent'),/AI Horde|Context AI|Cloudflare|DeepL|OPUS-MT/);
   assert.equal(await evaluate("!!document.querySelector('[data-do=planAdmin]')"),false);
   assert.equal(await evaluate("!!document.querySelector('[data-do=planOffer]')"),false);
+  assert.equal(await evaluate("!!document.querySelector('[data-do=accountDelete]')"),true);
+  for(const mode of ["horde","all"]){
+    await evaluate('document.querySelector("[data-pref][data-val='+mode+']").click()');
+    await until('document.querySelector("[data-pref][data-val='+mode+']").getAttribute("aria-pressed")==="true"');
+    assert.equal(await evaluate("document.querySelector('#modal').childElementCount"),0);
+    assert.doesNotMatch(await evaluate('document.querySelector("main").textContent'),/volunteer|Use AI\?|reader@example\.invalid/i);
+  }
   assert.equal(await evaluate('FerryUI.engine("AI Horde + Context AI")'),"AI + Cloud AI");
   const results=await evaluate(`(async()=>{
     const chapter=url=>FerryAccess.claim({url:"https://example.org/"+url}).catch(e=>e.code);
@@ -122,6 +142,25 @@ try{
   await evaluate("test.admin=true; FerryAccess.refresh(true)");
   await click("planAdmin");
   await until("!!document.querySelector('#planMonths')");
+  assert.equal(await evaluate("!!document.querySelector('[data-do=accountDelete]')"),false);
+  assert.doesNotMatch(await evaluate("document.body.innerText"),/reader@example\.invalid/);
+  await click("planReaders");
+  await until("document.querySelectorAll('[data-reader]').length===1");
+  assert.equal(await evaluate("'readers' in FerryAccess.plan()"),false);
+  await evaluate('document.querySelector("#readerQuery").value="aaaa"; document.querySelector("#readerSearch").requestSubmit()');
+  await until("test.calls.at(-1)?.query==='aaaa'&&!document.querySelector('#readerSearch button').disabled");
+  await evaluate("document.querySelector('[data-moderate=block]').click()");
+  assert.equal(await evaluate("document.querySelector('#moderateReader').checkValidity()"),false);
+  await evaluate("document.querySelector('#blockReason').value='rights';document.querySelector('#moderateReader').requestSubmit()");
+  await until("!!document.querySelector('[data-moderate=unblock]')");
+  assert.equal(await evaluate("test.reason"),"rights");
+  await evaluate("document.querySelector('#blockedOnly').click()");
+  await until("test.calls.at(-1)?.blockedOnly&&!document.querySelector('#readerSearch button').disabled");
+  await evaluate("document.querySelector('[data-moderate=unblock]').click();document.querySelector('#moderateReader').requestSubmit()");
+  await until("document.querySelector('#blockedOnly')?.checked&&!document.querySelector('[data-reader]')");
+  assert.equal(await evaluate("test.reason"),"");
+  await click("planAdmin");
+  await until("!!document.querySelector('#planMonths')");
   assert.deepEqual(await evaluate('Array.from(document.querySelector("#planMonths").options,e=>Number(e.value))'),[1,3,6]);
   await evaluate('document.querySelector("#planMonths").value="6"');
   await click("planIssue");
@@ -132,8 +171,13 @@ try{
   await click("planConfirm");
   await until("document.querySelector('.plan-codes')?.textContent.includes('Revoked')");
   await click("close");
+  await evaluate("test.admin=test.plus=false;test.blocked=true");
+  assert.equal(await evaluate('FerryAccess.claim({url:"https://example.org/blocked"}).catch(e=>e.code)'),"BLOCKED");
+  await until(display+".includes('Spam')");
+  assert.equal(await evaluate("!!document.querySelector('[data-do=planCode]')"),false);
+  assert.equal(await evaluate("!!document.querySelector('[data-do=accountDelete]')"),true);
   await evaluate(`(()=>{
-    test.admin=test.plus=false;
+    test.admin=test.plus=test.blocked=false;
     test.billingReady=true;
     window.PanelHost={billing(raw){
       const request=JSON.parse(raw);

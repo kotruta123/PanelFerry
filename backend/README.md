@@ -8,9 +8,9 @@ The production project is Panel Ferry, project ID panel-ferry. It uses Firebase 
 |---|---|---|
 | readerSync/{uid} | One versioned document for reading preferences, public catalog follows, and chapter progress and bookmarks. The data field holds bounded JSON. | A verified user can get and update their own document. No collection listing. |
 
-Application accounts use Firebase email verification. Administrators sign in through the same form as readers. The membership Worker checks the verified email against its server-side `ADMIN_EMAIL` secret. Its Durable Object stores daily chapter reservations, complimentary codes and Google Play subscription records.
+Application accounts use Firebase email verification. The administrator signs in through the same form as readers. The membership Worker checks the verified email against its server-side `ADMIN_EMAIL` secret and pins the Firebase UID hash. Its Durable Object stores recent reader IDs, blocks, daily chapter reservations, complimentary codes and Google Play subscription records.
 
-Cloud deletion requires a recent password sign-in. It replaces synced content with an empty closed marker and removes membership data before removing the Auth account. The marker keeps older sessions from recreating the deleted record. The marker contains no profile fields, history or translated content.
+Cloud deletion requires a recent password sign-in and a membership preflight to protect the administrator. It replaces synced content with an empty closed marker and removes membership data before removing the Auth account. The marker keeps older sessions from recreating the deleted record. The marker contains no profile fields, history or translated content.
 
 The APK keeps the refresh token encrypted with a device-bound Android Keystore key. iOS stores it in a this-device-only Keychain item. ID tokens are kept in app memory. Firebase REST requests are limited to Firebase Auth, Secure Token and Firestore service paths. They cannot redirect. The Web API key in reader/account-config.js is a public project identifier. Keep service account JSON, owner credentials and signing material private.
 

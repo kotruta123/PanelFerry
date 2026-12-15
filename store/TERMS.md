@@ -1,0 +1,45 @@
+# Panel Ferry terms of use
+
+Updated December 15, 2026
+
+## Reading and translating
+
+Panel Ferry opens websites and comics you choose. Guests can try the sample and read saved chapters. Sign in to translate other chapters. An internet connection is required to check the reading plan, including when a translation runs on your device.
+
+Use material you have permission to access and process. Follow the publisher’s terms. Before you export or share a chapter or translation, make sure you have the right to do so. The rights to the original work belong to its rights holders.
+
+Recognition and translation can miss a line or change its meaning. You can compare the result with the original and correct text in the reader. Websites and online translation services can change, limit requests or become unavailable.
+
+## Accounts and online services
+
+Keep your sign-in details private. When you select an online translation option, the reader explains what it sends alongside the choice. Independent server operators can read text sent for online translation. Check the privacy policy before sending private material.
+
+## Free plan and Panel Ferry Plus
+
+Each free account can start two distinct chapters per day across all devices. The limit resets at 00:00 UTC. A chapter counts when the service reserves it for translation. Retrying that chapter or changing the translation language on the same UTC day uses the same slot. Free readers may see an occasional banner outside the chapter.
+
+Plus is optional and requires a verified email. It removes the daily chapter limit and Panel Ferry ads. Translation services have their own capacity limits. Ads on a publisher’s website are separate from Panel Ferry ads.
+
+You can activate a complimentary Plus code on the web or Android for one, three or six calendar months. Each code works once. The administrator can revoke unused codes. A gift adds time to eligible existing access and expires without a charge. An active renewing subscription or a purchase awaiting recovery can prevent redemption.
+
+## Google Play subscriptions
+
+Panel Ferry Plus costs US$7 per month in the United States. Google Play shows your local price before you confirm. **Google Play automatically renews the subscription and charges you each month until you cancel.** Use the same Panel Ferry account and Google Play account to restore a purchase.
+
+To cancel, open **Google Play → Payments & subscriptions → Subscriptions → Panel Ferry**, choose **Cancel subscription** and follow the prompts. Access normally continues through the paid period. Uninstalling the app, deleting your account or receiving a moderation block leaves renewal active.
+
+To request a refund, open **Settings → About → Subscriptions and refunds** in Panel Ferry and follow the Google Play link. Eligibility depends on the purchase, your location, Google Play’s refund policy and applicable law.
+
+## Moderation and appeals
+
+Use the service responsibly. Respect others’ rights and the account and payment rules. The administrator may block an account for spam, abuse, fraud, rights violations or other misuse of the service.
+
+A block stops translations, gift redemption and purchase verification. You can still check your account status, manage your subscription in Google Play and delete your reader account. The block lasts until the administrator lifts it or you delete the account.
+
+To appeal, open **Settings → Reading plan**, copy the reader ID and use **Public support** below. Include only that ID and a short explanation. GitHub issues are public. Keep personal information, payment details, passwords, codes and chapter files private. Use the same link for support, rights concerns or reports of misuse.
+
+## Deleting an account
+
+Open **Settings → Account → Delete account** and confirm your password. This also works for blocked readers. Deleting your account breaks the link to your purchase. Cancel any Google Play renewal separately. The service owner’s protected account has self-deletion disabled to preserve administrative access.
+
+The privacy policy and account deletion instructions explain which records are erased, what is retained and how to remove files saved on your device.

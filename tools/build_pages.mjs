@@ -47,25 +47,30 @@ function noticeText(value){
 for(const language of ["en","ru"]){
   const ru=language==="ru";
   const file=ru?"ru.html":"index.html";
-  const source=await fs.readFile(path.join(root,"store",ru?"PRIVACY.ru.md":"PRIVACY.md"),"utf8");
-  const documents=source.trim().replaceAll("\r","").split(/(?=^# )/m);
-  if(documents.length!==2)throw Error("Supply privacy and account deletion pages for "+language);
-  for(const [index,folder] of ["privacy","account-deletion"].entries()){
-    const [heading,...paragraphs]=documents[index].trim().split(/\n\n+/);
+  const [source,terms]=await Promise.all(["PRIVACY","TERMS"].map(async name=>{
+    const text=await fs.readFile(path.join(root,"store",name+(ru?".ru.md":".md")),"utf8");
+    return text.trim().replaceAll("\r","");
+  }));
+  const [privacy,deletion,...extra]=source.split(/(?=^# )/m);
+  if(!deletion||extra.length||!terms.startsWith("# "))throw Error("Check policy pages for "+language);
+  const pages=[
+    ["privacy",privacy,ru?"Политика конфиденциальности":"Privacy policy"],
+    ["account-deletion",deletion,ru?"Как удалить аккаунт":"Delete your account"],
+    ["terms",terms,ru?"Условия использования":"Terms of use"]
+  ];
+  for(const [folder,document] of pages){
+    const [heading,...paragraphs]=document.trim().split(/\n\n+/);
     const title=noticeText(heading.slice(2));
     const body=paragraphs.map(text=>text.startsWith("## ")
       ? '<h2 class="section">'+noticeText(text.slice(3))+'</h2>'
       : '<p>'+noticeText(text)+'</p>');
     const settings=ru?"Открыть настройки аккаунта":"Open account settings";
-    const deletion=ru?"Как удалить аккаунт":"Delete your account";
-    const policy=ru?"Политика конфиденциальности":"Privacy policy";
     if(folder==="account-deletion")body.splice(1,0,
       '<a class="btn primary" href="../#account-'+language+'">'+settings+'</a>');
-    const related=folder==="privacy"
-      ? '<a href="../account-deletion/'+file+'">'+deletion+'</a>'
-      : '<a href="../privacy/'+file+'">'+policy+'</a>';
-    const contact=ru?"Вопросы о конфиденциальности":"Privacy questions";
-    const warning=ru?"Обращения публичны. Не указывайте личные данные.":"Questions are public. Keep personal details private.";
+    const related=pages.filter(([target])=>target!==folder)
+      .map(([target,,label])=>'<a href="../'+target+'/'+file+'">'+label+'</a>').join(" · ");
+    const contact=ru?"Публичная поддержка":"Public support";
+    const warning=ru?"Обращения видны всем. Сохраняйте личные данные в тайне.":"Posts are public. Keep personal details private.";
     const output=path.join(destination,folder);
     await fs.mkdir(output,{recursive:true});
     await fs.writeFile(path.join(output,file),`<!doctype html>

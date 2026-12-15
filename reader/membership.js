@@ -13,6 +13,15 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
     "Две новые главы в день. Повторный перевод и смена языка в тот же день не расходуют ещё одну попытку. Лимит обновляется в 00:00 UTC.");
   const plusText=()=>t("Unlimited chapters and no app ads. Online services have their own capacity limits.",
     "Без ограничения числа глав и без рекламы приложения. Доступность онлайн-сервисов зависит от нагрузки и их лимитов.");
+  const reasons={
+    spam:["Spam or automated misuse","Спам или автоматизированные запросы"],
+    abuse:["Harassment or abuse","Травля или оскорбления"],
+    fraud:["Fraud or misuse of codes","Мошенничество или злоупотребление кодами"],
+    rights:["Rights violation","Нарушение авторских прав"],
+    other:["Other rule violation","Другое нарушение правил"]
+  };
+  const reasonLabel=code=>t(...(Object.hasOwn(reasons,code)?reasons[code]:reasons.other));
+  const readerRef=accountId=>accountId.slice(0,16).toUpperCase();
   let privacyRequired=false,lastAd="",hiddenPromo=false,checkingAds=false;
   async function checkPrivacy(){
     if(!nativeAds||checkingAds)return;
@@ -25,7 +34,7 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
   }
   function ads(){
     const plan=access.plan();
-    const eligible=plan&&!plan.plus&&FerryAccount.profile()&&!byId("modal").firstChild&&!document.hidden&&
+    const eligible=plan&&!plan.blocked&&!plan.plus&&FerryAccount.profile()&&!byId("modal").firstChild&&!byId("ferryTour")&&!document.hidden&&
       ["home","library","shelf"].includes(screen());
     if(nativeAds){
       const next=eligible?screen():"";
@@ -47,9 +56,12 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
   }
   function render(){
     ads();
+    const user=FerryAccount.profile(),plan=access.plan();
+    if(!plan?.admin&&byId("modal").querySelector("[data-admin]"))closeModal();
     const node=byId("membership");
     if(!node)return;
-    const user=FerryAccount.profile(),plan=access.plan();
+    const remove=byId("deleteControl");
+    if(remove)remove.innerHTML=plan&&!plan.admin&&!plan.deletionProtected?action("accountDelete",t("Delete account","Удалить аккаунт"),"","linkbtn"):"";
     const privacy=privacyRequired?action("planPrivacy",t("Ad privacy choices","Настройки конфиденциальности рекламы"),"","linkbtn"):"";
     let heading="",detail="",meter="",buttons="";
     if(!user){
@@ -60,6 +72,13 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
       heading=t("Check your plan","Проверить тариф");
       detail=t("Connect to see this account’s daily allowance and benefits.","Подключитесь к сети, чтобы проверить лимит и преимущества аккаунта.");
       buttons=action("planRefresh",t("Refresh","Обновить"));
+    }else if(plan.blocked){
+      heading=t("Translation suspended","Перевод приостановлен");
+      detail=reasonLabel(plan.reason)+". "+t("Use your reader ID to request a review through the contact link in the rules. Manage any subscription separately in Google Play.",
+        "Укажите свой код читателя при обращении по ссылке в правилах. Управление подпиской доступно в Google Play.");
+      buttons=action("terms",t("Rules and appeals","Правила и обжалование"));
+      if(access.android())buttons+=action("planManage",t("Manage in Google Play","Управление в Google Play"));
+      buttons+=action("planRefresh",t("Refresh plan","Обновить тариф"),"","linkbtn");
     }else{
       heading=plan.plus?"Panel Ferry Plus"+(plan.admin?t(" · Admin"," · Администратор"):""):t("Free","Бесплатный тариф");
       if(plan.plus){
@@ -80,13 +99,19 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
       if(!ios&&user.verified&&!plan.admin&&!plan.renewing)buttons+=action("planCode",t("Redeem a code","Активировать код"));
       buttons+=action("planRefresh",t("Refresh plan","Обновить тариф"),"","linkbtn");
     }
+    const reference=plan&&!plan.admin?'<p class="reader-ref"><span>'+t("Reader ID","Код читателя")+
+      '</span><code>'+esc(readerRef(plan.accountId))+'</code></p>':"";
     node.innerHTML='<div class="plan-summary"><strong>'+esc(heading)+'</strong>'+meter+
-      '<p class="muted small">'+esc(detail)+'</p></div><div class="actions">'+buttons+privacy+'</div>';
+      '<p class="muted small">'+esc(detail)+'</p>'+reference+'</div><div class="actions">'+buttons+privacy+'</div>';
   }
   function message(code){
     switch(code){
       case "SIGN_IN":return t("Sign in again to check this account.","Войдите снова для проверки аккаунта.");
       case "VERIFY_EMAIL":return t("Verify your email first.","Сначала подтвердите почту.");
+      case "BLOCKED":return t("Translation suspended. See Reading plan for the reason and review process.","Перевод приостановлен. Причина и порядок обжалования указаны в разделе «Тариф».");
+      case "READER_NOT_FOUND":return t("Reader unavailable. Refresh the list.","Читатель недоступен. Обновите список.");
+      case "ADMIN_PROTECTED":return t("Administrator accounts are protected.","Аккаунт администратора защищён.");
+      case "FORBIDDEN":return t("This action requires administrator access.","Требуется доступ администратора.");
       case "DAILY_LIMIT":return t("Both chapters have been used today. Try again after 00:00 UTC or continue a chapter you already started today.",
         "Сегодня вы использовали обе главы. Повторите после 00:00 UTC или продолжите начатую сегодня главу.");
       case "INVALID_CODE":case "CODE_UNAVAILABLE":return t("This code is invalid or already used.","Код недействителен или уже использован.");
@@ -133,8 +158,69 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
     const gift=result.code?'<p>'+t("Copy this one-time code now. The term starts on redemption.","Скопируйте одноразовый код сейчас. Срок начнётся при активации.")+
       '</p><input id="issuedCode" aria-label="'+t("New code","Новый код")+'" readonly value="'+esc(result.code)+'"><div class="actions">'+
       primary("planCopy",t("Copy code","Скопировать"))+action("planAdmin",t("Done","Готово"))+'</div>':"";
-    dialog(t("Admin dashboard","Панель администратора"),'<div class="plan-stats">'+stats+'</div>'+(gift||issue)+
-      '<p id="planError" role="alert" class="error"></p>'+(list?'<h3>'+t("Recent codes","Последние коды")+'</h3><ul class="plan-codes">'+list+'</ul>':""));
+    const readers=action("planReaders",t("Manage readers","Управление читателями")+" · "+
+      (result.stats.blockedReaders||0)+t(" blocked"," заблокировано"),"","btn full");
+    dialog(t("Admin dashboard","Панель администратора"),'<div data-admin>'+ (gift||readers+'<div class="plan-stats">'+stats+'</div>'+issue)+
+      '<p id="planError" role="alert" class="error"></p>'+(list?'<h3>'+t("Recent codes","Последние коды")+'</h3><ul class="plan-codes">'+list+'</ul>':"")+'</div>');
+  }
+  function showReaders(readers,filter){
+    const rows=readers.map(row=>{
+      const state=row.blocked?reasonLabel(row.reason)+" · "+date(row.blockedAt):
+        t("Last active ","Активность ")+date(row.lastSeenAt);
+      const change=row.admin?t("Admin","Администратор"):
+        '<button class="linkbtn" data-moderate="'+(row.blocked?"unblock":"block")+'" data-reader="'+esc(row.accountId)+'">'+
+          (row.blocked?t("Unblock","Разблокировать"):t("Block","Блокировать"))+'</button>';
+      return '<li><div><code>'+esc(readerRef(row.accountId))+'</code><small>'+esc(state)+'</small></div>'+change+'</li>';
+    }).join("");
+    const search='<form id="readerSearch" data-admin><label class="field" for="readerQuery">'+t("Reader ID or prefix","Код читателя или начало кода")+
+      '</label><div class="plan-create"><input id="readerQuery" maxlength="64" pattern="[a-fA-F0-9]*" autocomplete="off" spellcheck="false" value="'+esc(filter.query)+'">'+
+      '<button class="btn" type="submit">'+t("Search","Найти")+'</button></div><label class="reader-filter">'+
+      '<input type="checkbox" id="blockedOnly" '+(filter.blockedOnly?"checked":"")+'>'+t("Blocked only","Только заблокированные")+'</label></form>';
+    dialog(t("Manage readers","Управление читателями"),search+'<p class="error" id="planError" role="alert"></p>'+
+      '<p class="small muted">'+(rows?t("Up to 50 recent readers","До 50 недавних читателей"):t("No matching readers","Читателей не найдено"))+
+      '</p><ul class="plan-codes">'+rows+'</ul>'+action("planAdmin",t("Back to dashboard","К панели администратора")));
+    const form=byId("readerSearch");
+    const submit=form.querySelector("button");
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(submit.disabled)return;
+      submit.disabled=true;
+      const criteria={query:byId("readerQuery").value.trim(),blockedOnly:byId("blockedOnly").checked};
+      try{
+        const result=await access.request({op:"readers",...criteria});
+        if(form.isConnected&&access.plan()?.admin)showReaders(result.readers,criteria);
+      }catch(e){if(form.isConnected)byId("planError").textContent=message(e.code);}
+      finally{submit.disabled=false;}
+    };
+    byId("blockedOnly").onchange=()=>form.requestSubmit();
+    for(const button of byId("modal").querySelectorAll("[data-reader]")){
+      button.onclick=()=>confirmReader(button.dataset.reader,button.dataset.moderate==="block",filter);
+    }
+  }
+  function confirmReader(accountId,block,filter){
+    const title=block?t("Block this reader?","Заблокировать читателя?"):t("Restore access?","Восстановить доступ?");
+    const reason=block?'<label class="field" for="blockReason">'+t("Rule violated","Нарушение")+'</label><select required id="blockReason">'+
+      '<option value="">'+t("Select a reason","Выберите причину")+'</option>'+
+      Object.keys(reasons).map(key=>'<option value="'+key+'">'+reasonLabel(key)+'</option>').join("")+'</select>':"";
+    const details=block?t("This suspends new translations and code redemption. Google Play billing continues until canceled.",
+      "Новые переводы и активация кодов будут приостановлены. Подписка в Google Play продлевается до отмены."):
+      t("The reader can use their plan again.","Читатель снова сможет пользоваться тарифом.");
+    dialog(title,'<form id="moderateReader" data-admin><code>'+esc(readerRef(accountId))+'</code><p>'+details+'</p>'+reason+
+      '<p id="planError" class="error" role="alert"></p><div class="actions"><button type="submit" class="btn primary">'+
+      (block?t("Block","Заблокировать"):t("Unblock","Разблокировать"))+'</button><button type="button" class="btn">'+t("Cancel","Отмена")+'</button></div></form>');
+    const form=byId("moderateReader");
+    async function submit(op){
+      const buttons=form.querySelectorAll("button");
+      if(buttons[0].disabled)return;
+      for(const button of buttons)button.disabled=true;
+      try{
+        const response=await access.request({op,accountId,reason:byId("blockReason")?.value,...filter});
+        if(form.isConnected&&access.plan()?.admin)showReaders(response.readers,filter);
+      }catch(e){if(form.isConnected)byId("planError").textContent=message(e.code);}
+      finally{for(const button of buttons)button.disabled=false;}
+    }
+    form.onsubmit=event=>{event.preventDefault();submit(block?"block":"unblock");};
+    form.querySelector('[type=button]').onclick=()=>submit("readers");
   }
   function offer(price){
     const amount=esc(price)+t("/month"," в месяц");
@@ -178,6 +264,11 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
         return;
       }
       if(!access.plan()?.admin)return;
+      if(id==="planReaders"){
+        const result=await access.request({op:"readers"});
+        if(sameView()&&access.plan()?.admin)showReaders(result.readers,{query:"",blockedOnly:false});
+        return;
+      }
       if(id==="planCopy"){
         byId("issuedCode").select();
         try{await navigator.clipboard.writeText(byId("issuedCode").value);toast(t("Copied","Скопировано"));}
@@ -186,7 +277,7 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
       }
       if(id==="planRevoke"){
         const key=button.dataset.id;
-        dialog(t("Revoke this code?","Отозвать этот код?"),'<p>'+t("This unused code will stop working.","Этот код больше нельзя будет активировать.")+
+        dialog(t("Revoke this code?","Отозвать этот код?"),'<p data-admin>'+t("This unused code will stop working.","Этот код больше нельзя будет активировать.")+
           '</p><div class="actions">'+primary("planConfirm",t("Revoke","Отозвать"))+action("planAdmin",t("Cancel","Отмена"))+'</div>');
         byId("modal").querySelector('[data-do="planConfirm"]').dataset.id=key;
         return;
@@ -221,5 +312,6 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
   window.addEventListener("online",refresh);
   document.addEventListener("visibilitychange",refresh);
   new MutationObserver(ads).observe(byId("modal"),{childList:true});
+  new MutationObserver(ads).observe(document.documentElement,{attributeFilter:["class"]});
   return {render,refresh,handle,ads,permit};
 }
