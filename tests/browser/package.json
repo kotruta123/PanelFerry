@@ -1,0 +1,7 @@
+{
+  "name": "panelferry-browser-regressions",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node ../responsive.mjs"},
+  "devDependencies": {"playwright": "1.66.0"}
+}

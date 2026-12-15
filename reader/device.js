@@ -256,9 +256,17 @@
       });
     }
     const ordered=all.filter(rec=>{
-      if(speech.has(rec)&&rec.edited&&rec.translated?.trim()&&(!page.target||page.target===to)){
+      if(rec.edited&&rec.translated?.trim()&&(!page.target||page.target===to)){
         engines.add("Manual correction");
         return false;
+      }
+      // Explicit whole-line preferences take precedence over cached model drafts.
+      // Preserve manual chapter edits and never replace part of a word or sentence.
+      const saved=options.savedPhrases?.find(p=>p.target===to&&typeof p.source==="string"&&typeof p.translation==="string"&&
+        p.source.normalize("NFC").replace(/\s+/gu," ").trim()===rec.text.normalize("NFC").replace(/\s+/gu," ").trim());
+      if(saved?.translation.trim()){
+        rec.translated=saved.translation;rec.translationProvider="Saved translation";delete rec.translationIssue;delete rec.aiIssue;
+        engines.add(rec.translationProvider);return false;
       }
       if(options.cloudVision&&contextAvailable&&speech.has(rec)&&rec.visionTarget===to&&rec.translated?.trim()&&rec.translationProvider){
         engines.add(rec.translationProvider);return false;

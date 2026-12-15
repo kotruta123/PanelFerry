@@ -480,6 +480,8 @@
       '<div class="settings-layout"><div class="settings-profile">'+
       '<section class="settings-group" id="account"><h2>'+ic("lock")+'Account</h2>'+cloudAccountControls()+'</section>'+
       '<section class="settings-group" id="plan"><h2>'+ic("bookmark")+'Reading plan</h2><div id="membership"></div></section>'+
+      '<section class="settings-group" id="readerTools"><h2>'+ic("settings")+'Reader tools</h2><p class="small muted">Save translation presets and your own phrase translations on this device.</p><div class="actions">'+
+      (FerryAccount.profile()?action("translationPresets","Translation presets")+action("savedPhrases","Saved translations"):action("accountIn","Sign in to use reader tools","lock"))+'</div></section>'+
       '</div><div class="settings-preferences">'+group("readingPreferences","book","Reading")+
       pref("Appearance","Choose the reader’s colors.",picker("theme",[["system","System"],["paper","Light"],["night","Dark"]]))+
       (browser?"":pref("Website layout","Keep the publisher’s design when translating websites and online chapters.",picker("websiteLayout",[["on","Automatic"],["off","Manual"]])))+
@@ -1236,6 +1238,9 @@
   }
   function translationOptions(notes){
     const options={engine:selectedEngine(),quality:prefs.quality};
+    if(FerryAccount.profile()&&typeof FerryReaderTools!=="undefined"){
+      const phrases=FerryReaderTools.phrases();if(phrases.length)options.savedPhrases=phrases;
+    }
     if(options.engine==="horde"&&prefs.hordeMode!=="standard")options.hordeMode=prefs.hordeMode;
     if(FerryAccount.profile()&&contextReady()&&FerryCloudAI.available()){
       if(options.engine==="device"&&prefs.contextAI)options.contextAI=true;
@@ -1555,6 +1560,31 @@
     return pref(u?"Signed in":"Guest",esc(status),FerryAccount.configured?'<div class="actions">'+buttons+'</div>':"")+
       action("privacy","Privacy policy","","linkbtn");
   }
+  function presetDialog(){
+    if(!FerryAccount.profile())return authDialog("signIn");
+    const rows=FerryReaderTools.presets();
+    dialog("Translation presets",'<p>Save the current language, translation method and scan settings. Applying a preset does not change your online sharing choices.</p>'+
+      '<form id="presetForm"><label class="field" for="presetName">Preset name</label><input id="presetName" maxlength="48" required><p class="error" id="toolError" role="alert"></p><button type="submit" class="btn primary">Save current settings</button></form>'+
+      '<ul class="tool-list">'+rows.map((p,i)=>'<li><div><strong>'+esc(p.name)+'</strong><small>'+esc(lang(p.target))+' · '+esc({device:"On-device",portable:"Offline language packs",horde:"AI translation",ai:"Cloud AI"}[p.engine])+'</small></div><div class="actions"><button class="btn" data-do="applyPreset" data-index="'+i+'">Apply</button><button class="linkbtn" data-do="removePreset" data-index="'+i+'">Remove</button></div></li>').join("")+'</ul>');
+    $("#presetForm").onsubmit=e=>{
+      e.preventDefault();if(!FerryAccount.profile())return authDialog("signIn");
+      try{FerryReaderTools.savePreset({...prefs,name:$("#presetName").value});presetDialog();toast("Preset saved on this device.");}
+      catch(error){$("#toolError").textContent=error.message;}
+    };
+  }
+  function phrasesDialog(){
+    if(!FerryAccount.profile())return authDialog("signIn");
+    const rows=FerryReaderTools.phrases();
+    dialog("Saved translations",'<p>Use your preferred translation when a complete original line matches. Matches preserve case and punctuation. These phrases stay on this device and are not synced.</p>'+
+      '<form id="phraseForm"><label class="field" for="phraseSource">Original phrase</label><input id="phraseSource" maxlength="240" required dir="auto"><label class="field" for="phraseTranslation">Your translation</label><input id="phraseTranslation" maxlength="400" required dir="auto">'+
+      '<label class="field" for="phraseLanguage">Translation language</label><select id="phraseLanguage">'+targetOptions(prefs.target)+'</select><p class="error" id="toolError" role="alert"></p><button type="submit" class="btn primary">Save phrase</button></form>'+
+      '<ul class="tool-list">'+rows.map((p,i)=>'<li><div><strong dir="auto">'+esc(p.source)+'</strong><span dir="auto">'+esc(p.translation)+'</span><small>'+esc(lang(p.target))+'</small></div><button class="linkbtn" data-do="removePhrase" data-index="'+i+'">Remove</button></li>').join("")+'</ul>');
+    $("#phraseForm").onsubmit=e=>{
+      e.preventDefault();if(!FerryAccount.profile())return authDialog("signIn");
+      try{FerryReaderTools.savePhrase({source:$("#phraseSource").value,translation:$("#phraseTranslation").value,target:$("#phraseLanguage").value});phrasesDialog();toast("Phrase saved on this device.");}
+      catch(error){$("#toolError").textContent=error.message;}
+    };
+  }
   function authDialog(mode){
     const reset=mode==="reset",remove=mode==="remove",create=mode==="create";
     if(remove&&(!FerryAccess.plan()||FerryAccess.plan().admin||FerryAccess.plan().deletionProtected))return;
@@ -1615,6 +1645,18 @@
       return;
     }
     if (a === "close")return closeModal();
+    if(["translationPresets","savedPhrases","applyPreset","removePreset","removePhrase"].includes(a)){
+      if(!FerryAccount.profile())return authDialog("signIn");
+      if(a==="translationPresets")return presetDialog();if(a==="savedPhrases")return phrasesDialog();
+      const index=Number(b.dataset.index);if(!Number.isInteger(index)||index<0)return;
+      try{
+        if(a==="removePreset"){FerryReaderTools.removePreset(index);return presetDialog();}
+        if(a==="removePhrase"){FerryReaderTools.removePhrase(index);return phrasesDialog();}
+        const preset=FerryReaderTools.presets()[index];if(!preset||!FerryTargets[preset.target]||!allowEngine(preset.engine))return;
+        const {name,...values}=preset;Object.assign(prefs,values);savePrefs();closeModal();if(screen==="settings")settings();else if(screen==="choose")chooseView(true);toast("Preset applied.");
+      }catch{toast("Could not save reader tools. Check device storage.");}
+      return;
+    }
     if (a === "updates")return window.panelFerryShowUpdates();
     if(a==="replayTour")return FerryWelcome.replay(main,{prefs,ic,optionPref});
     if (a === "sample")return sampleOpen();
@@ -1861,7 +1903,8 @@
       closeModal();
     }
     if (e.key === "Tab") {
-      const els = [...modal.querySelectorAll("button,input,select,textarea,[tabindex='0']")];
+      const els = [...modal.querySelectorAll("button,input,select,textarea,[tabindex='0']")].filter(el=>!el.disabled&&el.getClientRects().length);
+      if(!els.length)return;
       if (e.shiftKey && document.activeElement === els[0]) {
         e.preventDefault();
         els.at(-1).focus();

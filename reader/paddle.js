@@ -1,23 +1,46 @@
 /* One short-lived OCR worker per active reader scan. */
 const FerryPaddle=(()=>{
   const brokenSyllable=/[ㄱ-ㅎㅏ-ㅣ][가-힣]|[가-힣][ㄱ-ㅎㅏ-ㅣ]/u;
+  function tiles(width,height){
+    if(!Number.isFinite(width)||!Number.isFinite(height)||width<140||height<1||width*height>64000000)return [];
+    if(height<=width*2.8&&width*height<=8500000)return [{top:0,height}];
+    const size=Math.min(height,Math.floor(Math.min(width*2.4,4000000/width)));
+    const overlap=Math.min(Math.round(width*.24),Math.floor(size*.22));
+    const count=1+Math.ceil((height-size)/(size-overlap));
+    if(count>48||size<64)return [];
+    return Array.from({length:count},(_,i)=>({top:Math.round(i*(height-size)/(count-1)),height:size}));
+  }
+  function mergeTiles(rows){
+    const result=[];
+    for(const row of rows){
+      const key=row.text.normalize("NFC").replace(/\s/gu,"");
+      const at=result.findIndex(other=>other.text.normalize("NFC").replace(/\s/gu,"")===key&&FerryDialogue.coverage(row.box,other.box)>.65);
+      if(at<0)result.push(row);else if(row.confidence>result[at].confidence)result[at]=row;
+    }
+    return result.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
+  }
   function scanner(){
     // A second detector scale uses the same original pixels for illustrated
     // effects. Keep these readings for the retry while the image is alive.
     const artwork=new WeakMap();
-    let worker,failed=false,rejectPending,timer;
+    let worker,failed=false,closed=false,rejectPending,timer;
     function close(){
+      closed=true;
       clearTimeout(timer);
       worker?.terminate();worker=null;
       rejectPending?.(Error("Scan stopped."));
     }
     async function read(img,detail){
       const width=img.naturalWidth,height=img.naturalHeight;
-      if(failed||!self.OffscreenCanvas||!self.createImageBitmap||width<140||height>width*5||width*height>8500000)return;
+      const plan=tiles(width,height);
+      if(failed||closed||!self.OffscreenCanvas||!self.createImageBitmap||!plan.length)return;
       try{
         worker??=new Worker("paddle-worker.js");
-        const image=await createImageBitmap(img);
-        const rows=await new Promise((resolve,reject)=>{
+        const collected=[],retained=artwork.get(img)||new Map();
+        for(const [index,tile] of plan.entries()){
+          const image=plan.length===1?await createImageBitmap(img):await createImageBitmap(img,0,tile.top,width,tile.height);
+          if(closed){image.close();return;}
+          const rows=await new Promise((resolve,reject)=>{
           rejectPending=reject;
           timer=setTimeout(()=>reject(Error("OCR timeout")),45000);
           worker.onmessage=({data})=>{
@@ -25,10 +48,19 @@ const FerryPaddle=(()=>{
             if(data.error)reject(Error(data.error));else resolve(data.rows);
           };
           worker.onerror=event=>{clearTimeout(timer);reject(Error(event.message));};
-          worker.postMessage({image,detail,artwork:artwork.get(img)},[image]);
-        });
-        artwork.set(img,rows.filter(r=>r.isolated||["illustrated","glow","rose"].includes(r.effect)));
-        return rows;
+          try{worker.postMessage({image,detail,artwork:retained.get(index)},[image]);}catch(error){image.close();reject(error);}
+          });
+          if(closed)return;
+          retained.set(index,rows.filter(r=>r.isolated||["illustrated","glow","rose"].includes(r.effect)));
+          for(const row of rows){
+            const [x,y,w,h]=row.box;
+            // A cut line belongs to the overlapping neighboring tile.
+            if(plan.length>1&&(tile.top>0&&y<.002||tile.top+tile.height<height&&y+h>.998))continue;
+            collected.push({...row,box:[x,(tile.top+y*tile.height)/height,w,h*tile.height/height]});
+          }
+        }
+        artwork.set(img,retained);
+        return plan.length===1?collected:mergeTiles(collected);
       }catch{
         failed=true;close();
       }finally{rejectPending=null;}
@@ -243,5 +275,5 @@ const FerryPaddle=(()=>{
     result.rescan=rescan;
     return result;
   }
-  return {scanner,regions,reconcile};
+  return {scanner,regions,reconcile,tiles,mergeTiles};
 })();

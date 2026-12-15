@@ -52,9 +52,12 @@ try{
   for(const [language,file] of [["en","index.html"],["ru","ru.html"]]){
     const page=folder=>fs.readFileSync(path.join(buildRoot,"outputs","pages",folder,file),"utf8");
     const privacy=page("privacy"),deletion=page("account-deletion"),terms=page("terms");
-    assert.ok(privacy.includes("AI Horde")&&privacy.includes("Cloudflare Workers AI"));
+    const publicPolicy=privacy+deletion;
+    assert.doesNotMatch(publicPolicy,/AI Horde|\bHorde\b|Cloudflare|Firebase|Firestore|Supabase|PostgreSQL|MongoDB|DynamoDB|database|база данных|OpenAI|ChatGPT|Anthropic|\bClaude\b|\bGemini\b|Google\s+AI|DeepL|Mistral|Meta\s+AI|Llama|Qwen|DeepSeek|Perplexity|Copilot|Hugging Face|Tesseract|Gemma|OPUS|volunteer|волонт[её]р|добровол/iu,
+      "Public privacy pages should describe AI and storage generically without vendor, model, database or volunteer references.");
+    assert.match(privacy,language==="en"?/external AI services/:/внешним сервисам ИИ/);
     assert.ok(privacy.includes("90")&&privacy.includes("15-")&&privacy.includes("16"));
-    assert.ok(deletion.includes('href="../#account-'+language+'"')&&deletion.includes("Firebase"));
+    assert.ok(deletion.includes('href="../#account-'+language+'"')&&deletion.includes(language==="en"?"cloud storage":"облачное хранилище"));
     assert.ok(terms.includes("Google Play")&&terms.includes("00:00")&&terms.includes("Panel Ferry Plus"));
     const pages={privacy,"account-deletion":deletion,terms};
     for(const [folder,text] of Object.entries(pages)){

@@ -8,23 +8,23 @@ You can read as a guest. Panel Ferry requests the websites and publisher catalog
 
 ## Recognition and translation
 
-The default scanner and translator run on your device. The device may download language models from the platform provider, Hugging Face or the Tesseract distribution. Those providers see the model requested and your IP address.
+The default scanner and translator run on your device. The device may download language packs from the platform provider or model delivery servers. Those providers see the pack requested and your IP address.
 
-On Android, Google ML Kit collects device and app details, installation identifiers, language selections, recognized languages, input and output sizes, model events, performance and error data over HTTPS for diagnostics and usage analytics.
+On Android, the recognition and translation components supplied by Google collect device and app details, installation identifiers, language selections, recognized languages, input and output sizes, model events, performance and error data over HTTPS for diagnostics and usage analytics.
 
 ## Optional online AI
 
 After signing in, choose a translation method in **Settings → Translation** or in the chapter’s translation options. The chapter screen explains text sharing alongside the online choices. Selecting **AI translation** or **Multiple AI checks** and starting translation sends text using that choice, without a second confirmation. You can change the choice before your next translation.
 
-**AI translation** uses AI Horde. **Cloud AI** uses Cloudflare Workers AI. **Multiple AI checks** can send the same passage to both services for comparison. These services receive the chapter title, recognized text, nearby dialogue, previous translations, language choices and any chapter notes or text corrections you submit for translation. Panel Ferry uses anonymous access to AI Horde. Independent server operators can read the text you send.
+AI translation sends text to external AI services. **Multiple AI checks** can send the same passage to more than one AI service to compare results. These services receive the chapter title, recognized text, nearby dialogue, previous translations, language choices and any chapter notes or text corrections you submit for translation. AI service operators can read the text you send. Your account password is never included in translation requests.
 
-Enabling **Cloud image recognition** also sends cropped artwork to Cloudflare for recognition and translation. Review these choices in **Settings → Translation**.
+Enabling **Cloud image recognition** also sends cropped artwork to an AI service for recognition and translation. Review these choices in **Settings → Translation**.
 
-The Cloudflare translation service checks your Firebase sign-in and chapter access. It keeps daily request counts under a hash of your account ID and clears older counts on the next accepted request after midnight UTC. The relay processes text, translations and crops in memory. Online providers manage their own systems and processing.
+The AI service checks your sign-in and chapter access. It keeps daily request counts under a hash of your account ID and clears older counts on the next accepted request after midnight UTC. The relay processes text, translations and crops in memory. External AI services manage their own systems and processing.
 
 ## Account and sync
 
-Google Firebase Authentication processes your email address and password for sign-in, verification and recovery. Once verified, your account can sync reading settings, followed built-in titles, positions and bookmarks for catalog chapters. Google Cloud Firestore in Belgium stores this data under your user ID until account deletion. The membership service identifies the administrator using the verified email in the sign-in token and an account ID hash. It keeps the owner’s hash until the service operator changes the designated owner.
+The account service supplied by Google processes your email address and password for sign-in, verification and recovery. Once verified, your account can sync reading settings, followed built-in titles, positions and bookmarks for catalog chapters. Cloud storage in Belgium stores this data under your user ID until account deletion. The membership service identifies the administrator using the verified email in the sign-in token and an account ID hash. It keeps the owner’s hash until the service operator changes the designated owner.
 
 Panel Ferry sends account requests over HTTPS. The mobile app protects the sign-in token with device storage. The web reader uses browser storage for its session, artwork, offline files and reading data. Sign out before giving someone else access to your device.
 
@@ -32,9 +32,11 @@ Panel Ferry sends account requests over HTTPS. The mobile app protects the sign-
 
 Panel Ferry keeps local copies of imported images, website links, saved corrections, offline chapters and translation history until you remove them or clear storage. Use **Shelf → Remove** for a chapter or **Settings → Clear translation & OCR cache** for cached results. Your device may display chapter titles in notifications. When you save or share a chapter, the chosen destination receives the exported file.
 
+Translation presets and saved phrase translations stay on this device and are not synced to your account. They are available in **Settings → Reader tools** while signed in. Remove them there or clear app or site storage. Saved phrases are applied locally to matching original lines.
+
 ## Reading plans and payments
 
-Offline translation does not require an account or an online plan check and does not count toward the AI chapter allowance. When you start online AI translation, including AI assistance or cloud image recognition, Panel Ferry checks your plan online. The membership service on Cloudflare uses hashes of your account ID and the chapter URL or imported page contents to count distinct AI chapters across devices. A free account can start two AI chapters per UTC day. Retries and language changes for the same chapter on that day count once. Routine cleanup on service use keeps chapter records for the current and previous UTC day.
+Offline translation does not require an account or an online plan check and does not count toward the AI chapter allowance. When you start online AI translation, including AI assistance or cloud image recognition, Panel Ferry checks your plan online. The membership service uses hashes of your account ID and the chapter URL or imported page contents to count distinct AI chapters across devices. A free account can start two AI chapters per UTC day. Retries and language changes for the same chapter on that day count once. Routine cleanup on service use keeps chapter records for the current and previous UTC day.
 
 Email verification is required for Plus. For a complimentary code, the service stores a code hash, its last five characters, duration, issue and usage dates, and a link to the redeeming account. This allows one redemption and records when access expires. The administrator sees aggregate usage counts and a list of masked codes with their status. The service briefly counts verification and code attempts per account to prevent misuse.
 
@@ -66,9 +68,9 @@ To stop renewal, open **Google Play → Payments & subscriptions → Subscriptio
 
 ## What gets deleted
 
-On successful deletion, Panel Ferry erases synced settings, bookmarks, followed titles, reading positions, chapter reservations, reader activity and block records, purchase tokens and subscription records, complimentary access and code attempt counts. It removes the Firebase sign-in account and detaches your account from any redeemed codes. The service keeps the code inventory and dates to prevent reuse.
+On successful deletion, Panel Ferry erases synced settings, bookmarks, followed titles, reading positions, chapter reservations, reader activity and block records, purchase tokens and subscription records, complimentary access and code attempt counts. It removes the sign-in account and detaches your account from any redeemed codes. The service keeps the code inventory and dates to prevent reuse.
 
-To block older sessions, the membership service flags a hash of your account ID for one hour and removes it during the next cleanup after that period. For accounts with sync, an empty closed record with the former user ID stays in Firestore indefinitely to prevent older sessions from restoring deleted data. The separate translation request counts expire at the daily reset described in the privacy policy.
+To block older sessions, the membership service flags a hash of your account ID for one hour and removes it during the next cleanup after that period. For accounts with sync, an empty closed record with the former user ID stays in cloud storage indefinitely to prevent older sessions from restoring deleted data. The separate translation request counts expire at the daily reset described in the privacy policy.
 
 ## What stays on your device
 

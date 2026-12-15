@@ -29,7 +29,7 @@ try{
   await call("Network.setBlockedURLs",{urls:["https://*"]});
   await call("Page.navigate",{url:base});
   await until('!!document.querySelector("#openform")');
-  await evaluate(`localStorage.setItem("ferry-tour-v3-done","1");
+  await evaluate(`localStorage.setItem("ferry-tour-v4-done","1");
     localStorage.setItem("ferry-prefs",JSON.stringify({engine:"horde",contextAI:true,cloudVision:true}));`);
   await call("Page.navigate",{url:base+"?guest"});
   await until('location.search==="?guest" && !!document.querySelector(".hero-art")');

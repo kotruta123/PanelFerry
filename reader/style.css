@@ -55,6 +55,7 @@ body {
 
 button,input,select {
   font:inherit;
+  max-width:100%;
 }
 
 button {
@@ -115,6 +116,7 @@ a {
   font:760 24px/1 var(--sans);
   text-align:left;
   letter-spacing:-.045em;
+  padding-block:3px;
   flex:none;
 }
 
@@ -496,6 +498,10 @@ input::placeholder {
   align-items:center;
   gap:9px;
   min-height:45px;
+  min-width:0;
+  max-width:100%;
+  white-space:normal;
+  overflow-wrap:anywhere;
   border:1px solid var(--line);
   border-radius:10px;
   padding:10px 16px;
@@ -1182,10 +1188,32 @@ details.settings-group {
 .dialog {
   width:min(440px,100%);
   min-width:0;
+  max-height:85vh;
   max-height:85dvh;
   overflow:auto;
   padding:24px;
   box-shadow:0 16px 70px #0004;
+}
+
+.dialog input:not([type=checkbox]):not([type=radio]),.dialog select {width:100%;min-width:0}
+.tool-list {list-style:none;margin:20px 0 0;padding:0}
+.tool-list li {display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:14px 0;border-top:1px solid var(--line)}
+.tool-list li>div:first-child {flex:1 1 160px;min-width:0}
+.tool-list strong,.tool-list small,.tool-list span {display:block;overflow-wrap:anywhere}
+.tool-list small {color:var(--muted)}
+.tool-list .actions {flex:none}
+.tool-list .btn {margin:0}
+.tool-list .linkbtn {min-height:44px}
+#readerTools>.actions {flex-wrap:wrap}
+
+@media(prefers-reduced-motion:no-preference) {
+  @keyframes screen-enter {from {opacity:0;transform:translateY(6px)}}
+  @keyframes toast-enter {from {opacity:0;transform:translateY(8px)}}
+  main>.single,main>.library {animation:screen-enter .18s ease-out}
+  #toast:not(:empty) {animation:toast-enter .2s ease-out}
+  .tool-list li {animation:screen-enter .16s ease-out}
+  .quick-langs button,.mini,.linkbtn {transition:background-color .15s,box-shadow .15s,transform .15s}
+  .quick-langs button:active,.mini:active,.linkbtn:active {transform:scale(.97)}
 }
 
 .dialog h2 {
@@ -1358,11 +1386,16 @@ details.settings-group {
     padding-inline:max(16px,env(safe-area-inset-left)) max(16px,env(safe-area-inset-right));
   }
   .mast-inner {
-    height:62px;
+    height:auto;
+    min-height:62px;
+    flex-wrap:wrap;
+    padding-block:8px;
   }
   .brand {
     font-size:21px;
     gap:8px;
+    min-width:0;
+    min-height:44px;
   }
   .brand img {
     width:32px;

@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=49;
+  const recognitionVersion=50;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -9,6 +9,7 @@
     const k = String(hint || "").toLowerCase().split(/[-_]/)[0];
     return aliases[k] || (/^[a-z]{2,3}$/.test(k) && k !== "und" ? k : "");
   }
+  const vocabulary=Object.entries(lex).map(([code,words])=>[code,new Set(words.toLowerCase().split(" "))]);
   function artworkHint(value){
     try{
       const url=new URL(value),host=url.hostname.toLowerCase();
@@ -88,7 +89,7 @@
     if (/[¿ñ¡]/iu.test(t)||(!h||h==="en")&&/^\s*(?:gracias|por favor)[.!…]*\s*$/iu.test(t)) return "es";
     const words=(t.toLowerCase().match(/[a-zà-žșț]+/g) || []);
     if (!words.length) return h || "und";
-    const scores=Object.entries(lex).map(([code,list])=>[code,words.reduce((n,q)=>n+((" "+list+" ").includes(" "+q+" ")?1:0),0)]).sort((a,b)=>b[1]-a[1]);
+    const scores=vocabulary.map(([code,list])=>[code,words.reduce((n,q)=>n+Number(list.has(q)),0)]).sort((a,b)=>b[1]-a[1]);
     if (scores[0][1]>0 && scores[0][1]>scores[1][1] && (scores[0][1]>1 || !h)) return scores[0][0];
     if (/[ășțţş]/iu.test(t)) return "ro";
     if (/[ãõ]/iu.test(t)) return "pt";

@@ -13,13 +13,26 @@ let cloudRequests=[];env.PanelHost={
  cloud:raw=>{count.cloud++;const r=JSON.parse(raw);cloudRequests.push(r);env.panelDeviceReply({id:r.id,texts:r.texts.map(line=>output(r,line))});}
 };
 context=vm.createContext(env);
-for(const f of ["model-data.js","device.js","lettering.js","dialogue.js"])vm.runInContext(fs.readFileSync(new URL(f,root),"utf8"),context);
-const run=(page,engine="device",to="ru",quality="best",neighbors)=>env.FerryDevice.translate(page,to,"",()=>{},()=>true,()=>true,{engine,quality,neighbors});
+for(const f of ["model-data.js","device.js","lettering.js","dialogue.js","paddle.js"])vm.runInContext(fs.readFileSync(new URL(f,root),"utf8"),context);
+const run=(page,engine="device",to="ru",quality="best",neighbors,extra={})=>env.FerryDevice.translate(page,to,"",()=>{},()=>true,()=>true,{engine,quality,neighbors,...extra});
 const page={lang:"ko",title:"제목",items:Array.from({length:30},(_,i)=>({type:"text",lang:"ko",text:"대화 "+i}))};
 const a=await run(page);assert.equal(a.items[13].translated,"Переведённый диалог 13");assert.equal(count.native,2);
 await run({...page,url:"https://different.example/chapter"});assert.equal(count.native,2);
 await run(page,"device","ro");assert.equal(count.native,4);
 await run(page,"device","ro","quick");assert.equal(count.native,6);
+const beforeSaved=count.native;
+const saved=await run({lang:"ko",items:[{type:"text",lang:"ko",text:"Exact saved line!"}]},"device","ru","best",undefined,
+  {savedPhrases:[{source:"Exact saved line!",translation:"Мой точный вариант!",target:"ru"}]});
+assert.equal(saved.items[0].translated,"Мой точный вариант!");
+assert.equal(saved.items[0].translationProvider,"Saved translation");
+assert.equal(count.native,beforeSaved,"An exact saved translation bypasses model requests.");
+const manualEdit=await run({lang:"ko",items:[{type:"text",lang:"ko",text:"Exact saved line!",translated:"Manual edit!",edited:true}]},"device","ru","best",undefined,
+  {savedPhrases:[{source:"Exact saved line!",translation:"Мой точный вариант!",target:"ru"}]});
+assert.equal(manualEdit.items[0].translated,"Manual edit!","Manual chapter edits take precedence over saved phrases.");
+const punctuation=await run({lang:"ko",items:[{type:"text",lang:"ko",text:"Exact saved line?"}]},"device","ru","best",undefined,
+  {savedPhrases:[{source:"Exact saved line!",translation:"Мой точный вариант!",target:"ru"}]});
+assert.notEqual(punctuation.items[0].translated,"Мой точный вариант!","A saved phrase never matches different punctuation.");
+assert.ok(count.native>beforeSaved);
 const cloud=await run(page,"cloud");assert.ok(cloudRequests.length>=3);assert.ok(cloud.engine.includes("DeepL"));
 assert.ok(cloudRequests.every(r=>r.context.includes("대화")&&!Object.hasOwn(r,"url")&&!Object.hasOwn(r,"src")));
 const base=count.cloud;await run(page,"cloud");assert.equal(count.cloud,base);
@@ -321,6 +334,49 @@ assert.equal(fallbackChapter.status().visionIssue,"Daily allowance reached.");
 assert.ok(fallbackChapter.doc.items.every(item=>item.regions[0].translated==="We can also read offline."));
 
 const f=vm.runInContext("FerryLettering",context),W=60,H=24;
+const paddle=vm.runInContext("FerryPaddle",context);
+assert.deepEqual(Array.from(paddle.tiles(120,500)),[]);
+assert.deepEqual(Array.from(paddle.tiles(140,0)),[]);
+assert.deepEqual(Array.from(paddle.tiles(NaN,500)),[]);
+assert.deepEqual(Array.from(paddle.tiles(9000,8000)),[]);
+const scanTiles=Array.from(paddle.tiles(720,8000),tile=>({...tile}));
+assert.equal(scanTiles.length,6,"Very tall scans are split into bounded overlapping worker tasks.");
+assert.equal(scanTiles[0].top,0);
+assert.equal(scanTiles.at(-1).top+scanTiles.at(-1).height,8000);
+assert.ok(scanTiles.every((tile,index)=>index===0||tile.top<scanTiles[index-1].top+scanTiles[index-1].height),"Every vertical seam has overlap.");
+const mergedTiles=Array.from(paddle.mergeTiles([
+  {text:"안녕  친구",confidence:.81,box:[.2,.32,.25,.04]},
+  {text:"안녕 친구",confidence:.96,box:[.2,.32,.25,.04]},
+  {text:"다른 대화",confidence:.9,box:[.2,.38,.25,.04]},
+]));
+assert.equal(mergedTiles.length,2,"Overlapping tiles do not duplicate the same reading.");
+assert.equal(mergedTiles[0].confidence,.96,"The stronger duplicate is retained.");
+assert.equal(mergedTiles[1].text,"다른 대화");
+env.self=env;env.OffscreenCanvas=class{};
+env.createImageBitmap=async(_img,_x=0,top=0,_width=720,height=8000)=>({top,height,close(){}});
+let scannedTiles=0,scannerTerminated=0;
+env.Worker=class{
+  postMessage({image}){
+    scannedTiles++;
+    const lines=[[1300,"같은 줄"],[4000,"중간 줄"],[7600,"마지막 줄"]]
+      .filter(([y])=>y>=image.top&&y<image.top+image.height)
+      .map(([y,text],i)=>({text,confidence:.8+i*.05,box:[.2,(y-image.top)/image.height,.24,.018]}));
+    queueMicrotask(()=>this.onmessage({data:{rows:lines}}));
+  }
+  terminate(){scannerTerminated++;}
+};
+const scan=paddle.scanner();
+const scanRows=Array.from(await scan.read({naturalWidth:720,naturalHeight:8000},"standard"));
+assert.equal(scannedTiles,6,"The real OCR scanner should process each overlapping tile.");
+assert.deepEqual(scanRows.map(row=>row.text),["같은 줄","중간 줄","마지막 줄"]);
+assert.ok(Math.abs(scanRows[0].box[1]-1300/8000)<1e-9,"Tile-local OCR coordinates map back to full-page coordinates.");
+scan.close();assert.equal(scannerTerminated,1);
+let pendingWorkerTerminated=0;
+env.Worker=class{postMessage(){}terminate(){pendingWorkerTerminated++;}};
+const pendingScan=paddle.scanner(),pendingRead=pendingScan.read({naturalWidth:720,naturalHeight:8000},"standard");
+await new Promise(resolve=>setTimeout(resolve,0));pendingScan.close();
+assert.equal(await pendingRead,undefined,"Cancelling an OCR scan resolves without publishing partial rows.");
+assert.equal(pendingWorkerTerminated,1,"Cancelling the scan terminates its active OCR worker.");
 const pixels=new Uint8ClampedArray(W*H*4).fill(255);
 function paint(x,y,v){const i=(y*W+x)*4;pixels.fill(v,i,i+3);}
 for(let y=6;y<18;y++)for(let x=6;x<54;x++)if((x%8)<2)paint(x,y,0);

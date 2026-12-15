@@ -21,7 +21,7 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
-      - run: node tests/translation.mjs && node tests/reader.mjs && node tests/progressive.mjs && node tests/sync.mjs && node tests/import.mjs && node tests/hangul.mjs && node tests/platform-parity.mjs
+      - run: node tests/translation.mjs && node tests/reader.mjs && node tests/reader-tools.mjs && node tests/progressive.mjs && node tests/sync.mjs && node tests/import.mjs && node tests/hangul.mjs && node tests/platform-parity.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/lettering.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/website-layout.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/fullscreen.mjs
@@ -34,6 +34,10 @@ jobs:
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/guide.mjs
       - run: node tests/guest-access.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/localization.mjs
+      - run: npm ci && npx playwright install --with-deps chromium && npm test
+        working-directory: tests/browser
+        env:
+          RESPONSIVE_ENGINES: chromium
       - run: npm ci && npm test
         working-directory: backend/membership
       - run: npm ci && npm test
