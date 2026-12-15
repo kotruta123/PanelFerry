@@ -96,7 +96,8 @@ public final class ReaderActivity extends Activity {
         super.onCreate(state);
         if (!acceptedSigner()) {
             String notice = "ru".equals(Locale.getDefault().getLanguage())
-                ? "Установите Panel Ferry из Google Play." : "Install Panel Ferry from Google Play.";
+                ? "Чтобы открыть Panel Ferry, установите приложение из Google Play."
+                : "To open Panel Ferry, install the app from Google Play.";
             Toast.makeText(this, notice, Toast.LENGTH_LONG).show();
             finish();
             return;
@@ -360,7 +361,8 @@ public final class ReaderActivity extends Activity {
         address.setSingleLine(true);
         Button scan = new Button(toolbar);
         scan.setAllCaps(false);
-        scan.setText(ui("Read page", "Читать"));
+        scan.setText(ui("Scan page", "Сканировать"));
+        scan.setContentDescription(ui("Scan this page for text and images", "Найти текст и изображения на странице"));
         scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { startScan(++generation); }});
         bar.addView(cancel);
         bar.addView(address, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -582,6 +584,7 @@ final class Assets extends WebViewClient {
         if (path.endsWith(".html")) return "text/html";
         if (path.endsWith(".png")) return "image/png";
         if (path.endsWith(".webp")) return "image/webp";
+        if (path.endsWith(".svg")) return "image/svg+xml";
         if (path.endsWith(".ttf")) return "font/ttf";
         if (path.endsWith(".wasm")) return "application/wasm";
         if (path.endsWith(".json")) return "application/json";

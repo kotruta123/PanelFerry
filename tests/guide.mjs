@@ -10,7 +10,7 @@ if(!chrome){
 
 const reader=new URL("../reader/",import.meta.url);
 const mime={css:"text/css",html:"text/html; charset=utf-8",js:"text/javascript",png:"image/png",
-  webp:"image/webp",wasm:"application/wasm"};
+  webp:"image/webp",svg:"image/svg+xml",wasm:"application/wasm"};
 const server=createServer((req,res)=>{
   const path=new URL(req.url,"http://localhost").pathname.slice(1)||"index.html";
   if(!/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*\.[a-z0-9]+$/i.test(path)){res.writeHead(404).end();return;}
@@ -41,6 +41,7 @@ try{
     await evaluate(button+".click()");
   }
   const action=name=>click('#ferryTour [data-tour="'+name+'"]');
+  const language=code=>click('#uiLanguages [lang="'+code+'"]');
   async function key(key,modifiers=0){
     const windowsVirtualKeyCode={Tab:9,Escape:27,ArrowRight:39}[key];
     await call("Input.dispatchKeyEvent",{type:"keyDown",key,modifiers,windowsVirtualKeyCode});
@@ -64,12 +65,15 @@ try{
   }
   // Existing readers saw the old inline guide. The new tour appears just once.
   await evaluate('localStorage.setItem("ferry-guide-done","1")');
+  await evaluate('localStorage.setItem("ferry-tour-v2-done","1")');
   await visit("upgrade");
   await step(1);
   assert.equal(await evaluate("document.activeElement.id"),"tourTitle");
+  await click('[data-locale="en"]');
+  assert.match(await evaluate('document.querySelector(".tour-note").textContent'),/No account or daily chapter limit.*Download the language packs/);
   assert.equal(await evaluate("getComputedStyle("+tour+").animationName"),"none");
   await click('[data-choice="files"]');
-  assert.match(await evaluate('document.querySelector("#tourText").textContent'),/CBZ/);
+  assert.match(await evaluate('document.querySelector("#tourText").textContent'),/CBZ.*No sign-in needed/);
   await click('[data-locale="ru"]');
   assert.equal(await evaluate(tour+'.querySelector("[data-tour=skip]").textContent'),"Пропустить");
   await key("ArrowRight");
@@ -106,6 +110,16 @@ try{
       assert.equal(await evaluate('document.querySelector("[data-choice=download]").getAttribute("aria-pressed")'),"true");
     }
   }
+  for(const [locale,offline,online] of [
+    ["en","Translate offline","Sign in to use AI"],
+    ["ru","Перевести офлайн","Войти для перевода с ИИ"]
+  ]){
+    await click("[data-locale="+locale+"]");
+    assert.equal(await evaluate(tour+'.querySelector("[data-tour=done]").textContent'),offline);
+    assert.equal(await evaluate(tour+'.querySelector("[data-do=accountIn]").textContent'),online);
+    const finish=await evaluate('document.querySelector("#tourText").textContent');
+    assert.match(finish,locale==="en"?/without an account.*Sign in.*AI needs the internet/:/без регистрации.*Войдите.*нужен интернет/);
+  }
   await evaluate('document.querySelector("[data-tour=done]").focus()');
   await key("Tab");
   assert.equal(await evaluate("document.activeElement.dataset.locale"),"en");
@@ -121,6 +135,12 @@ try{
     if(destination==="accountIn")await click("[data-do=close]");
   }
   assert.equal(await evaluate('document.querySelector("#targetLanguage").value'),"ru");
+  await click('[data-do="home"]');
+  await language("en");
+  assert.equal(await evaluate('document.querySelector(".hero-art").getAttribute("src").endsWith("ferry-hero.svg")'),true);
+  assert.match(await evaluate('document.querySelector(".hero").textContent'),/Free offline translation\. No account needed\..*Sign in for AI translation/);
+  await language("ru");
+  assert.match(await evaluate('document.querySelector(".hero").textContent'),/Бесплатный офлайн-перевод без регистрации.*Войдите для перевода с ИИ/);
   await reopen();
   await click("main [data-do=sample]");
   assert.ok(await evaluate('!!document.querySelector("#targetLanguage") && !'+tour));

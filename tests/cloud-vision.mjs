@@ -31,11 +31,11 @@ try{
   const settings='button[data-do="settings"]', home='button[data-do="home"]';
   await click(settings);
   const engines='Array.from(document.querySelectorAll("[data-pref=engine]"),b=>b.dataset.val)';
-  assert.deepEqual(await evaluate(engines),["device","portable"]);
+  assert.deepEqual(await evaluate(engines),["device","portable","horde","ai"]);
   assert.equal(await evaluate('!!document.querySelector("[data-do=cloudVisionOn],[data-do=contextOn]")'),false);
   await click('#uiLanguages [lang=ru]');
   await until('document.querySelector("h1").textContent==="Настройки"');
-  assert.deepEqual(await evaluate(engines),["device","portable"]);
+  assert.deepEqual(await evaluate(engines),["device","portable","horde","ai"]);
   await click('#uiLanguages [lang=en]');
   await until('document.querySelector("h1").textContent==="Settings"');
   await click(home);
@@ -104,7 +104,7 @@ try{
 
   await click('[data-do="close"]');
   await click(settings);
-  assert.deepEqual(await evaluate(engines),["device","horde","ai","portable"]);
+  assert.deepEqual(await evaluate(engines),["device","portable","horde","ai"]);
   await click('[data-pref="engine"][data-val="ai"]');
   assert.equal(await evaluate('!!document.querySelector("#modal [role=dialog]")'),false);
   assert.equal(await evaluate('document.querySelector("[data-pref=engine][aria-pressed=true]").dataset.val'),"ai");

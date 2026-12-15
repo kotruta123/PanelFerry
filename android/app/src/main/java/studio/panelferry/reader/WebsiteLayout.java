@@ -117,19 +117,20 @@ final class WebsiteLayout {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(activity.toolbarColor());
         Button back = new Button(toolbar);
-        back.setText(activity.ui("Reader", "К тексту"));
+        back.setText(activity.ui("Reader", "К чтению"));
+        back.setContentDescription(activity.ui("Back to the reader", "Вернуться к чтению в приложении"));
         back.setAllCaps(false);
         back.setOnClickListener(v -> returnToReader());
         indicator = new TextView(toolbar);
         indicator.setGravity(Gravity.CENTER);
         indicator.setTextSize(13);
-        indicator.setText(activity.ui("Opening website…", "Открываем сайт…"));
+        indicator.setText(activity.ui("Loading page…", "Загружаем страницу…"));
         Button toggle = new Button(toolbar);
         toggle.setAllCaps(false);
-        toggle.setText(activity.ui("Show original", "Оригинал"));
+        updateTranslationButton(toggle);
         toggle.setOnClickListener(v -> {
             translated = !translated;
-            toggle.setText(translated ? activity.ui("Show original", "Оригинал") : activity.ui("Show translation", "Перевод"));
+            updateTranslationButton(toggle);
             refreshMode();
         });
         bar.addView(back);
@@ -300,6 +301,13 @@ final class WebsiteLayout {
         });
     }
 
+    private void updateTranslationButton(Button button) {
+        button.setText(translated ? activity.ui("Original", "Оригинал") : activity.ui("Translation", "Перевод"));
+        button.setContentDescription(translated
+            ? activity.ui("Show the original page", "Показать оригинал страницы")
+            : activity.ui("Show the translated page", "Показать перевод страницы"));
+    }
+
     private void refreshMode() {
         if (browser == null || !ready) return;
         updateIndicator();
@@ -308,8 +316,9 @@ final class WebsiteLayout {
 
     private void updateIndicator() {
         if (!ready || indicator == null) return;
-        String state = !translated ? activity.ui("Original page", "Оригинал") : progress.isEmpty() ? activity.ui("Website layout", "Вид сайта") : progress;
-        indicator.setText(blockAds ? state + activity.ui("\nAd blocker on", "\nБез рекламы") : state);
+        String state = !translated ? activity.ui("Original page", "Оригинал страницы")
+            : progress.isEmpty() ? activity.ui("Translated page", "Страница с переводом") : progress;
+        indicator.setText(blockAds ? state + activity.ui("\nFiltering ads", "\nБлокируем рекламу") : state);
     }
 
     private void patch(JSONObject p, JSONObject reply) {

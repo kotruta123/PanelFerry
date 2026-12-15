@@ -1,6 +1,6 @@
 # Panel Ferry on Google Play
 
-Build 2.13.1 (42) · Android package `studio.panelferry.reader` · December 15, 2026
+Build 2.13.2 (43) · Android package `studio.panelferry.reader` · December 15, 2026
 
 ## Developer and app profiles
 
@@ -38,7 +38,7 @@ Choose a reading language, switch between the original and translation, and adju
 
 Save chapters for offline reading, bookmark your place and follow series for updates. Export a PDF or transcript of material you have permission to share.
 
-Try the included chapter as a guest. Sign in to translate up to two new chapters per day for free. A new translation starts with an online plan check. The daily allowance resets at midnight UTC. Retrying the same chapter or changing languages that day uses the same slot.
+Translate offline for free without an account or daily chapter limit. Download the language packs once while online. Opening websites also needs the internet. Sign in for AI translation that uses story context, with up to two free chapters per day. AI requires the internet and a plan check. The AI allowance resets at midnight UTC. Retrying the same chapter or changing languages that day uses the same slot.
 
 Panel Ferry Plus removes the daily chapter limit and app ads. Online services have separate capacity limits. Google Play shows the local price before purchase. The subscription renews monthly until canceled in Google Play. Access continues through the paid period.
 
@@ -60,7 +60,7 @@ Panel Ferry: Перевод манги
 
 Сохраняйте главы для чтения без интернета, ставьте закладки и подписывайтесь на обновления серий. Материалы, которыми вы вправе делиться, можно экспортировать в PDF или текстовый файл.
 
-Откройте главу-пример без регистрации. После входа можно бесплатно переводить две новые главы в день. В начале перевода приложение проверяет тариф через интернет. Лимит обновляется в 00:00 UTC. Повторный перевод той же главы и смена языка в течение дня не расходуют ещё одну попытку.
+Переводите офлайн бесплатно, без регистрации и дневного лимита глав. Сначала загрузите языковые пакеты через интернет. Для загрузки сайтов тоже нужен интернет. Войдите для перевода с ИИ, который учитывает сюжет: до двух глав в день бесплатно. Для ИИ нужны интернет и проверка тарифа. Лимит ИИ обновляется в 00:00 UTC. Повторный перевод той же главы и смена языка в течение дня не расходуют ещё одну попытку.
 
 Panel Ferry Plus снимает дневное ограничение на число глав и отключает рекламу приложения. У онлайн-сервисов есть собственные лимиты. Перед покупкой Google Play покажет цену для вашего региона. Подписка продлевается ежемесячно до отмены в Google Play. Доступ сохраняется до конца оплаченного периода.
 

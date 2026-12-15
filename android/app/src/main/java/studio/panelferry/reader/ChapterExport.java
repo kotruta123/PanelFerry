@@ -179,8 +179,8 @@ final class ChapterExport {
             } finally { remove(file); }
             boolean saved = success;
             activity.runOnUiThread(() -> Toast.makeText(activity,
-                saved ? activity.ui("File saved.", "Файл сохранён.") :
-                    activity.ui("Could not save this file.", "Не удалось сохранить файл."), Toast.LENGTH_SHORT).show());
+                saved ? activity.ui("Chapter saved.", "Глава сохранена.") :
+                    activity.ui("Couldn’t save the chapter.", "Не удалось сохранить главу."), Toast.LENGTH_SHORT).show());
         }, "chapter-save").start();
         return true;
     }

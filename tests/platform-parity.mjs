@@ -18,5 +18,8 @@ assert.match(android,/assets\.srcDirs\s*=\s*\['\.\.\/\.\.\/reader'\]/,"Android p
 assert.match(iosProject,/path\s*=\s*"\.\.\/reader";\s*sourceTree\s*=\s*"<group>"/,"iOS includes the shared reader folder.");
 assert.match(iosApp,/appendingPathComponent\("reader",isDirectory:true\)/,"iOS loads the shared reader folder at runtime.");
 assert.match(pages,/fs\.cp\(reader,destination,\{recursive:true\}\)/,"The web build copies that same reader source.");
+assert.match(read("android/app/src/main/java/studio/panelferry/reader/ReaderActivity.java"),/endsWith\("\.svg"\)\) return "image\/svg\+xml"/);
+assert.match(iosApp,/"svg":"image\/svg\+xml"/);
+assert.match(read("reader/assets/ferry-hero.svg"),/viewBox="0 0 720 520"/);
 
 console.log("Android, iOS and web builds share the reader source and matching native version metadata.");

@@ -14,9 +14,9 @@ On Android, Google ML Kit collects device and app details, installation identifi
 
 ## Optional online AI
 
-After signing in, choose a translation method in **Settings → Translation** or in the chapter’s translation options. The chapter screen explains text sharing alongside the online choices. Selecting **AI** or **All AI** and starting translation sends text using that choice, without a second confirmation. You can change the choice before your next translation.
+After signing in, choose a translation method in **Settings → Translation** or in the chapter’s translation options. The chapter screen explains text sharing alongside the online choices. Selecting **AI translation** or **Multiple AI checks** and starting translation sends text using that choice, without a second confirmation. You can change the choice before your next translation.
 
-**AI** uses AI Horde. **Cloud AI** uses Cloudflare Workers AI. **All AI** can send the same passage to both services for comparison. These services receive the chapter title, recognized text, nearby dialogue, previous translations, language choices and any chapter notes or text corrections you submit for translation. Panel Ferry uses anonymous access to AI Horde. Independent server operators can read the text you send.
+**AI translation** uses AI Horde. **Cloud AI** uses Cloudflare Workers AI. **Multiple AI checks** can send the same passage to both services for comparison. These services receive the chapter title, recognized text, nearby dialogue, previous translations, language choices and any chapter notes or text corrections you submit for translation. Panel Ferry uses anonymous access to AI Horde. Independent server operators can read the text you send.
 
 Enabling **Cloud image recognition** also sends cropped artwork to Cloudflare for recognition and translation. Review these choices in **Settings → Translation**.
 
@@ -34,7 +34,7 @@ Panel Ferry keeps local copies of imported images, website links, saved correcti
 
 ## Reading plans and payments
 
-When you start translating a chapter, Panel Ferry checks your plan online, including for on-device translation. The membership service on Cloudflare uses hashes of your account ID and the chapter URL or imported page contents to count distinct chapters across devices. A free account can start two chapters per UTC day. Retries and language changes for the same chapter on that day count once. Routine cleanup on service use keeps chapter records for the current and previous UTC day.
+Offline translation does not require an account or an online plan check and does not count toward the AI chapter allowance. When you start online AI translation, including AI assistance or cloud image recognition, Panel Ferry checks your plan online. The membership service on Cloudflare uses hashes of your account ID and the chapter URL or imported page contents to count distinct AI chapters across devices. A free account can start two AI chapters per UTC day. Retries and language changes for the same chapter on that day count once. Routine cleanup on service use keeps chapter records for the current and previous UTC day.
 
 Email verification is required for Plus. For a complimentary code, the service stores a code hash, its last five characters, duration, issue and usage dates, and a link to the redeeming account. This allows one redemption and records when access expires. The administrator sees aggregate usage counts and a list of masked codes with their status. The service briefly counts verification and code attempts per account to prevent misuse.
 
@@ -46,7 +46,7 @@ The membership service records a hash of your account ID and the time of your mo
 
 Routine cleanup removes the activity record for an unblocked account after 90 days of inactivity. A block for spam, abuse, fraud, rights violations or other misuse keeps the record until the administrator lifts the block or you delete the account. Lifting a block clears the reason and block date. The ordinary activity retention period then applies.
 
-A block stops translations, gift redemption and purchase verification. You can still check your status, manage Google Play billing and delete your reader account. To appeal, use **Public support** below and include only your reader ID and a brief explanation. GitHub issues are public. Posting your ID links it to your public GitHub profile. Keep personal details and payment information private.
+A block stops online AI translation, gift redemption and purchase verification. Offline translation remains available without an account. You can still check your status, manage Google Play billing and delete your reader account. To appeal, use **Public support** below and include only your reader ID and a brief explanation. GitHub issues are public. Posting your ID links it to your public GitHub profile. Keep personal details and payment information private.
 
 ## Advertising
 

@@ -1,4 +1,4 @@
-/* A chapter is reserved once per account and UTC day, atomically at the service.
+/* An online AI chapter is reserved once per account and UTC day, atomically at the service.
    Changing the OCR settings, edition or translation language reuses its reservation. */
 const FerryAccess=(()=>{
   const product="panel_ferry_plus_monthly";
@@ -128,6 +128,9 @@ const FerryAccess=(()=>{
     }
     return response;
   }
+  function offline(options){
+    return (options?.engine==="device"||options?.engine==="portable")&&!options.contextAI&&!options.cloudVision;
+  }
   async function claim(doc){
     if(!account())throw error("SIGN_IN");
     const epoch=generation;
@@ -191,7 +194,7 @@ const FerryAccess=(()=>{
     }finally{if(checking===task)checking=null;}
   }
   window.panelPlayChanged=()=>{nextRestore=0;restore(true).catch(()=>{});};
-  return {claim,request,sessionChanged,refresh,restore,purchase,android,
+  return {claim,offline,request,sessionChanged,refresh,restore,purchase,android,
     plan:()=>current,subscribe:fn=>watchers.add(fn),
     async product(){
       if(restoring)await restoring.catch(()=>{});

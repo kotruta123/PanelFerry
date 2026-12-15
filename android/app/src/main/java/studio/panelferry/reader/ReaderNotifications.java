@@ -53,7 +53,8 @@ final class ReaderNotifications {
             boolean updates = "updates".equals(request.optString("action"));
             String body = request.optString("body");
             manager().createNotificationChannel(new NotificationChannel(ALERTS,
-                activity.ui("Chapter alerts", "Уведомления о главах"), NotificationManager.IMPORTANCE_DEFAULT));
+                activity.ui("New chapters and finished translations", "Новые главы и готовые переводы"),
+                NotificationManager.IMPORTANCE_DEFAULT));
             Notification notification = builder(ALERTS, updates)
                 .setContentTitle(request.optString("title", "Panel Ferry"))
                 .setContentText(body)
@@ -117,14 +118,18 @@ final class ReaderNotifications {
         int total = work.optInt("total");
         int processed = work.optInt("processed");
         int panels = work.optInt("panels");
-        String line = activity.ui("Processed ", "Обработано ") + processed + "/" + total;
-        if (panels > 0) line += activity.ui(" · Scanned ", " · Распознано ") + work.optInt("scanned") + "/" + panels;
+        String line = total > 0
+            ? activity.ui("Sections processed ", "Обработано фрагментов ") + processed + "/" + total
+            : activity.ui("Preparing the chapter…", "Готовим главу…");
+        if (panels > 0) {
+            line += activity.ui(" · Images checked ", " · Проверено кадров ") + work.optInt("scanned") + "/" + panels;
+        }
         String run = work.optString("run");
         Intent pause = new Intent(activity, TranslationService.class)
             .setAction(TranslationService.PAUSE).putExtra("run", run);
         PendingIntent action = PendingIntent.getService(activity, run.hashCode(), pause, PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = builder(PROGRESS, false)
-            .setContentTitle(activity.ui("Translating chapter", "Перевод главы"))
+            .setContentTitle(activity.ui("Translating your chapter", "Переводим главу"))
             .setContentText(line)
             .setProgress(total, processed, total == 0)
             .setCategory(Notification.CATEGORY_PROGRESS)

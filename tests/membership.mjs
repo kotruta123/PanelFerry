@@ -10,7 +10,7 @@ if(!chrome){
 
 const reader=new URL("../reader/",import.meta.url);
 const mime={css:"text/css",html:"text/html; charset=utf-8",js:"text/javascript",png:"image/png",
-  webp:"image/webp",wasm:"application/wasm"};
+  webp:"image/webp",svg:"image/svg+xml",wasm:"application/wasm"};
 const server=createServer((req,res)=>{
   const path=new URL(req.url,"http://localhost").pathname.slice(1)||"index.html";
   if(!/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*\.[a-z0-9]+$/i.test(path)){res.writeHead(404).end();return;}
@@ -35,11 +35,18 @@ try{
     await evaluate(button+".click()");
   };
   const display="document.querySelector('#membership')?.textContent";
+  const modal="document.querySelector('#modal').textContent";
+  const language=code=>evaluate('document.querySelector("#uiLanguages [lang='+code+']").click()');
   await until("!!document.querySelector('#ferryTour[open] [data-tour=skip]')");
   await evaluate("document.querySelector('#ferryTour [data-tour=skip]').click()");
   await click("settings");
-  assert.match(await evaluate(display),/as a guest/);
+  assert.match(await evaluate(display),/Translate offline for free.*without an account.*daily chapter limit.*Sign in.*AI needs the internet/);
+  await language("ru");
+  assert.match(await evaluate(display),/Переводите офлайн бесплатно.*без регистрации.*до двух глав.*нужен интернет/);
+  await language("en");
   assert.equal(await evaluate("FerryAccess.claim({}).catch(e=>e.code)"),"SIGN_IN");
+  assert.deepEqual(await evaluate(`(()=>({offline:FerryAccess.offline({engine:"device"}),expanded:FerryAccess.offline({engine:"portable"}),ai:FerryAccess.offline({engine:"horde"}),cloudAssist:FerryAccess.offline({engine:"device",contextAI:true})}))()`),
+    {offline:true,expanded:true,ai:false,cloudAssist:false});
   await click("accountIn");
   await until("!!document.querySelector('#accountForm')");
   await click("close");
@@ -120,15 +127,24 @@ try{
   assert.match(await evaluate(display),/0 \/ 2/);
   await click("shelf");
   await until("!!document.querySelector('#planAd')");
+  await language("ru");
+  assert.match(await evaluate("document.querySelector('#planAd').textContent"),/Реклама.*двух глав.*Скрыть/);
+  await language("en");
   await click("settings");
   await click("planCode");
   await evaluate("document.querySelector('#giftCode').value='invalid'");
   await click("planRedeem");
   await until("document.querySelector('#planError')?.textContent.includes('invalid')");
+  await language("ru");
+  assert.match(await evaluate(modal),/Активировать код.*Подарочный код.*недействителен/);
+  assert.equal(await evaluate("document.querySelector('#giftCode').value"),"invalid");
+  assert.match(await evaluate(display),/Осталось глав.*00:00 UTC.*Код читателя/);
   await evaluate("document.querySelector('#giftCode').value='PF-GIFT'");
   await click("planRedeem");
   await until("FerryAccess.plan()?.plus&&!document.querySelector('#giftCode')");
-  assert.match(await evaluate(display),/Plus/);
+  assert.match(await evaluate(display),/Plus.*Доступ до.*г\./);
+  await language("en");
+  assert.match(await evaluate(display),/Plus.*Access ends on/);
   const local=await evaluate(`(async()=>{
     FerryImports.blob=async name=>new Blob([name.split("/")[1]]);
     const claim=id=>FerryAccess.claim({local:true,items:[{localImage:id}]});
@@ -147,9 +163,13 @@ try{
   await click("planReaders");
   await until("document.querySelectorAll('[data-reader]').length===1");
   assert.equal(await evaluate("'readers' in FerryAccess.plan()"),false);
+  await language("ru");
+  assert.match(await evaluate(modal),/Управление читателями.*Последняя активность.*Заблокировать/);
+  assert.doesNotMatch(await evaluate(modal),/Invalid Date|Last active/);
   await evaluate('document.querySelector("#readerQuery").value="aaaa"; document.querySelector("#readerSearch").requestSubmit()');
   await until("test.calls.at(-1)?.query==='aaaa'&&!document.querySelector('#readerSearch button').disabled");
   await evaluate("document.querySelector('[data-moderate=block]').click()");
+  assert.match(await evaluate(modal),/Причина блокировки.*Нарушение авторских.*Отмена/);
   assert.equal(await evaluate("document.querySelector('#moderateReader').checkValidity()"),false);
   await evaluate("document.querySelector('#blockReason').value='rights';document.querySelector('#moderateReader').requestSubmit()");
   await until("!!document.querySelector('[data-moderate=unblock]')");
@@ -161,10 +181,16 @@ try{
   assert.equal(await evaluate("test.reason"),"");
   await click("planAdmin");
   await until("!!document.querySelector('#planMonths')");
+  assert.deepEqual(await evaluate('Array.from(document.querySelector("#planMonths").options,e=>e.text)'),["1 месяц","3 месяца","6 месяцев"]);
   assert.deepEqual(await evaluate('Array.from(document.querySelector("#planMonths").options,e=>Number(e.value))'),[1,3,6]);
   await evaluate('document.querySelector("#planMonths").value="6"');
   await click("planIssue");
   await until("document.querySelector('#issuedCode')?.value==='PF-CODE-6'");
+  assert.equal(await evaluate("document.querySelector('#issuedCode').getAttribute('aria-label')"),"Новый подарочный код Plus");
+  assert.match(await evaluate(modal),/Скопировать код.*6 месяцев.*Отозвать/);
+  await language("en");
+  assert.equal(await evaluate("document.querySelector('#issuedCode').value"),"PF-CODE-6");
+  assert.match(await evaluate(modal),/Copy code.*6 months.*Revoke/);
   assert.equal(await evaluate("'code' in FerryAccess.plan()"),false);
   await click("planAdmin");
   await click("planRevoke");
@@ -194,6 +220,10 @@ try{
   })()`);
   await click("planOffer");
   await until("document.querySelector('#modal').textContent.includes('$7.00/month')");
+  await language("ru");
+  assert.match(await evaluate(modal),/\$7\.00 в месяц.*продлевается автоматически.*Подписаться за \$7\.00 в месяц/);
+  await language("en");
+  assert.match(await evaluate(modal),/renews automatically.*Subscribe for \$7\.00\/month/);
   for(const status of ["pending","cancelled"]){
     await evaluate('test.status="'+status+'"');
     await click("planBuy");
@@ -209,7 +239,7 @@ try{
   await evaluate("test.plus=test.play=false;FerryAccess.request({op:'status'})");
   await click("planRestore");
   await until("FerryAccess.plan().source==='google'");
-  await evaluate("document.querySelector('#uiLanguages [lang=ru]').click()");
+  await language("ru");
   await until(display+"?.includes('Управление в Google Play')");
   await evaluate("test.active=false;FerryAccess.sessionChanged()");
   assert.equal(await evaluate("FerryAccess.plan()"),null);

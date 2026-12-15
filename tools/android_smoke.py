@@ -111,7 +111,7 @@ def check_account():
     assert "Device owner sign-in" not in labels
     assert "Admin dashboard" not in labels
     locate("Reading plan", scroll=True)
-    locate("Free with an account", scroll=True)
+    locate("Free offline translation", scroll=True)
     tap("Sign in", button=True, scroll=True, up=False)
     locate("Sign in to Panel Ferry")
     locate("Email")
@@ -122,7 +122,7 @@ def smoke():
     launch()
     locate("Skip", button=True)
     tap("Skip", button=True)
-    locate("Translate a page")
+    locate("Read manga in your language")
     locate("New original chapters", scroll=True)
     tap("Try the sample chapter", scroll=True, up=False)
     open_russian_sample()

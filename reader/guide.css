@@ -169,16 +169,21 @@ html.tour-open {
 }
 .tour-harbor {
   height:clamp(145px,30vh,264px);
+  background:#132642;
 }
 .tour-harbor img {
   display:block;
   width:100%;
   height:100%;
-  object-fit:cover;
-  object-position:50% 40%;
+  object-fit:contain;
 }
-#ferryTour[data-step="4"] .tour-harbor img {
-  object-position:50% 62%;
+.tour-note {
+  margin:0;
+  padding:12px 14px;
+  border-radius:12px;
+  background:var(--subtle);
+  font-size:14px;
+  line-height:1.5;
 }
 .tour-tabs,.tour-themes,.tour-actions {
   display:flex;
@@ -313,8 +318,8 @@ html.tour-open {
   width:22%;
   aspect-ratio:3/4;
   border-radius:8px;
-  object-fit:cover;
-  object-position:72% center;
+  object-fit:contain;
+  background:#132642;
 }
 .tour-book span {
   display:block;

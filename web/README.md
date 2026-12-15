@@ -2,7 +2,7 @@
 
 The [public test site](https://kotruta123.github.io/PanelFerry/) is built from `reader/`, which Android and iOS also package. The shared reader handles comics and images, the shelf, panel OCR, available local translation models, reading progress, manual dialogue edits, and fullscreen. Web and mobile use the same Firebase account and synchronization rules for the built-in catalog. Offline artwork and private imported files stay in the browser or device where they were imported. The web app caches its shell after the first visit and offers an installable shortcut in compatible browsers.
 
-**Open Korean test chapter** imports the fixture as an ordinary webpage and runs the installed pipeline. Starting translation checks the signed-in account’s chapter allowance online. The fixture includes original lettering and a synthetic ad slot. **Try the sample chapter** uses a built-in translation for checking reader controls without a model download.
+**Open Korean test chapter** imports the fixture as an ordinary webpage and runs the installed pipeline. **On-device** and **Offline language packs** work without an account or a plan check once the required language packs are downloaded. Online AI translation requires sign-in and checks the account’s AI chapter allowance. The fixture includes original lettering and a synthetic ad slot. **Try the sample chapter** uses a built-in translation for checking reader controls without a model download.
 
 ## Hosting and supported websites
 
@@ -19,7 +19,7 @@ The Pages build uses the deployed public Worker origins in `reader/web-config.js
 | `PANELFERRY_IMPORT_ORIGIN` | Supported publisher import and image relay |
 | `PANELFERRY_AI_ORIGIN` | Context AI for verified readers |
 
-Cloudflare Workers Free has an account-wide daily allocation of 10,000 AI Neurons. The Context AI Worker also enforces reader and service quotas. **Context AI** uses Gemma 4 to translate recognized text with nearby dialogue. **Cloud image recognition** optionally sends cropped artwork and nearby dialogue to Gemma 4 when local OCR needs help. Use **Automatic** for local fallback. **AI Horde** uses the public chat API directly and requires no Cloudflare allowance. [Context AI Worker](../backend/cloud-ai/README.md) · [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+Cloudflare Workers Free has an account-wide daily allocation of 10,000 AI Neurons. The Context AI Worker also enforces reader and service quotas. **Cloud AI** uses Gemma 4 to translate recognized text with nearby dialogue. **Cloud image recognition** optionally sends cropped artwork and nearby dialogue to Gemma 4 when local OCR needs help. **On-device** needs no account unless online AI assistance or cloud image recognition is enabled. **AI translation** uses the public AI Horde chat API directly and requires no Cloudflare allowance, but still requires sign-in and an AI chapter allowance. [Context AI Worker](../backend/cloud-ai/README.md) · [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 To move the test site to a custom domain, update Pages and DNS, allow the new origin in both Workers, and add the new hostname to Firebase’s authorized domains if account actions use that hostname. Browser storage belongs to its original origin. Sign in and sync supported metadata before switching domains. [GitHub Pages custom domains](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages/about-custom-domains-and-github-pages)
 

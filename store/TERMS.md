@@ -4,7 +4,7 @@ Updated December 15, 2026
 
 ## Reading and translating
 
-Panel Ferry opens websites and comics you choose. Guests can try the sample and read saved chapters. Sign in to translate other chapters. An internet connection is required to check the reading plan, including when a translation runs on your device.
+Panel Ferry opens websites and comics you choose. Offline translation is free and does not require an account or have a daily chapter limit. Download the required language packs once while online. Loading websites also needs the internet. Sign in to use online AI translation, which uses story context and requires an internet connection and a plan check.
 
 Use material you have permission to access and process. Follow the publisher’s terms. Before you export or share a chapter or translation, make sure you have the right to do so. The rights to the original work belong to its rights holders.
 
@@ -16,7 +16,7 @@ Keep your sign-in details private. When you select an online translation option,
 
 ## Free plan and Panel Ferry Plus
 
-Each free account can start two distinct chapters per day across all devices. The limit resets at 00:00 UTC. A chapter counts when the service reserves it for translation. Retrying that chapter or changing the translation language on the same UTC day uses the same slot. Free readers may see an occasional banner outside the chapter.
+Each free account can start online AI translation for two distinct chapters per day across all devices. This limit does not apply to offline translation. The limit resets at 00:00 UTC. A chapter counts when the service reserves it for AI translation. Retrying that chapter or changing the translation language on the same UTC day uses the same slot. Free readers may see an occasional banner outside the chapter.
 
 Plus is optional and requires a verified email. It removes the daily chapter limit and Panel Ferry ads. Translation services have their own capacity limits. Ads on a publisher’s website are separate from Panel Ferry ads.
 
@@ -34,7 +34,7 @@ To request a refund, open **Settings → About → Subscriptions and refunds** i
 
 Use the service responsibly. Respect others’ rights and the account and payment rules. The administrator may block an account for spam, abuse, fraud, rights violations or other misuse of the service.
 
-A block stops translations, gift redemption and purchase verification. You can still check your account status, manage your subscription in Google Play and delete your reader account. The block lasts until the administrator lifts it or you delete the account.
+A block stops online AI translation, gift redemption and purchase verification. Offline translation remains available without an account. You can still check your account status, manage your subscription in Google Play and delete your reader account. The block lasts until the administrator lifts it or you delete the account.
 
 To appeal, open **Settings → Reading plan**, copy the reader ID and use **Public support** below. Include only that ID and a short explanation. GitHub issues are public. Keep personal information, payment details, passwords, codes and chapter files private. Use the same link for support, rights concerns or reports of misuse.
 

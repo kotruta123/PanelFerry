@@ -32,6 +32,8 @@ jobs:
       - run: node tests/web-account.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/membership.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/guide.mjs
+      - run: node tests/guest-access.mjs
+      - run: CHROME_PATH="$(command -v google-chrome)" node tests/localization.mjs
       - run: npm ci && npm test
         working-directory: backend/membership
       - run: npm ci && npm test
