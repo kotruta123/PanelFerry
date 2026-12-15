@@ -234,6 +234,12 @@ const FerryHorde=(()=>{
     const scene=[context,...texts].join("\n").replace(/[ \t]/gu,"");
     const notes=[];
     const speech=texts.join("\n");
+    if(/끊지마/u.test(scene)&&/말(?:[.!…\n]|$)/u.test(scene)&&!/(?:전화|통화|수화기)/u.test(scene))
+      notes.push("A separate 말 after 끊지 마세요 completes the command to stop interrupting the speaker. Keep both halves in their original balloons.");
+    if(/사람도아닙니까/u.test(scene))
+      notes.push("This is an appeal for equal treatment. Keep the named group as the subject of the rhetorical question.");
+    if(/형님/u.test(scene)&&/건달|조폭|두목|우리물건|물건을건드/u.test(scene))
+      notes.push("In a gang hierarchy 형님 is how a subordinate addresses the boss. Keep orders and responses distinct.");
     if(/단톡방|단체톡/u.test(speech))notes.push("단톡방 means group chat / общий чат. Use that setting for the current conversation.");
     if(/거든(?:요)?[?？]/u.test(speech))notes.push("Keep the explanation ending in 거든? conversational, with a final question tag if needed.");
     if(/ㅅㅂ/u.test(speech))notes.push("ㅅㅂ is a censored curse. Preserve the irritation and the following reply. Never turn initials into a person's name.");
@@ -687,6 +693,7 @@ const FerryHorde=(()=>{
   // original explicitly names the speaker/listener or contains a vocative.
   function spokenKorean(text,value,to,scene){
     const line=text.replace(/\s+/gu,""),ru=to==="ru";
+    const nearby=(scene||"").replace(/^\[\d+\]\s*/gmu,"").replace(/[ \t]/gu,"");
     if(/^너클[?？]+$/u.test(line))return ru?"Кастет?":"Brass knuckles?";
     if(/^아니겠지[.…]*[?？]+$/u.test(line))return ru?"Не может быть… правда?":"It can’t be… can it?";
     const age=line.match(/^(?:만)?(\d{1,2})세이상(?:의)?(?:독자(?:에게|께)?|이용자(?:에게|께)?)?(?:의)?(?:감상|열람|이용)?을?권장(?:합니다|드립니다)[.!]?$/u);
@@ -698,9 +705,9 @@ const FerryHorde=(()=>{
     }
     // 말 can be a horse, words, or the delayed object of 끊지 마.
     // Require the other half of the exchange to rule out a phone call.
-    if(/^(?:끊지마(?:세요)?|말)[.!…]*$/u.test(line)&&!/(?:전화|통화|수화기)/u.test(scene)){
-      if(/^말/u.test(line)&&/(?:^|\n)끊지\s*마(?:세요)?[.!…]*(?:\n|$)/u.test(scene))return ru?"меня.":"me.";
-      if(/^끊지/u.test(line)&&/(?:^|\n)말[.!…]*(?:\n|$)/u.test(scene)){
+    if(/^(?:끊지마(?:세요)?|말)[.!…]*$/u.test(line)&&!/(?:전화|통화|수화기)/u.test(nearby)){
+      if(/^말/u.test(line)&&/(?:^|\n)끊지마(?:세요)?[.!…]*(?:\n|$)/u.test(nearby))return ru?"меня.":"me.";
+      if(/^끊지/u.test(line)&&/(?:^|\n)말[.!…]*(?:\n|$)/u.test(nearby)){
         if(polite)return ru?"Не перебивайте":"Please don’t interrupt";
         return ru?"Не перебивай":"Don’t interrupt";
       }
@@ -713,6 +720,45 @@ const FerryHorde=(()=>{
     if(/^지금뭐하시는겁니까[!?？]*$/u.test(line))return ru?"Что вы делаете?!":"What are you doing?!";
     if(/^이곳은성당입니다[!.]*$/u.test(line))return ru?"Это церковь!":"This is a church!";
     if(/^성경$/u.test(line)&&/성당|신부님|하느님/u.test(scene))return ru?"Библия":"Holy Bible";
+    // Keep the group in a rhetorical question. The pivot model can
+    // otherwise turn "aren't X people too?" into a second-person insult.
+    const human=line.match(/^(건달|조폭|학생|여자|남자|아이|우리|저희)(?:들)?(?:은|는|도)?사람(?:도|이)?아닙니까[~？！?!.…]*$/u);
+    if(human){
+      const subjects={건달:["gangsters","бандиты"],조폭:["gangsters","бандиты"],학생:["students","ученики"],
+        여자:["women","женщины"],남자:["men","мужчины"],아이:["children","дети"],우리:["we","мы"],저희:["we","мы"]};
+      const [en,subject]=subjects[human[1]];
+      return ru?"А "+subject+" разве не люди?":"Aren’t "+en+" people too?";
+    }
+    if(/^평등하게대하라고(?:하느님|하나님)이안가르쳐요[?!]*$/u.test(line))
+      return ru?"Разве Бог не учит вас относиться ко всем одинаково?":"Doesn’t God teach you to treat everyone equally?";
+    if(/^(?:아이고|아니)?신부님[~!?.…]*$/u.test(line)&&/성당|하느님|성경/u.test(nearby))
+      return line.startsWith("아이")?(ru?"Ну что вы, святой отец…":"Oh, Father…"):(ru?"Святой отец!":"Father!");
+    if(/^소란(?:을)?피우지말고돌아가(?:주십시오|주세요)[.!]*$/u.test(line))
+      return ru?"Прошу вас, уходите без шума!":"Please leave without causing a scene!";
+    if(/^나가지않으시면[.…]+$/u.test(line))return ru?"Если вы не уйдёте…":"If you don’t leave…";
+    const underling=/건달|조폭|두목|우리물건|물건을건드|그새끼랑물건/u.test(nearby);
+    if(underling&&/^(?:알겠습니다|맞습니다|예|네)[,.!]*형님[.!]*$/u.test(line)){
+      const order=line.startsWith("알겠");
+      if(ru)return order?"Понял, босс!":"Да, босс.";
+      return order?"Got it, boss!":"Yes, boss.";
+    }
+    if(underling&&/^형님[!?]+$/u.test(line))return ru?"Босс?!":"Boss?!";
+    if(/^(?:저|그)새끼가물건(?:을)?가져간놈이야[!]+$/u.test(line)&&underling)
+      return ru?"Это он стащил наш товар!":"That’s the bastard who took our goods!";
+    if(/^(?:그|이)새끼랑물건(?:을)?찾아내[!]+$/u.test(line))
+      return ru?"Найдите этого ублюдка и товар!":"Find that bastard and the goods!";
+    if(underling&&/^빨리찾아[!]+$/u.test(line))return ru?"Живо найдите его!":"Find him, now!";
+    if(/^어떻게생겨먹은놈인지이번에얼굴(?:을)?보겠(?:구먼|군|네)[.…]*$/u.test(line))
+      return ru?"Наконец-то увижу, как выглядит этот тип…":"I’ll finally get a look at this guy…";
+    // The dialectal auxiliary 부러 marks a completed action. The phrase
+    // 나 + full name + 의 identifies the speaker as the owner of the goods.
+    const owner=line.match(/^한두번도아니고나([가-힣]{3})의물건(?:을)?건드려(?:부러|버려)[?？]+$/u);
+    if(owner){
+      const name=owner[1],alphabet=syllablesByLanguage[to];
+      const family=alphabet.family[name[0]]||(name[0]==="오"&&!ru?"Oh":spelling(name[0],alphabet));
+      const full=family+" "+spelling(name.slice(1),alphabet,ru?"":"-");
+      return ru?"Опять трогаешь мой товар? Я же "+full+"!":"Messing with my goods again? I’m "+full+"!";
+    }
     // A clipped reaction often lacks a gendered speaker in the panel.
     // Prefer a natural gender-neutral equivalent in Russian.
     if(/^(?:ㅅㅂ)?그럼그렇지[.!…]*$/u.test(line)){

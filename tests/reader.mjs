@@ -398,6 +398,12 @@ const localDialogue=vm.runInContext("FerryHorde.localDialogue",webContext);
 assert.equal(localDialogue("말","en","전화를 끊지 마.\n말","horse"),"horse");
 assert.equal(localDialogue("아","en","아","Ah"),"Ah");
 assert.equal(localDialogue("15세 이상 이용을 권장합니다.","en",""),"Recommended for ages 15 and up.");
+assert.equal(localDialogue("학생은 사람도 아닙니까?", "en", "", "You aren't human."),"Aren’t students people too?");
+assert.equal(localDialogue("건달은 사람도 아닙니까~","ru","","Ты же не человек."),"А бандиты разве не люди?");
+assert.equal(localDialogue("끊지 마세요","en","Scene:\n[0] 끊지 마세요\n[1] 말","Don't hang up."),"Please don’t interrupt");
+assert.equal(localDialogue("형님?!","ru","조폭","Брат?!"),"Босс?!");
+assert.equal(localDialogue("형님?!","ru","가족","Брат?!"),"Брат?!");
+assert.match(localDialogue("한 두 번도 아니고 나 오영칠의 물건을 건드려 부러?","en",""),/my goods.*Oh Yeong-chil/u);
 await webContext.FerryDevice.prepareBrowser("ko","ru");
 webContext.navigator.userActivation.isActive=false;
 const webFallback=await webContext.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[

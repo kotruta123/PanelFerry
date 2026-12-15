@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.13.0 (build 41) is a synchronized test release. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.13.1 (build 42) is a synchronized test release. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -27,6 +27,11 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.13.1 release notes
+
+- The offline reader preserves the subject of Korean rhetorical questions, separates orders from replies and handles polite speech split across panels.
+- Small tilted labels can retain their angle and ink color. The scanner checks for clusters of disconnected background print before treating them as speech.
 
 ## 2.13.0 release notes
 

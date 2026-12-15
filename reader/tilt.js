@@ -3,7 +3,7 @@
 const FerryTilt=(()=>{
   const redInk=(r,g,b)=>r>174&&r-g>84&&r-b>72&&Math.abs(g-b)<54;
   const brownInk=(r,g,b)=>r>=90&&r<176&&g>=46&&g<123&&b<100&&r-g>=24&&r-g<=77&&g-b>=7;
-  const RED=1,LABEL=2,SIGN=3;
+  const RED=1,LABEL=2,SIGN=3,FOIL=4;
   function coloredRows(pixels,width,height,impactOnly=false){
     // Separate strong red ink from dark type on yellow or sepia caption paper.
     // An inexpensive survey avoids allocating a second mask for monochrome art.
@@ -365,11 +365,55 @@ const FerryTilt=(()=>{
     return {rgba,print,center,depth,length,angle:Math.atan(slope),foreground};
   }
 
+  // Pale spaced lettering on a shaded cover. Both glyphs must be fully
+  // surrounded by the same dark surface. Never bridge a stripe or an edge.
+  function foilLayer(data,w,h,box,restorePaper,spread){
+    const [left,top,length,height]=box;
+    if(length<height*1.6||length>height*3.5||height<12||height>72)return;
+    const mask=new Uint8Array(w*h).fill(254);
+    const groups=[[],[]],colors=[0,0,0];
+    let low=255,high=0,count=0;
+    for(let i=0;i<mask.length;i++){
+      const x=i%w,y=Math.floor(i/w),j=i*4;
+      const r=data[j],g=data[j+1],b=data[j+2];
+      if(g<63&&b<67&&r>42&&r<163&&r>g+10){
+        if(g<36){low=Math.min(low,r);high=Math.max(high,r);}
+        continue;
+      }
+      if(x<4||x>=w-4||y<4||y>=h-4||r+8<g||g<46||b>g+28)return;
+      mask[i]=0;
+      if(g<138)continue;
+      groups[Number(x>=left+length/2)].push([x,y]);
+      colors[0]+=r;colors[1]+=g;colors[2]+=b;count++;
+    }
+    if(high-low>81||count<length*height*.08||count>length*height*.44)return;
+    const centers=[];
+    for(const points of groups){
+      if(points.length<count*.28)return;
+      const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+      const a=Math.min(...xs),b=Math.max(...xs),t=Math.min(...ys),d=Math.max(...ys);
+      if(b-a<height*.58||b-a>height*1.45||d-t<height*.46||d-t>height*.99)return;
+      centers.push([(a+b)/2,(t+d)/2,d-t]);
+    }
+    const [a,b]=centers,slope=(b[1]-a[1])/(b[0]-a[0]);
+    if(Math.abs(slope)<.08||Math.abs(slope)>.42||Math.abs(a[2]-b[2])>height*.22)return;
+    const center=(a[1]+b[1])/2,depth=Math.min(a[2],b[2]);
+    if(Math.abs(center-top-height/2)>height*.18||Math.abs((a[0]+b[0])/2-w/2)>height*.28)return;
+    spread(mask,w);
+    const radius=Math.max(2,Math.round(height*.065));
+    const background=Array.from({length:h},(_,j)=>data.subarray(j*w*4,j*w*4+3));
+    const rgba=restorePaper(data,w,h,mask,radius,background,true,true);
+    for(let i=0;i<mask.length;i++)rgba[i*4+3]=255*(radius*2-mask[i])/radius;
+    const foreground="rgb("+colors.map(v=>Math.round(v/count)).join(",")+")";
+    return {rgba,print:FOIL,center,depth,length,angle:Math.atan(slope),foreground};
+  }
+
   function paintPrinted(canvas,ctx,layer,text){
     const {w,center,angle,print,depth,length,foreground}=layer;
     const impact=print===RED;
-    const style=impact?"italic 900 ":print===SIGN?"600 ":"italic 500 ";
-    const font=print===SIGN?"px Georgia, serif":"px system-ui, sans-serif";
+    const serif=print===SIGN||print===FOIL;
+    const style=impact?"italic 900 ":serif?"600 ":"italic 500 ";
+    const font=serif?"px Georgia, serif":"px system-ui, sans-serif";
     const extent=length/Math.cos(angle);
     const max=Math.floor(depth*(impact?1.32:print===LABEL?1.48:1.05));
     ctx.font=style+max+font;
@@ -550,5 +594,5 @@ const FerryTilt=(()=>{
     ctx.shadowBlur=0;ctx.fillStyle=fill;ctx.fillText(text,0,0);
     return canvas;
   }
-  return {detect,layer,paint,readPrint,separate};
+  return {detect,layer,paint,readPrint,separate,foilLayer};
 })();

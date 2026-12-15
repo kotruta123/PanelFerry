@@ -96,6 +96,13 @@ const shadedRows=paddle.regions([
   {text:"왜?",confidence:.99,box:[.73,.65,.08,.031]}
 ],690,1600);
 assert.deepEqual(Array.from(shadedRows,r=>r.text),["없어 아무것도…","왜?"]);
+const smallPrint=Array.from({length:14},(_,i)=>({
+  text:i%2?"h":"이하",confidence:.63,box:[.12+(i%4)*.078,.32+Math.floor(i/4)*.025,.064,.016]
+}));
+const smallReply={text:"어디야?",confidence:.97,box:[.16,.47,.12,.021],onPaper:true};
+const pageText=paddle.regions([...smallPrint,smallReply],690,1600);
+assert.deepEqual(Array.from(pageText,r=>r.text),["어디야?"],"Keep small speech separate from fragmented print on a prop.");
+assert.equal(paddle.regions([{text:"이하",confidence:.99,box:[.12,.32,.064,.016]}],690,1600).length,1);
 const dotsOnly=[{text:"••",confidence:.31,box:[.34,.63,.08,.01]}];
 const shout={text:"하하하!",confidence:.90,box:[.07,.22,.63,.17],onPaper:true};
 assert.equal(paddle.regions([shout],690,1600)[0].text,shout.text);
@@ -988,6 +995,24 @@ if(chrome){
     assert.deepEqual(large.output,[["말",false,true,true],["콰",true,true,true]],
       "A printed syllable and the adjacent outlined effect have their own lettering layers.");
     assert.equal(large.weak,0,"Different readings at two pitches cannot authorize either replacement.");
+    const cover=await browser.evaluate(`(()=>{
+      const panel=document.createElement("canvas");
+      panel.width=panel.naturalWidth=400;panel.height=panel.naturalHeight=220;panel.complete=true;
+      const ctx=panel.getContext("2d");
+      ctx.fillStyle="#63171a";ctx.fillRect(0,0,400,220);
+      ctx.fillStyle="#ebc296";
+      for(const [x,y] of [[149,87],[189,79]]){
+        ctx.fillRect(x,y,20,4);ctx.fillRect(x,y,4,19);ctx.fillRect(x,y+15,20,4);
+      }
+      const box=[151/400,78/220,60/400,29/220];
+      const row={text:"성 경",confidence:.95,box,ink:[box],paddle:true,cropped:true,translated:"Библия"};
+      const layer=FerryLettering.inspect(panel,row,[row]);
+      const painted=!!FerryLettering.artwork(panel,row,[row]);
+      ctx.fillStyle="#000";ctx.fillRect(178,60,3,80);
+      return {angle:layer.angle,painted,corner:layer.rgba[3],blocked:!FerryLettering.inspect(panel,row,[row])?.print};
+    })()`);
+    assert.ok(cover.painted&&cover.angle<-.1&&cover.blocked);
+    assert.equal(cover.corner,0,"A small slanted title preserves the cover beyond the lettering.");
     const print=await browser.evaluate(`(async()=>{
       const panel=document.createElement("canvas");
       panel.width=panel.naturalWidth=400;panel.height=panel.naturalHeight=220;panel.complete=true;

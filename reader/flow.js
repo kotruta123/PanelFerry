@@ -427,7 +427,8 @@ const FerryFlow=(()=>{
           const first=selected[0]??0,last=selected.at(-1)??0;
           const lookahead=doc.items.slice(last+1,last+5);
           if(!contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
-            selected.some(i=>doc.items[i].regions?.some(r=>/^끊지\s*마(?:세요)?[.!…]*$/u.test(r.text))))break;
+            selected.some(i=>doc.items[i].regions?.some(r=>/^끊지\s*마(?:세요)?[.!…]*$/u.test(r.text)))&&
+            ![...selected.map(i=>doc.items[i]),...lookahead].some(it=>it.regions?.some(r=>r.text==="말")))break;
           // Use spare capacity when scanning is ahead, but never hold a
           // full eight-line scene waiting for extra panels.
           if(!intro&&!heldFragment&&imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&

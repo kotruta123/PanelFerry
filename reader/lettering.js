@@ -756,7 +756,7 @@ const FerryLettering=(()=>{
     for(let i=3;i<rgba.length;i+=4)rgba[i]=255;
     return {rgba,inset:4,foreground:color(.5),tint:[color(.18),color(.88)],darkTitle:true};
   }
-  function sampleRepair(img,region,box,wide=false){
+  function sampleRepair(img,region,box,wide=false,foil=false){
     const W=img.naturalWidth,H=img.naturalHeight;
     const x=Math.floor(box[0]*W),y=Math.floor(box[1]*H),w=Math.ceil((box[0]+box[2])*W)-x,h=Math.ceil((box[1]+box[3])*H)-y;
     if(w*h>870000||w<12||h<10)return null;
@@ -765,6 +765,10 @@ const FerryLettering=(()=>{
       const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,x,y,w,h,0,0,w,h);
       const lines=(region.ink?.length?region.ink:[region.box]).map(([l,t,a,b])=>[l*W-x,t*H-y,a*W,b*H]);
       const pixels=ctx.getImageData(0,0,w,h).data;
+      if(foil){
+        const label=FerryTilt.foilLayer(pixels,w,h,lines[0],restorePaper,spread);
+        return label&&{box:[x/W,y/H,w/W,h/H],w,h,...label};
+      }
       if(region.effect==="title"){
         if(region.caption&&pixels.every(v=>v>230)){
           return {box:[x/W,y/H,w/W,h/H],w,h,rgba:new Uint8ClampedArray(pixels.length),foreground:"#143763"};
@@ -962,13 +966,16 @@ const FerryLettering=(()=>{
       if(source?.paddle&&!source.effect&&!source.glowing){
         const height=source.box[3]*img.naturalHeight/(source.ink?.length||1);
         attempts.unshift({scale:1,extra:Math.min(96,height)});
+        if(source.confidence>=.9&&source.ink?.length===1&&/^[가-힣] [가-힣]$/u.test(source.text)&&typeof FerryTilt!=="undefined"){
+          attempts.unshift({scale:1,extra:height*.27,foil:true});
+        }
       }
       // The detector already pads its boxes. Trim that padding when it hits a sloping border.
-      if(source)for(const {scale,extra} of attempts){
+      if(source)for(const {scale,extra,foil} of attempts){
         const box=candidate(source,nearby,img.naturalWidth,img.naturalHeight,scale,extra);
         if(!box)continue;
-        const layer=sampleRepair(img,source,box,!!extra);
-        if(!layer||extra&&!layer.uniform)continue;
+        const layer=sampleRepair(img,source,box,!!extra,foil);
+        if(!layer||extra&&!foil&&!layer.uniform)continue;
         if(source.effect||layer.print||layer.tint){
           result={...layer,frame:layer.box,effect:layer.print?"tilted":source.effect};
           break;

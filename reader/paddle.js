@@ -80,6 +80,28 @@ const FerryPaddle=(()=>{
     }
     return merged.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
   }
+  // Dense handwriting on props can yield a few disconnected syllables
+  // among dozens of weak symbols. Never assemble these into a new sentence.
+  function backgroundFragments(rows,width,height){
+    const pieces=rows.filter(r=>!r.effect&&!r.isolated&&!r.display&&!r.onPaper&&!r.outlined&&
+      r.box[2]<.16&&r.box[3]*height<width*.062&&!/[?!？！]/u.test(r.text));
+    const noise=new Set(pieces.filter(r=>r.confidence<.74&&/[a-zA-Z0-9ㄱ-ㅎ]/u.test(r.text)));
+    if(noise.size<6)return;
+    const fragments=new Set();
+    for(const row of pieces){
+      if(row.confidence>=.9&&/[가-힣]{2}/u.test(row.text))continue;
+      const [x,y,w,h]=row.box;
+      if(w*width>=4.2*h*height)continue;
+      let total=0,weak=0;
+      for(const other of pieces){
+        if(Math.abs(other.box[0]-x)>=.44||Math.abs(other.box[1]-y)*height>=width*.5)continue;
+        total++;
+        if(noise.has(other))weak++;
+        if(total>=12&&weak>=6){fragments.add(row);break;}
+      }
+    }
+    return fragments;
+  }
   function regions(rows,width,height){
     const accepted=[],uncertain=[];
     let rescan=false;
@@ -98,7 +120,9 @@ const FerryPaddle=(()=>{
       line.box[2]>r.box[2]*1.6&&line.text.replace(/\s/gu,"").length>=r.text.length+2&&
       FerryDialogue.coverage(line.box,r.box)>.8));
     const blocks=rows.filter(row=>row.isolated&&!rows.some(full=>punctuated(full,row)));
+    const background=backgroundFragments(rows,width,height);
     for(let row of rows){
+      if(background?.has(row))continue;
       if(row.effect||lettering.some(word=>FerryDialogue.coverage(word.box,row.box)>.4))continue;
       if(row.isolated&&!blocks.includes(row))continue;
       if(!row.isolated&&blocks.some(block=>row.box[2]<block.box[2]*1.6&&FerryDialogue.coverage(row.box,block.box)>.6))continue;

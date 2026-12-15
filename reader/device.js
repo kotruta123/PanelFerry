@@ -246,8 +246,15 @@
     const all=[title,...doc.items.flatMap(x=>x.type==="text"?[x]:x.regions||[])].filter(r=>r.text?.trim());
     const reactions=[];
     const effects=[...(options.neighbors?.effects||[])];
-    const scene=!cloud?[...(options.neighbors?.before||[]).slice(-6),...all.filter(r=>speech.has(r)&&!r.effect&&!r.incomplete),
-      ...(options.neighbors?.after||[]).slice(0,4)].map(r=>r.text.trim()).join("\n"):"";
+    const scenes=new Map();
+    if(!cloud&&speech.size&&["en","ru"].includes(to)){
+      const localLines=[...(options.neighbors?.before||[]).slice(-8),
+        ...all.filter(r=>speech.has(r)&&!r.effect&&!r.incomplete),...(options.neighbors?.after||[]).slice(0,4)];
+      localLines.forEach((row,i)=>{
+        if(speech.has(row)&&/[가-힣]/u.test(row.text))
+          scenes.set(row,localLines.slice(Math.max(0,i-8),i+5).map(r=>r.text.trim()).join("\n"));
+      });
+    }
     const ordered=all.filter(rec=>{
       if(speech.has(rec)&&rec.edited&&rec.translated?.trim()&&(!page.target||page.target===to)){
         engines.add("Manual correction");
@@ -260,10 +267,10 @@
       delete rec.aiIssue;
       // Drawn sounds can sit between two halves of one sentence. Resolve
       // known effects before numbering the actual dialogue for translation.
-      if(speech.has(rec)&&!rec.incomplete&&!rec.edited&&typeof FerryHorde!=="undefined"){
+      if(speech.has(rec)&&!rec.incomplete&&typeof FerryHorde!=="undefined"){
         const sound=FerryHorde.soundEffect(rec.text,to,!!rec.effect,rec.graphic,effects);
         if(rec.effect)effects.push(rec.text);
-        const local=sound||(!cloud&&!rec.effect&&FerryHorde.localDialogue?.(rec.text,to,scene));
+        const local=sound||(scenes.has(rec)&&FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec)));
         if(local){
           if(community&&!rec.effect)reactions.push(rec.text);
           rec.translated=local;
@@ -529,8 +536,8 @@
       rec.translated=stalled?rec.text:refs.map(j=>speech.has(rec)?smoothDialogue(j.value,to):j.value).join(" ");
       // Apply speaker and context repairs after cache lookup. A different
       // panel may reuse the same draft with different neighboring dialogue.
-      if(!stalled&&!cloud&&speech.has(rec)&&!rec.effect&&typeof FerryHorde!=="undefined"){
-        rec.translated=FerryHorde.localDialogue?.(rec.text,to,scene,rec.translated)||rec.translated;
+      if(!stalled&&scenes.has(rec)&&typeof FerryHorde!=="undefined"){
+        rec.translated=FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec),rec.translated)||rec.translated;
       }
       if(stalled)rec.translationIssue=stalled.issue||"Translation was unavailable for this passage.";
       if(!stalled)rec.translationProvider=[...new Set(refs.map(job=>job.provider))].join(" · ");
