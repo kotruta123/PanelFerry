@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {createServer} from "node:http";
+import {chrome,openChromium} from "./chromium.mjs";
+
+if(!chrome){
+  console.log("Chromium fixture skipped. Set CHROME_PATH to run the membership regression.");
+  process.exit(0);
+}
+
+const reader=new URL("../reader/",import.meta.url);
+const mime={css:"text/css",html:"text/html; charset=utf-8",js:"text/javascript",png:"image/png",
+  webp:"image/webp",wasm:"application/wasm"};
+const server=createServer((req,res)=>{
+  const path=new URL(req.url,"http://localhost").pathname.slice(1)||"index.html";
+  if(!/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*\.[a-z0-9]+$/i.test(path)){res.writeHead(404).end();return;}
+  try{
+    const bytes=readFileSync(new URL(path,reader));
+    res.writeHead(200,{"Content-Type":mime[path.split(".").at(-1)]||"application/octet-stream"})
+      .end(req.method==="HEAD"?null:bytes);
+  }catch{res.writeHead(404).end();}
+});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+const base="http://127.0.0.1:"+server.address().port+"/";
+let chromium;
+try{
+  chromium=await openChromium(base);
+  const {evaluate,until}=chromium;
+  await until('typeof FerryFlow!=="undefined" && !!document.querySelector("#openform")');
+
+  const click=async name=>{
+    const button='document.querySelector(\'[data-do="'+name+'"]\')';
+    await until(button+' && !'+button+'.disabled');
+    await evaluate(button+".click()");
+  };
+  const display="document.querySelector('#membership')?.textContent";
+  await click("settings");
+  assert.match(await evaluate(display),/as a guest/);
+  assert.equal(await evaluate("FerryAccess.claim({}).catch(e=>e.code)"),"SIGN_IN");
+  await click("accountIn");
+  await until("!!document.querySelector('#accountForm')");
+  await click("close");
+  await evaluate(`(async()=>{
+    const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("reader"));
+    const userId=Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,"0")).join("");
+    const stats={activeSubscriptions:3,activeGifts:1,availableCodes:1,redeemedCodes:2,readersToday:8,chaptersToday:10};
+    const codes=[],chapters=new Set();
+    const browserFetch=window.fetch;
+    window.test={admin:false,plus:false,play:false,status:"none",calls:[],billing:[],active:true};
+    FerryAccount.profile=()=>test.active?{verified:true,email:"reader@example.invalid"}:null;
+    FerryAccount.membershipSession=async()=>({token:"fixture",uid:"reader",signal:new AbortController().signal});
+    window.fetch=async(url,init)=>{
+      if(!String(url).endsWith("/v1/membership"))return browserFetch(url,init);
+      if(init.headers.authorization!=="Bearer fixture")throw Error("Missing token");
+      const action=JSON.parse(init.body);
+      test.calls.push(action);
+      let extra={};
+      if(action.op==="claim"){
+        extra.allowed=chapters.has(action.chapter)||chapters.size<2||test.plus;
+        if(extra.allowed)chapters.add(action.chapter);
+      }
+      if(action.op==="redeem"){
+        if(action.code!=="PF-GIFT")return Response.json({code:"INVALID_CODE"},{status:400});
+        test.plus=true;
+      }
+      if(action.op==="verify"){
+        if(action.token!=="verified-token")throw Error("Missing purchase");
+        test.play=test.plus=true;
+      }
+      if(action.op==="create"){
+        extra.code="PF-CODE-"+action.months;
+        codes.unshift({id:"a".repeat(24),hint:"CODE"+action.months,months:action.months,createdAt:Date.now()});
+      }
+      if(action.op==="revoke")codes[0].revokedAt=Date.now();
+      return Response.json({accountId:userId,limit:2,resetsAt:Date.now()+3600000,admin:test.admin,remaining:Math.max(0,2-chapters.size),
+        plus:test.plus||test.admin,billingReady:test.billingReady||false,source:test.play?"google":test.plus?"gift":"free",
+        expiresAt:test.plus?Date.now()+86400000:0,renewing:test.play,codes,stats,...extra});
+    };
+    FerryAccess.sessionChanged();
+    await FerryAccess.refresh();
+  })()`);
+  await click("settings");
+  await until("!!document.querySelector('[data-do=planCode]')");
+  assert.doesNotMatch(await evaluate('document.querySelector("main").textContent'),/AI Horde|Context AI|Cloudflare|DeepL|OPUS-MT/);
+  assert.equal(await evaluate("!!document.querySelector('[data-do=planAdmin]')"),false);
+  assert.equal(await evaluate("!!document.querySelector('[data-do=planOffer]')"),false);
+  assert.equal(await evaluate('FerryUI.engine("AI Horde + Context AI")'),"AI + Cloud AI");
+  const results=await evaluate(`(async()=>{
+    const chapter=url=>FerryAccess.claim({url:"https://example.org/"+url}).catch(e=>e.code);
+    const [a,b]=await Promise.all([chapter("first?utm_source=reader"),chapter("first#32")]);
+    const second=await chapter("second");
+    const denied=await chapter("third");
+    return [a,b,second,denied,await chapter("first")];
+  })()`);
+  assert.match(results[0],/^[a-f0-9]{64}$/);
+  assert.equal(results[0],results[1]);
+  assert.notEqual(results[0],results[2]);
+  assert.equal(results[3],"DAILY_LIMIT");
+  assert.equal(results[0],results[4]);
+  assert.match(await evaluate(display),/0 \/ 2/);
+  await click("shelf");
+  await until("!!document.querySelector('#planAd')");
+  await click("settings");
+  await click("planCode");
+  await evaluate("document.querySelector('#giftCode').value='invalid'");
+  await click("planRedeem");
+  await until("document.querySelector('#planError')?.textContent.includes('invalid')");
+  await evaluate("document.querySelector('#giftCode').value='PF-GIFT'");
+  await click("planRedeem");
+  await until("FerryAccess.plan()?.plus&&!document.querySelector('#giftCode')");
+  assert.match(await evaluate(display),/Plus/);
+  const local=await evaluate(`(async()=>{
+    FerryImports.blob=async name=>new Blob([name.split("/")[1]]);
+    const claim=id=>FerryAccess.claim({local:true,items:[{localImage:id}]});
+    return [await claim("import/a"),await claim("import2/a"),await claim("import2/b")];
+  })()`);
+  assert.equal(local[0],local[1]);
+  assert.notEqual(local[0],local[2]);
+  await click("shelf");
+  assert.equal(await evaluate("!!document.querySelector('#planAd')"),false);
+  await click("settings");
+  await evaluate("test.admin=true; FerryAccess.refresh(true)");
+  await click("planAdmin");
+  await until("!!document.querySelector('#planMonths')");
+  assert.deepEqual(await evaluate('Array.from(document.querySelector("#planMonths").options,e=>Number(e.value))'),[1,3,6]);
+  await evaluate('document.querySelector("#planMonths").value="6"');
+  await click("planIssue");
+  await until("document.querySelector('#issuedCode')?.value==='PF-CODE-6'");
+  assert.equal(await evaluate("'code' in FerryAccess.plan()"),false);
+  await click("planAdmin");
+  await click("planRevoke");
+  await click("planConfirm");
+  await until("document.querySelector('.plan-codes')?.textContent.includes('Revoked')");
+  await click("close");
+  await evaluate(`(()=>{
+    test.admin=test.plus=false;
+    test.billingReady=true;
+    window.PanelHost={billing(raw){
+      const request=JSON.parse(raw);
+      test.billing.push(request);
+      const response={id:request.id,ok:true};
+      if(request.op==="products")Object.assign(response,{price:"$7.00",period:"P1M",currency:"USD"});
+      else if(request.op!=="manage"){
+        if(test.status==="paid")response.purchaseToken="verified-token";
+        else Object.assign(response,{ok:false,code:test.status});
+      }
+      window.panelDeviceReply(response);
+    }};
+    return FerryAccess.refresh(true);
+  })()`);
+  await click("planOffer");
+  await until("document.querySelector('#modal').textContent.includes('$7.00/month')");
+  for(const status of ["pending","cancelled"]){
+    await evaluate('test.status="'+status+'"');
+    await click("planBuy");
+    await until("!document.querySelector('[data-do=planBuy]').disabled");
+    assert.equal(await evaluate("FerryAccess.plan().plus"),false);
+  }
+  await evaluate('test.status="paid"');
+  await click("planBuy");
+  await until("FerryAccess.plan().source==='google'&& !document.querySelector('[data-do=planBuy]')");
+  await click("planManage");
+  await until("test.billing.at(-1)?.op==='manage'");
+  assert.ok(await evaluate(`test.billing.every(b=>b.product==="panel_ferry_plus_monthly"&&b.accountId===FerryAccess.plan().accountId)`));
+  await evaluate("test.plus=test.play=false;FerryAccess.request({op:'status'})");
+  await click("planRestore");
+  await until("FerryAccess.plan().source==='google'");
+  await evaluate("document.querySelector('#uiLanguages [lang=ru]').click()");
+  await until(display+"?.includes('Управление в Google Play')");
+  await evaluate("test.active=false;FerryAccess.sessionChanged()");
+  assert.equal(await evaluate("FerryAccess.plan()"),null);
+  assert.equal(await evaluate("!!document.querySelector('[data-do=planManage]')"),false);
+  console.log("Membership UI passed for free limits, local and web retries, gifts, dashboard, ads, Play checkout and restore with service fixtures.");
+}finally{
+  await chromium?.close();
+  server.closeAllConnections();
+  await new Promise(resolve=>server.close(resolve));
+}

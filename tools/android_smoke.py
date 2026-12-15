@@ -102,17 +102,27 @@ def launch():
 
 def check_account():
     tap("Settings")
+    locate("Quick guide", button=True)
     locate("Account", scroll=True)
+    locate("Guest", scroll=True)
     locate("Sign in", scroll=True)
     labels = [node.get(key, "") for node in hierarchy().iter("node")
               for key in ("text", "content-desc")]
     assert "Device owner sign-in" not in labels
-    assert any("guest" in label.lower() for label in labels)
+    assert "Admin dashboard" not in labels
+    locate("Reading plan", scroll=True)
+    locate("Free with an account", scroll=True)
+    tap("Sign in", button=True, scroll=True, up=False)
+    locate("Sign in to Panel Ferry")
+    locate("Email")
+    locate("Password")
 
 
 def smoke():
     launch()
     locate("Translate a page")
+    locate("Your first chapter", scroll=True)
+    tap("Done", scroll=True, button=True)
     locate("New original chapters", scroll=True)
     tap("Try the sample chapter", scroll=True, up=False)
     open_russian_sample()
@@ -121,7 +131,7 @@ def smoke():
     tap("Bookmarks")
     locate("Последний паром", prefix=True)
     check_account()
-    print("Android launch, release section, Russian sample, bookmark and single-account screen passed.")
+    print("Android quick guide, release section, Russian sample, bookmark, guest plan and shared sign-in passed.")
 
 
 if __name__ == "__main__":

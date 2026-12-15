@@ -2,7 +2,7 @@
 
 The [public test site](https://kotruta123.github.io/PanelFerry/) is built from `reader/`, which Android and iOS also package. The shared reader handles comics and images, the shelf, panel OCR, available local translation models, reading progress, manual dialogue edits, and fullscreen. Web and mobile use the same Firebase account and synchronization rules for the built-in catalog. Offline artwork and private imported files stay in the browser or device where they were imported. The web app caches its shell after the first visit and offers an installable shortcut in compatible browsers.
 
-**Open Korean test chapter** imports the fixture as an ordinary webpage and runs the installed pipeline. The fixture includes original lettering and a synthetic ad slot. **Try the sample chapter** uses a built-in translation for checking reader controls without a model download.
+**Open Korean test chapter** imports the fixture as an ordinary webpage and runs the installed pipeline. Starting translation checks the signed-in account’s chapter allowance online. The fixture includes original lettering and a synthetic ad slot. **Try the sample chapter** uses a built-in translation for checking reader controls without a model download.
 
 ## Hosting and supported websites
 

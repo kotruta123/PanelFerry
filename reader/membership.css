@@ -1,0 +1,25 @@
+.plan-summary {padding: 16px; border-radius: 16px; background: var(--subtle)}
+.plan-summary p {margin: 8px 0 0; line-height: 1.55}
+.plan-usage, .plan-codes li, .plan-create, #planAd {display:flex; align-items:center; justify-content:space-between; gap:12px}
+.plan-usage {font-size:.86rem; margin:16px 0 8px}
+.plan-usage span {white-space:nowrap; font-variant-numeric:tabular-nums}
+.plan-meter, .plan-stats {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+.plan-meter i {height:6px; border-radius:10px; background:var(--line)}
+.plan-meter .available {background:var(--accent)}
+.plan-stats {margin:18px 0}
+.plan-stats div {border:1px solid var(--line); border-radius:14px; padding:12px}
+.plan-stats strong {font-size:1.55rem; font-variant-numeric:tabular-nums}
+.plan-stats small, .plan-codes small {display:block; color:var(--muted)}
+.plan-codes {padding:0; margin:0; list-style:none}
+.plan-codes li {border-top:1px solid var(--line); padding:12px 0; flex-wrap:wrap}
+.plan-create {flex-wrap:wrap}
+.plan-create select {flex:1; min-width:7rem}
+#membership .actions {display:flex; flex-wrap:wrap; gap:10px; margin:12px 0 0}
+#membership .actions:empty {display:none}
+#issuedCode {font:600 .94rem monospace; text-transform:none}
+#planAd {background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:10px 16px; flex-wrap:wrap; margin:20px auto; max-width:860px; font-size:.9rem}
+#planAd small {color:var(--muted)}
+@media(prefers-reduced-motion:no-preference) {
+  .plan-meter .available {animation: usage-in .25s ease-out; transform-origin:left}
+  @keyframes usage-in {from {transform:scaleX(0)}}
+}

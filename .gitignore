@@ -8,6 +8,12 @@
 /.wrangler/
 /outputs/
 /backend/cloud-ai/.wrangler/
+/backend/membership/.wrangler/
+*.pem
+*service-account*.json
+*.aab
+*.apk
+*.env.local
 node_modules/
 __pycache__/
 

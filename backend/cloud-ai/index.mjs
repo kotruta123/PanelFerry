@@ -51,7 +51,7 @@ function cors(request,env){
   const origin=request.headers.get("origin");
   const allowed=String(env.CORS_ORIGINS||"").split(",").map(value=>value.trim());
   if(origin&&allowed.includes(origin))Object.assign(headers,{"access-control-allow-origin":origin,
-    "access-control-allow-methods":"POST, OPTIONS","access-control-allow-headers":"Authorization, Content-Type",
+    "access-control-allow-methods":"POST, OPTIONS","access-control-allow-headers":"Authorization, Content-Type, X-Panel-Chapter",
     "access-control-max-age":"600"});
   return headers;
 }
@@ -254,12 +254,20 @@ export async function translateRequest(request,env,authenticate=verifiedReader){
   if(origin&&!headers["access-control-allow-origin"])return json(403,{error:"Reader origin is unavailable."});
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
   if(request.method!=="POST")return json(405,{error:"Use POST."});
-  if(!env.AI||!env.AI_QUOTA)return json(503,{error:"Context AI is unavailable."});
+  if(!env.AI||!env.AI_QUOTA||!env.READER_ACCESS)return json(503,{error:"Context AI is unavailable."});
   const reader=await authenticate(request,env.FIREBASE_PROJECT);
   if(!reader)return json(401,{error:"Sign in to a verified Panel Ferry account."});
   const batch=await readBody(request);
   if(!batch)return json(400,{error:"The translation batch is invalid."});
   try{
+    const chapter=request.headers.get("x-panel-chapter");
+    if(!/^[a-f0-9]{64}$/.test(chapter||""))return json(403,{error:"Open the chapter in the latest reader."});
+    const response=await env.READER_ACCESS.fetch("https://access.internal/v1/membership",{
+      method:"POST",headers:{authorization:request.headers.get("authorization"),"content-type":"application/json"},
+      body:JSON.stringify({op:"check",chapter})
+    });
+    if(!response.ok)return json(503,{error:"Could not check the reading plan. Try again."});
+    if((await response.json()).allowed!==true)return json(403,{error:"Open the chapter in the latest reader."});
     const modelRequest=requestForModel(batch);
     const quota=env.AI_QUOTA.get(env.AI_QUOTA.idFromName("daily"));
     const reserved=await quota.fetch("https://quota.internal/requests",{method:"POST",

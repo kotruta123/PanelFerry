@@ -5,6 +5,20 @@ import org.json.*;
 public final class Bridge {
     final ReaderActivity activity;
     Bridge(ReaderActivity a) { activity = a; }
+    @JavascriptInterface public void billing(final String raw) {
+        if (raw == null || raw.length() > 1024) return;
+        activity.runOnUiThread(() -> {
+            try { activity.billing.handle(new JSONObject(raw)); }
+            catch (JSONException ignored) {}
+        });
+    }
+    @JavascriptInterface public void ads(final String raw) {
+        if (raw == null || raw.length() > 1024) return;
+        activity.runOnUiThread(() -> {
+            try { activity.ads.handle(new JSONObject(raw)); }
+            catch (JSONException ignored) {}
+        });
+    }
     @JavascriptInterface public void exportChapter(final String raw) { activity.chapterExport.handle(raw); }
     @JavascriptInterface public void notifications(final String raw) {
         if (raw.length() > 8192) return;

@@ -18,7 +18,12 @@ const FerryAccount=(()=>{
     USER_DISABLED:"This account has been disabled."
   };
   function show(message){status=message;events?.changed();}
-  const profile=()=>user?{email:user.email,verified:user.verified,owner:!!user.owner}:null;
+  const profile=()=>user?{email:user.email,verified:user.verified}:null;
+  // Keep the ID token in memory. An outstanding request belongs to one login.
+  async function membershipSession(){
+    const signal=await aiSession();
+    return {signal,token:active?.token,uid:user?.uid};
+  }
   let aiLifetime;
   // AI Horde is a public service. Authorize the reader locally and give
   // the request a cancellation signal, never the reader's Firebase token.
@@ -90,8 +95,7 @@ const FerryAccount=(()=>{
     const row=lookup.users?.[0];if(!row||row.localId!==uid)throw Error("Firebase could not confirm this account.");
     if(user&&user.uid!==uid){aiLifetime?.abort();aiLifetime=null;}
     active={token,refresh,until:clock()+1000*Number(response.expiresIn||response.expires_in||3600)};
-    const currentUser=user;
-    user={uid,email:row.email,verified:row.emailVerified===true,owner:currentUser?.uid===uid&&currentUser.owner};
+    user={uid,email:row.email,verified:row.emailVerified===true};
     await store("write",refresh);if(stamp!==epoch)return;
     if(user.verified&&storeId!=="cloud-sync:"+uid){
       storeId="cloud-sync:"+uid;
@@ -115,13 +119,6 @@ const FerryAccount=(()=>{
     })();
     renewing=task;
     try{await task;}finally{if(renewing===task)renewing=null;}
-  }
-  async function role(){
-    if(!user?.verified||!active)return;
-    const stamp=epoch;let owner=false;
-    try{const d=await send(firestore+"/readerOwners/"+encodeURIComponent(user.email),"GET","",active.token);owner=d.fields?.enabled?.booleanValue===true;}
-    catch(e){if(e.status!==404)throw e;}
-    if(stamp===epoch&&user){user.owner=owner;events?.changed();}
   }
   async function remote(uid,token){
     try{const d=await send(firestore+"/readerSync/"+encodeURIComponent(uid),"GET","",token);
@@ -174,7 +171,7 @@ const FerryAccount=(()=>{
     const stamp=++epoch;const result=await auth(create?"signUp":"signInWithPassword",{email:email.trim(),password,returnSecureToken:true});
     await assign(result,stamp);if(stamp!==epoch)return;
     if(create){await verifyMail();return;}
-    if(user.verified){try{await role();}catch(e){show(e.message);}sync();}
+    if(user.verified)sync();
   }
   async function verifyMail(){
     await refresh();if(!active)throw Error("Sign in first to send a verification email.");
@@ -205,13 +202,16 @@ const FerryAccount=(()=>{
       }
       if(!closed)throw Error("Couldn’t close sync. Please retry.");
     }
+    if(stamp!==epoch)throw Error("The reauthentication session ended.");
+    await events.removeMembership(r.idToken);
+    if(stamp!==epoch)throw Error("The reauthentication session ended.");
     await auth("delete",{idToken:r.idToken});
     const key=storeId;await storage;if(key)await FerryData.write("session",[[key,null]]);
     await signOut();
   }
   async function boot(){
     if(!configured)return;
-    try{await refresh(true);if(user?.verified){await role().catch(()=>{});await sync();}}
+    try{await refresh(true);if(user?.verified)await sync();}
     catch(e){if(["TOKEN_EXPIRED","INVALID_REFRESH_TOKEN","USER_NOT_FOUND","USER_DISABLED"].includes(e.code))await signOut().catch(()=>{});else show(e.message);}
   }
   let lastForeground=0;
@@ -219,7 +219,7 @@ const FerryAccount=(()=>{
     if(document.hidden||!configured||clock()-lastForeground<60000)return;
     lastForeground=clock();if(user?.verified)await sync();else if(!user)await boot();
   }
-  return {configured,profile,aiSession,status:()=>status,connect:hooks=>{events=hooks;boot();},queue,sync,enter,verifyMail,reset,signOut,removeAccount,foreground,
+  return {configured,profile,aiSession,membershipSession,status:()=>status,connect:hooks=>{events=hooks;boot();},queue,sync,enter,verifyMail,reset,signOut,removeAccount,foreground,
     async relayToken(){const stamp=epoch;if(!user?.verified)return "";await refresh();return stamp===epoch&&user?.verified?active?.token||"":"";},
-    async check(){await refresh(true);if(user?.verified){await role();await sync();}else show("Verify your email to enable sync");}};
+    async check(){await refresh(true);if(user?.verified)await sync();else show("Verify your email to enable sync");}};
 })();

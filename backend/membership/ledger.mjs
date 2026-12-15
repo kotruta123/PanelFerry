@@ -1,0 +1,290 @@
+import {digest, mismatch, Play, RequestError, unavailable, validToken} from "./play.mjs";
+
+const day = 86_400_000;
+const freeLimit = 2;
+const recheck = 15 * 60_000;
+const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const invalidCode = () => new RequestError(400, "INVALID_CODE", "This code is invalid, revoked or already used.");
+const noCode = () => new RequestError(409, "CODE_UNAVAILABLE", "Refresh your codes and check their current status.");
+
+function generateCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(25));
+  return "PF" + Array.from(bytes, n => codeAlphabet[n % 32]).join("");
+}
+
+export function addMonths(timestamp, months) {
+  const date = new Date(timestamp);
+  const originalDay = date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth() + months, 1);
+  const last = new Date(date);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  date.setUTCDate(Math.min(originalDay, last.getUTCDate()));
+  return date.getTime();
+}
+
+// One SQLite ledger makes code redemption and daily chapter reservations atomic
+// across readers, browser tabs and devices. Only the authenticated Worker can
+// address this object. Client data never supplies an account, role or time.
+export class Membership {
+  constructor(state, env) {
+    this.storage = state.storage;
+    this.sql = state.storage.sql;
+    this.play = new Play(env);
+    this.inflight = new Map();
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS chapters (day INTEGER, reader TEXT, chapter TEXT, PRIMARY KEY(day,reader,chapter));" +
+      "CREATE TABLE IF NOT EXISTS gifts (reader TEXT PRIMARY KEY, expires INTEGER NOT NULL);" +
+      "CREATE TABLE IF NOT EXISTS codes (id TEXT PRIMARY KEY, hash TEXT UNIQUE, hint TEXT, months INTEGER, created INTEGER, " +
+        "redeemed INTEGER DEFAULT 0, revoked INTEGER DEFAULT 0, request TEXT UNIQUE, usedBy TEXT);" +
+      "CREATE INDEX IF NOT EXISTS recent ON codes(created DESC);" +
+      "CREATE TABLE IF NOT EXISTS subscriptions (id TEXT PRIMARY KEY, reader TEXT, sealed TEXT, checked INTEGER, " +
+        "expires INTEGER, renewing INTEGER, recovery INTEGER, ack INTEGER);" +
+      "CREATE INDEX IF NOT EXISTS account_subscriptions ON subscriptions(reader);" +
+      "CREATE TABLE IF NOT EXISTS attempts (reader TEXT, op TEXT, window INTEGER, count INTEGER, PRIMARY KEY(reader,op));" +
+      "CREATE TABLE IF NOT EXISTS deletions (reader TEXT PRIMARY KEY, until INTEGER);"
+    );
+  }
+
+  first(query, ...values) {
+    return this.sql.exec(query, ...values).toArray()[0];
+  }
+
+  clean(now) {
+    if (this.nextCleanup > now) return;
+    this.sql.exec("DELETE FROM chapters WHERE day < ?", Math.floor(now / day) - 1);
+    this.sql.exec("DELETE FROM attempts WHERE window < ?", Math.floor(now / 600_000) - 1);
+    this.sql.exec("DELETE FROM gifts WHERE expires <= ?", now);
+    this.sql.exec("DELETE FROM deletions WHERE until <= ?", now);
+    this.sql.exec("DELETE FROM subscriptions WHERE MAX(checked,expires) < ?", now - 60 * day);
+    this.nextCleanup = now + 3_600_000;
+  }
+
+  checkOpen(reader) {
+    if (this.first("SELECT 1 FROM deletions WHERE reader=? AND until>?", reader, Date.now())) {
+      throw new RequestError(401, "SIGN_IN", "This account was closed.");
+    }
+  }
+
+  erase(reader, now) {
+    for (const table of ["chapters", "gifts", "attempts", "subscriptions"]) {
+      this.sql.exec("DELETE FROM " + table + " WHERE reader=?", reader);
+    }
+    this.sql.exec("UPDATE codes SET usedBy=NULL WHERE usedBy=?", reader);
+    // Firebase ID tokens can remain valid until the end of their current hour.
+    this.sql.exec("INSERT OR REPLACE INTO deletions VALUES (?,?)", reader, now + 3_600_000);
+    return {deleted:true};
+  }
+
+  throttle(reader, op) {
+    const window = Math.floor(Date.now() / 600_000);
+    const previous = this.first("SELECT count FROM attempts WHERE reader=? AND op=? AND window=?", reader, op, window);
+    const count = (previous?.count || 0) + 1;
+    if (count > 20) throw new RequestError(429, "LIMIT", "Please wait before trying again.");
+    this.sql.exec("INSERT OR REPLACE INTO attempts VALUES (?,?,?,?)", reader, op, window, count);
+  }
+
+  plan(reader, admin, verified, now) {
+    const gift = this.first("SELECT expires FROM gifts WHERE reader=? AND expires>?", reader, now);
+    const subscription = this.first("SELECT * FROM subscriptions WHERE reader=? AND expires>? AND ack=1 ORDER BY expires DESC LIMIT 1", reader, now);
+    const source = admin ? "admin" : !verified ? "free" : subscription ? "google" : gift ? "gift" : "free";
+    const plus = source !== "free";
+    return {
+      accountId:reader, admin, plus, source,
+      expiresAt:plus && !admin ? Math.max(subscription?.expires || 0, gift?.expires || 0) : 0,
+      renewing:verified && !!subscription?.renewing,
+      billingReady:this.play.ready
+    };
+  }
+
+  daily(reader, plus, now, action) {
+    const today = Math.floor(now / day);
+    const count = () => this.first("SELECT COUNT(*) AS used FROM chapters WHERE day=? AND reader=?", today, reader).used;
+    const quota = {limit:freeLimit, resetsAt:(today + 1) * day};
+    let used = count();
+    if (action.op === "claim" || action.op === "check") {
+      const firstDay = action.op === "check" && now % day < 2 * 3_600_000 ? today - 1 : today;
+      const claimed = this.first("SELECT 1 FROM chapters WHERE reader=? AND chapter=? AND day>=?", reader, action.chapter, firstDay);
+      if (action.op === "claim" && !claimed && (plus || used < freeLimit)) {
+        this.sql.exec("INSERT INTO chapters VALUES (?,?,?)", today, reader, action.chapter);
+        used++;
+        quota.allowed = true;
+      } else {
+        quota.allowed = !!claimed || plus;
+      }
+    }
+    quota.remaining = Math.max(0, freeLimit - used);
+    return quota;
+  }
+
+  report(now) {
+    const today = this.first("SELECT COUNT(*) AS chaptersToday, COUNT(DISTINCT reader) AS readersToday FROM chapters WHERE day=?",
+      Math.floor(now / day));
+    return {
+      stats:{
+        ...today,
+        activeSubscriptions:this.first("SELECT COUNT(DISTINCT reader) AS n FROM subscriptions WHERE expires>? AND ack=1", now).n,
+        activeGifts:this.first("SELECT COUNT(*) AS n FROM gifts WHERE expires>?", now).n,
+        availableCodes:this.first("SELECT COUNT(*) AS n FROM codes WHERE redeemed=0 AND revoked=0").n,
+        redeemedCodes:this.first("SELECT COUNT(*) AS n FROM codes WHERE redeemed>0").n
+      },
+      codes:this.sql.exec("SELECT id,hint,months,created AS createdAt,redeemed AS redeemedAt,revoked AS revokedAt FROM codes " +
+        "ORDER BY (redeemed=0 AND revoked=0) DESC, created DESC, rowid DESC LIMIT 100").toArray()
+    };
+  }
+
+  create(action, now) {
+    if (action.requestId && this.first("SELECT id FROM codes WHERE request=?", action.requestId)) throw noCode();
+    const id = action.hash.slice(0,24);
+    this.sql.exec("INSERT INTO codes(id,hash,hint,months,created,request) VALUES (?,?,?,?,?,?)",
+      id, action.hash, action.raw.slice(-5), action.months, now, action.requestId || null);
+    return {code:"PF-" + action.raw.slice(2).match(/.{5}/g).join("-")};
+  }
+
+  redeem(reader, action, now) {
+    const code = this.first("SELECT * FROM codes WHERE hash=?", action.hash);
+    if (!code || code.revoked) throw invalidCode();
+    if (code.redeemed) {
+      if (code.usedBy === reader) return;
+      throw invalidCode();
+    }
+    const sub = this.first("SELECT MAX(expires) AS paid, MAX(renewing) AS renewing, MAX(recovery) AS recovery FROM subscriptions WHERE reader=?", reader);
+    if ((sub.renewing && sub.paid > now) || sub.recovery) {
+      throw new RequestError(409, "PLAY_RENEWING", "Manage your renewing Google Play subscription before using a code.");
+    }
+    const gift = this.first("SELECT expires FROM gifts WHERE reader=?", reader);
+    const until = addMonths(Math.max(now, sub.paid || 0, gift?.expires || 0), code.months);
+    this.sql.exec("UPDATE codes SET redeemed=?,usedBy=? WHERE id=?", now, reader, code.id);
+    this.sql.exec("INSERT OR REPLACE INTO gifts VALUES (?,?)", reader, until);
+  }
+
+  // Only share an in-flight lookup with the same account. Verify ownership
+  // before persisting a purchase or requesting acknowledgement from Google.
+  async reconcile(token, reader) {
+    const id = await digest(token);
+    const key = id + "/" + (reader || "push");
+    let lookup = this.inflight.get(key);
+    if (!lookup) {
+      lookup = this.applyPurchase(id, token, reader);
+      this.inflight.set(key, lookup);
+      lookup.finally(() => this.inflight.delete(key)).catch(() => {});
+    }
+    let result;
+    try {
+      result = await lookup;
+    } catch (error) {
+      if (error instanceof RequestError) throw error;
+      throw unavailable();
+    }
+    return result;
+  }
+
+  async applyPurchase(id, token, requester) {
+    const previous = this.first("SELECT reader,sealed FROM subscriptions WHERE id=?", id);
+    if (previous && requester && previous.reader !== requester) throw mismatch();
+    if (previous && !previous.sealed) return null; // A replacement token retired this purchase.
+    const purchase = await this.play.lookup(token);
+    if (!purchase) {
+      if (previous) this.sql.exec("DELETE FROM subscriptions WHERE id=?", id);
+      return null;
+    }
+    if (requester && requester !== purchase.reader) throw mismatch();
+    if (previous && previous.reader !== purchase.reader) throw mismatch();
+    const {reader, active, recoverable, pending, renewing, expiresAt, linked, needsAck} = purchase;
+    if (pending) return purchase;
+    const retired = active && validToken(linked) ? await digest(linked) : "";
+    // A delayed push must never recreate an account after deletion. The app
+    // verifies new purchases on checkout or restore. Pushes update known
+    // receipts, including purchases that replace an existing subscription.
+    if (!requester && !previous && !(retired && this.first(
+      "SELECT 1 FROM subscriptions WHERE id=? AND reader=? AND sealed IS NOT NULL", retired, reader))) return null;
+    const sealed = active || recoverable ? await this.play.seal(reader, token) : null;
+    this.storage.transactionSync(() => {
+      this.checkOpen(reader);
+      if (this.first("SELECT 1 FROM subscriptions WHERE id=? AND sealed IS NULL", id)) throw mismatch();
+      if (retired && retired !== id) {
+        this.sql.exec("INSERT OR REPLACE INTO subscriptions VALUES (?,?,NULL,?,0,0,0,0)", retired, reader, Date.now());
+      }
+      if (!sealed) {
+        this.sql.exec("DELETE FROM subscriptions WHERE id=?", id);
+        return;
+      }
+      this.sql.exec("INSERT OR REPLACE INTO subscriptions VALUES (?,?,?,?,?,?,?,?)",
+        id, reader, sealed, Date.now(), expiresAt, Number(renewing), Number(recoverable), Number(!needsAck));
+    });
+    if (needsAck) {
+      // Persist the verified receipt first. If acknowledgement fails, restore
+      // or the next status request retries before granting access.
+      await this.play.acknowledge(token, purchase);
+      this.sql.exec("UPDATE subscriptions SET ack=1 WHERE id=? AND sealed IS NOT NULL", id);
+    }
+    return purchase;
+  }
+
+  async refresh(reader, now) {
+    const rows = this.sql.exec("SELECT * FROM subscriptions WHERE reader=? AND sealed IS NOT NULL", reader).toArray();
+    for (const row of rows) {
+      if (row.ack && row.expires > now && row.checked + recheck > now) continue;
+      if (row.recovery && row.checked + recheck > now) continue;
+      try {
+        await this.reconcile(await this.play.open(reader, row.sealed), reader);
+      } catch {
+        // Never show a paywall or request another purchase when access is unknown.
+        throw unavailable();
+      }
+    }
+  }
+
+  async execute(auth, action) {
+    this.clean(Date.now());
+    if (action.op === "notification") {
+      await this.reconcile(action.token);
+      return {ok:true};
+    }
+    const {reader, admin, verified} = auth;
+    if (action.op === "delete") return this.storage.transactionSync(() => this.erase(reader, Date.now()));
+    this.checkOpen(reader);
+    if (["admin","create","revoke"].includes(action.op) && !admin) {
+      throw new RequestError(403, "FORBIDDEN", "Administrator access required.");
+    }
+    if (action.op === "create") {
+      action.raw = generateCode();
+      action.hash = await digest(action.raw);
+    } else if (action.op === "redeem") {
+      this.throttle(reader, "redeem");
+      action.hash = await digest(action.code.toUpperCase().replace(/[\s-]/g, ""));
+    } else if (action.op === "verify") {
+      this.throttle(reader, "verify");
+      const purchase = await this.reconcile(action.token, reader);
+      if (purchase?.pending) throw new RequestError(409, "PURCHASE_PENDING", "Your purchase is pending.");
+      if (!purchase?.active) throw new RequestError(409, "PURCHASE_INACTIVE", "This subscription is inactive.");
+    }
+    if (!admin && verified) await this.refresh(reader, Date.now());
+    return this.storage.transactionSync(() => {
+      this.checkOpen(reader);
+      const now = Date.now();
+      let extra;
+      if (action.op === "create") extra = this.create(action, now);
+      if (action.op === "revoke") {
+        const revoked = this.sql.exec("UPDATE codes SET revoked=? WHERE id=? AND redeemed=0 AND revoked=0 RETURNING id", now, action.id);
+        if (!revoked.toArray().length) throw noCode();
+      }
+      if (action.op === "redeem") this.redeem(reader, action, now);
+      const plan = this.plan(reader, admin, verified, now);
+      const quota = this.daily(reader, plan.plus, now, action);
+      const report = ["admin","create","revoke"].includes(action.op) ? this.report(now) : null;
+      return {...plan, ...quota, ...report, ...extra};
+    });
+  }
+
+  async fetch(request) {
+    try {
+      const {auth, action} = await request.json();
+      return Response.json(await this.execute(auth, action));
+    } catch (error) {
+      if (error instanceof RequestError) {
+        return Response.json({code:error.code, error:error.message}, {status:error.status});
+      }
+      return Response.json({code:"UNAVAILABLE", error:"Membership is temporarily unavailable."}, {status:503});
+    }
+  }
+}

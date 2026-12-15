@@ -1,4 +1,27 @@
 plugins { id 'com.android.application' }
+
+def playSigners = System.getenv('PANELFERRY_PLAY_SIGNER_SHA256')?.trim() ?: ''
+if (playSigners) {
+    playSigners = playSigners.split(',', -1).collect { fingerprint ->
+        def hex = fingerprint.trim().replace(':', '')
+        if (!(hex ==~ /[0-9a-fA-F]{64}/)) {
+            throw new GradleException('PANELFERRY_PLAY_SIGNER_SHA256 requires comma-separated SHA-256 certificate fingerprints.')
+        }
+        return hex
+    }.join(',')
+}
+
+def demoApp = 'ca-app-pub-3940256099942544~3347511713'
+def adsApp = System.getenv('PANELFERRY_ADMOB_APP_ID')?.trim() ?: ''
+def adsBanner = System.getenv('PANELFERRY_ADMOB_BANNER_ID')?.trim() ?: ''
+if (adsApp || adsBanner) {
+    if (!(adsApp ==~ /ca-app-pub-[0-9]{16}~[0-9]{10}/) ||
+        !(adsBanner ==~ /ca-app-pub-[0-9]{16}\/[0-9]{10}/) ||
+        adsApp.take(27) != adsBanner.take(27) || adsApp.startsWith('ca-app-pub-3940256099942544')) {
+        throw new GradleException('Supply a production AdMob application and banner ID from the same account.')
+    }
+}
+
 android {
     namespace 'studio.panelferry.reader'
     compileSdk 36
@@ -7,10 +30,28 @@ android {
         applicationId 'studio.panelferry.reader'
         minSdk 28
         targetSdk 36
-        versionCode 39
-        versionName '2.11.16'
+        versionCode 40
+        versionName '2.12.0'
         def installerAbi = providers.gradleProperty("panelFerryInstallerAbi").orNull
         if (installerAbi) ndk { abiFilters installerAbi }
+    }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        debug {
+            manifestPlaceholders = [adMobAppId: demoApp]
+            buildConfigField 'String', 'PLAY_SIGNERS', '""'
+            buildConfigField 'String', 'ADS_APP_ID', '"' + demoApp + '"'
+            buildConfigField 'String', 'ADS_BANNER_ID', '"ca-app-pub-3940256099942544/9214589741"'
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            manifestPlaceholders = [adMobAppId: adsApp]
+            buildConfigField 'String', 'PLAY_SIGNERS', '"' + playSigners + '"'
+            buildConfigField 'String', 'ADS_APP_ID', '"' + adsApp + '"'
+            buildConfigField 'String', 'ADS_BANNER_ID', '"' + adsBanner + '"'
+        }
     }
     def uploadPath = System.getenv('PANELFERRY_KEYSTORE')
     if (uploadPath) {
@@ -30,6 +71,9 @@ android {
 }
 
 dependencies {
+    implementation 'com.android.billingclient:billing:9.2.1'
+    implementation 'com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0'
+    implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
     implementation 'com.google.mlkit:text-recognition:16.0.1'
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
     implementation 'com.google.mlkit:text-recognition-japanese:16.0.1'

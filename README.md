@@ -1,8 +1,8 @@
-# Panel Ferry 2.11.16
+# Panel Ferry 2.12.0
 
 Panel Ferry reads translated websites, manga and webtoons from supported publisher links and opens local images or ZIP/CBZ comics.
 
-Panel Ferry is free to use, with no subscriptions, advertising, in-app purchases or paid translation accounts. Firebase and Cloudflare features use provider-controlled free plans and quotas. Guest reading and on-device translation work without a Firebase or Cloudflare account.
+Guests can read the sample and saved chapters. Sign in to translate two new chapters per UTC day. Retries and language changes on the same chapter that day count once. Panel Ferry Plus removes the chapter cap and app ads. Translation services have their own capacity limits. The Android store price is configured in Google Play. [Google Play setup and store listing](store/GOOGLE-PLAY.md)
 
 Try the [Panel Ferry web reader](https://kotruta123.github.io/PanelFerry/). It uses the same reader, account, and library sync as the mobile apps. Choose **Open Korean test chapter** to exercise browser import, OCR, ad filtering, and translation with a same-origin fixture. See the [web deployment guide](web/README.md) for supported sites and cloud configuration.
 
@@ -12,10 +12,10 @@ The source code is checked in directly using its project folder structure. Andro
 
 ## Install and use
 
-- Get the Android debug APK from the matching GitHub Actions workflow run and install it on a test device or emulator. An in-place update that retains reading history requires the existing Android signing identity. The package identifier is `studio.panelferry.reader`, version 2.11.16 (build 39).
+- Get the Android debug APK from the matching GitHub Actions workflow run and install it on a test device or emulator. An in-place update that retains reading history requires the existing Android signing identity. The package identifier is `studio.panelferry.reader`, version 2.12.0 (build 40).
 - Paste a link, choose a title in **Library**, or open **New original chapters** for recent releases from NAVER WEBTOON and Shōnen Jump+. Pick a target language. The default **Automatic** engine prepares the models it needs on first use and caches them. Android uses ML Kit for supported languages. English, Russian and Romanian are among the choices. Model availability varies with the device and language pair.
 - Android includes OCR models for common Latin, Chinese, Japanese, Korean and Devanagari scripts. The lightweight English, Spanish and Korean Tesseract models are also included as a fallback. The reader groups detected speech and filters isolated fragments before translation. Less common script models may be fetched automatically.
-- In **Translation options**, signed-in readers can select **All AI** under AI Horde. It uses a second online draft when Context AI is available. Add optional **Chapter context** to give the selected services names, relationships and narrative perspective.
+- In **Translation options**, signed-in readers can select **All AI** under AI. It uses a second online draft when Cloud AI is available. Add optional **Chapter context** to give the selected services names, relationships and narrative perspective.
 - Use **Review sections** to locate and correct missing dialogue. **Retry remaining** runs a detailed scan on affected panels. In the online modes, use **Edit dialogue → Translate this line again** to preview a correction in context.
 - **Download or share** prepares a translated PDF or a text transcript. Check the preview and review warnings before saving. **Save offline** keeps the chapter available inside the app.
 - Comics open in the shared reader on web, Android and iOS. Use **Website layout** on mobile to switch to the publisher’s view. Tap **Reader** for the chapter tools or **Show original** to switch lettering while staying in place. The **Website layout** setting controls this preference. **Retry remaining** runs just the passages that need attention.
@@ -25,19 +25,19 @@ The source code is checked in directly using its project folder structure. Andro
 
 ## Language models and optional cloud translation
 
-Automatic mode manages model downloads. Typical ML Kit language models are about 30 MB per language. After the required models are cached in the app, they work without an internet connection. System translation on iOS uses Apple’s installed or on-demand languages. Expanded offline mode prepares larger portable OPUS-MT models automatically where available.
+Automatic mode manages model downloads. Typical ML Kit language models are about 30 MB per language. On-device processing can use cached packs. Starting a new chapter requires a short online plan check. System translation on iOS uses Apple’s installed or on-demand languages. Expanded offline mode prepares larger portable OPUS-MT models automatically where available.
 
-Sign in to Panel Ferry and choose **Translation options → AI Horde** for free online translation. **Standard** uses the preferred available model. **Fast** lets the queue assign one request to the first available compatible model. In **AI team**, a second available model checks dialogue against the source, with the original draft as a fallback. Volunteer servers receive the chapter title, recognized text, nearby dialogue and earlier translations. Panel Ferry sets no daily limit on this engine. Model availability, queue times and provider rate limits vary. **Retry remaining** requests unfinished passages again. [AI Horde chat API](https://haidra-org.github.io/AI-Horde/how-to/send_chat_completions/)
+Sign in to Panel Ferry and choose **Translation options → AI** for online translation. **Standard** uses the preferred available model. **Fast** lets the queue assign one request to the first available compatible model. In **AI team**, a second available model checks dialogue against the source, with the original draft as a fallback. Volunteer servers receive the chapter title, recognized text, nearby dialogue and earlier translations. Model availability, queue times and provider rate limits vary. **Retry remaining** requests unfinished passages again. [AI Horde chat API](https://haidra-org.github.io/AI-Horde/how-to/send_chat_completions/)
 
-Choose **Context AI** for online translation with Gemma 4 through Cloudflare Workers AI. This option requires a verified Panel Ferry account. **Cloud image recognition** optionally sends crops and nearby dialogue to Gemma 4 when a local scan needs review. These Cloudflare features share a free daily allowance. **Automatic** supports on-device fallback. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+Choose **Cloud AI** for online translation with Gemma 4 through Cloudflare Workers AI. This option requires a verified Panel Ferry account. **Cloud image recognition** optionally sends crops and nearby dialogue to Gemma 4 when a local scan needs review. These Cloudflare features share a free daily allowance. **Automatic** supports on-device fallback. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 Korean artwork uses [PP-OCRv5 mobile detection and Korean recognition](https://huggingface.co/Rheechan/paddleocr-v5-korean-onnx/tree/02ece2d4bb944e9b398a04470a672fc7d5fa4acb) with ONNX Runtime Web 1.17.3. The models and runtime ship with the shared reader. Tesseract provides a second reading for Hanja and a fallback on devices without the required worker features.
 
-Read as a guest or sign in under **Settings → Account** to sync reading progress. Firebase Spark handles account and reading sync. The verified owner email unlocks owner access through the same sign-in form. Image recognition runs on the device.
+Sign in under **Settings → Account**. A verified account can sync catalog progress. **Settings → Reading plan** shows the daily allowance or Plus status. The verified administrator uses this same form to open the dashboard, view aggregate counts and issue one-time codes for 1, 3 or 6 months. [Membership setup](backend/membership/README.md)
 
 ## Build
 
-- Android uses application ID `studio.panelferry.reader`, version 2.11.16, build 39, minimum Android 9 (API 28), target API 36 and build tools 36.0.0. Use JDK 17 and Android SDK 36. Run `gradlew.bat :app:assembleDebug :app:bundleRelease` from `android` to build locally.
+- Android uses application ID `studio.panelferry.reader`, version 2.12.0, build 40, minimum Android 9 (API 28), target API 36 and build tools 36.0.0. Use JDK 17 and Android SDK 36. Run `gradlew.bat :app:assembleDebug :app:bundleRelease` from `android` to build locally.
 - Set PANELFERRY_KEYSTORE and PANELFERRY_STORE_PASSWORD to the existing private release credentials. Use :app:bundleRelease for the Play bundle and :app:assembleRelease for a universal APK. Pass -PpanelFerryInstallerAbi=arm64-v8a to build only the ARM64 installer.
 - The iOS and iPadOS 18 project is in ios/PanelFerry.xcodeproj. Build and sign it with your Apple Developer team in Xcode, then test on a phone or tablet before distribution.
 - See [store/RELEASE.md](store/RELEASE.md) and [backend/README.md](backend/README.md) for store and Firebase details.

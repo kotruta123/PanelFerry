@@ -1,0 +1,4 @@
+.wrangler/
+.dev.vars*
+*.pem
+*service-account*.json

@@ -1,6 +1,7 @@
 package studio.panelferry.reader;
 
 import android.app.Activity;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Build;
@@ -26,7 +27,8 @@ public final class ReaderActivity extends Activity {
     String ui(String english, String russian) { return russianUI ? russian : english; }
     final ReaderNotifications notifications = new ReaderNotifications(this);
     final TranslationWork translationWork = new TranslationWork(this);
-    static String HOST = "appassets.androidplatform.net";
+    static final String HOST = "appassets.androidplatform.net";
+    static final String READER_URL = "https://" + HOST + "/index.html";
     final ContextTranslation contextTranslation=new ContextTranslation(this);
     String browserAgent;
     final Handler handler = new Handler();
@@ -55,6 +57,8 @@ public final class ReaderActivity extends Activity {
     final WebsiteLayout website = new WebsiteLayout(this);
     final ComicModels comicModels = new ComicModels(this);
     final AccountBridge accounts = new AccountBridge(this);
+    final PlayBilling billing = new PlayBilling(this);
+    final ReaderAds ads = new ReaderAds(this);
     final ChapterExport chapterExport = new ChapterExport(this);
     final Assets assets = new Assets(this);
     private android.webkit.ValueCallback<android.net.Uri[]> files;
@@ -73,8 +77,28 @@ public final class ReaderActivity extends Activity {
         chapterExport.saveState(state);
         super.onSaveInstanceState(state);
     }
+    private boolean acceptedSigner() {
+        // Android verifies the installed package's signing lineage, including key rotation.
+        if (BuildConfig.PLAY_SIGNERS.isEmpty()) return true;
+        byte[] digest = new byte[32];
+        for (String fingerprint : BuildConfig.PLAY_SIGNERS.split(",")) {
+            for (int i = 0; i < digest.length; i++) {
+                digest[i] = (byte)Integer.parseInt(fingerprint.substring(i * 2, i * 2 + 2), 16);
+            }
+            if (getPackageManager().hasSigningCertificate(getPackageName(), digest, PackageManager.CERT_INPUT_SHA256))
+                return true;
+        }
+        return false;
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (!acceptedSigner()) {
+            String notice = "ru".equals(Locale.getDefault().getLanguage())
+                ? "Установите Panel Ferry из Google Play." : "Install Panel Ferry from Google Play.";
+            Toast.makeText(this, notice, Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
         int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         if (mode == Configuration.UI_MODE_NIGHT_YES) setTheme(android.R.style.Theme_Material_NoActionBar);
         chapterExport.restoreState(state);
@@ -99,7 +123,10 @@ public final class ReaderActivity extends Activity {
             }
         });
         setContentView(root);
+        root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+            ads.update());
         setReaderTheme(mode == Configuration.UI_MODE_NIGHT_YES);
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         reader = makeBrowser();
         reader.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         browserAgent=reader.getSettings().getUserAgentString();
@@ -124,11 +151,16 @@ public final class ReaderActivity extends Activity {
             publisherAds = new PublisherBlocklist(extraHosts, getAssets().open("publisher-network.txt"));
         }
         catch (IOException | JSONException e) { throw new IllegalStateException(e); }
-        reader.loadUrl("https://" + HOST + "/index.html");
+        reader.loadUrl(READER_URL);
     }
     @Override protected void onResume() {
         super.onResume();
         translationWork.resume();
+        ads.resume();
+    }
+    @Override protected void onPause() {
+        ads.pause();
+        super.onPause();
     }
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
@@ -173,6 +205,7 @@ public final class ReaderActivity extends Activity {
     }
     void setReaderImmersive(boolean enabled) {
         if (readerImmersive == enabled) return;
+        if (enabled) ads.hide();
         readerImmersive = enabled;
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController bars = getWindow().getInsetsController();
@@ -197,6 +230,7 @@ public final class ReaderActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setSafeBrowsingEnabled(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -269,6 +303,7 @@ public final class ReaderActivity extends Activity {
         reader.evaluateJavascript(js, null);
     }
     void openPublisher(String url,String id,boolean behind,boolean blockAds) {
+        if (!behind) ads.hide();
         closePublisher();
         assets.clearArtwork();
         if (!behind) website.discardRetained();
@@ -363,11 +398,7 @@ public final class ReaderActivity extends Activity {
     }
     void closePublisher() {
         WebView previous = detachPublisher();
-        if (previous != null) {
-            previous.setWebViewClient(new WebViewClient());
-            previous.stopLoading();
-            previous.destroy();
-        }
+        if (previous != null) previous.destroy();
     }
     void rendererClosed(WebView lost) {
         if(lost==browser){
@@ -391,6 +422,8 @@ public final class ReaderActivity extends Activity {
         });
     }
     @Override public void onDestroy() {
+        billing.close();
+        ads.hide();
         translationWork.close();
         assets.clearArtwork();
         website.close(null);
@@ -410,6 +443,7 @@ class PublisherSafeClient extends WebViewClient {
     final ReaderActivity activity;
     final boolean blockAds;
     PublisherSafeClient(ReaderActivity activity, boolean blockAds) { this.activity = activity; this.blockAds = blockAds; }
+    @Override public boolean onRenderProcessGone(WebView w, RenderProcessGoneDetail detail) { activity.rendererClosed(w);return true; }
     @Override public void onPageCommitVisible(WebView w, String url) {
         if (blockAds && ReaderActivity.https(url)) w.evaluateJavascript(activity.publisherCleaner, null);
     }
@@ -425,7 +459,6 @@ class PublisherSafeClient extends WebViewClient {
 
 final class Publisher extends PublisherSafeClient {
     Publisher(ReaderActivity a, boolean blockAds) { super(a, blockAds); }
-    @Override public boolean onRenderProcessGone(WebView w, RenderProcessGoneDetail detail) { activity.rendererClosed(w);return true; }
     @Override public void onPageStarted(WebView w, String u, android.graphics.Bitmap icon) { activity.generation++; }
     @Override public void onPageFinished(WebView w, String u) { if (w == activity.browser) activity.scanSoon(); }
     @Override public void onReceivedError(WebView w, WebResourceRequest req, WebResourceError err) {
@@ -480,12 +513,22 @@ final class Assets extends WebViewClient {
     @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) { return true; }
     @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {
         Uri uri = r.getUrl();
-        if (!ReaderActivity.HOST.equals(uri.getHost()) || !"https".equals(uri.getScheme())) return null;
+        // Only the bundled entry point may own a frame with access to PanelHost.
+        if (r.isForMainFrame() && !ReaderActivity.READER_URL.equals(uri.toString())) {
+            return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
+                java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+        }
+        if (!ReaderActivity.HOST.equals(uri.getAuthority()) || !"https".equals(uri.getScheme())) return null;
         String path = uri.getPath();
         try {
             if ("/media".equals(path)) return image(uri.getQueryParameter("url"), uri.getQueryParameter("page"));
             if (path == null || path.contains("..") || path.contains("\\") || !path.startsWith("/")) throw new IOException();
-            return new WebResourceResponse(mime(path), null, activity.getAssets().open(path.substring(1)));
+            // Block nested frames even when no internet connection is available.
+            java.util.Map<String, String> headers = new HashMap<>();
+            headers.put("X-Content-Type-Options", "nosniff");
+            if (r.isForMainFrame()) headers.put("Content-Security-Policy", "frame-src 'none'; frame-ancestors 'none'");
+            return new WebResourceResponse(mime(path), null, 200, "OK", headers,
+                activity.getAssets().open(path.substring(1)));
         } catch (Exception e) {
             return new WebResourceResponse("text/plain", "UTF-8", 404, "Unavailable", new java.util.HashMap<String,String>(), new ByteArrayInputStream(new byte[0]));
         }

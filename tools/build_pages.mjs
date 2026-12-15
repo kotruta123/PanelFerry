@@ -20,7 +20,8 @@ if(!configMatch)throw Error("reader/web-config.js does not contain a valid deplo
 const defaults=JSON.parse(configMatch[1]);
 const config={
   importOrigin:origin("PANELFERRY_IMPORT_ORIGIN",process.env.PANELFERRY_IMPORT_ORIGIN?.trim()||defaults.importOrigin),
-  aiOrigin:origin("PANELFERRY_AI_ORIGIN",process.env.PANELFERRY_AI_ORIGIN?.trim()||defaults.aiOrigin)
+  aiOrigin:origin("PANELFERRY_AI_ORIGIN",process.env.PANELFERRY_AI_ORIGIN?.trim()||defaults.aiOrigin),
+  membershipOrigin:origin("PANELFERRY_MEMBERSHIP_ORIGIN",process.env.PANELFERRY_MEMBERSHIP_ORIGIN?.trim()||defaults.membershipOrigin)
 };
 await fs.mkdir(destination,{recursive:true});
 await fs.cp(reader,destination,{recursive:true});

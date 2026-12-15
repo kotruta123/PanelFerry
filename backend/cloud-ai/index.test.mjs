@@ -15,10 +15,12 @@ const translated=[
 const jpeg="/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAYACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKACiiigAooooAKKKKAP/2Q==";
 const vision={from:"ko",to:"en",context:input.context,image:{mime:"image/jpeg",data:jpeg}};
 const region={text:"잘 지냈어?",translated:"Have you been well?",box:[200,100,650,500],lang:"ko",confidence:.9};
+const chapter=createHash("sha256").update("chapter-42").digest("hex");
 const request=(payload=input,headers={})=>new Request(base,{method:"POST",
-  headers:{origin,"content-type":"application/json",...headers},body:JSON.stringify(payload)});
+  headers:{origin,"content-type":"application/json","x-panel-chapter":chapter,...headers},body:JSON.stringify(payload)});
 const authenticate=async()=>"reader";
 const binding=fetch=>({idFromName:name=>name,get:()=>({fetch})});
+const access={fetch:async()=>Response.json({allowed:true})};
 
 test("Bounds request shape and sends context separately as data",()=>{
   assert.equal(validateBatch({...input,context:"x".repeat(1601)}),null);
@@ -121,7 +123,7 @@ test("Vision normalizes boxes and rejects untrustworthy result structure",()=>{
 
 test("CORS, verified accounts, and quotas precede a model call",async()=>{
   let calls=0,reservations=0,saved;
-  const env={CORS_ORIGINS:origin,
+  const env={CORS_ORIGINS:origin,READER_ACCESS:access,
     AI_QUOTA:binding(async(_,args)=>{
       reservations++;saved=JSON.parse(args.body);
       return new Response(null,{status:204});
@@ -134,6 +136,7 @@ test("CORS, verified accounts, and quotas precede a model call",async()=>{
   const options=await translateRequest(new Request(base,{method:"OPTIONS",headers:{origin}}),env);
   assert.equal(options.status,204);
   assert.equal(options.headers.get("access-control-allow-origin"),origin);
+  assert.match(options.headers.get("access-control-allow-headers"),/X-Panel-Chapter/i);
   assert.equal((await translateRequest(request(input,{origin:"https://other.example"}),env,authenticate)).status,403);
   assert.equal((await translateRequest(request(),env)).status,401);
   assert.equal((await translateRequest(request({...input,texts:[]}),env,authenticate)).status,400);
@@ -148,8 +151,62 @@ test("CORS, verified accounts, and quotas precede a model call",async()=>{
   assert.equal(calls,1);
 });
 
+test("Text and artwork require an authorized chapter before quota or model usage",async()=>{
+  const headers={authorization:"Bearer reader-fixture","x-panel-chapter":chapter};
+  const checks=[],usage=[];
+  let answer;
+  const env={
+    CORS_ORIGINS:origin,
+    READER_ACCESS:{async fetch(url,options){
+      checks.push({path:new URL(url).pathname,method:options.method,authorization:options.headers.authorization,
+        type:options.headers["content-type"],body:JSON.parse(options.body)});
+      return answer;
+    }},
+    AI_QUOTA:binding(async()=>{
+      usage.push("reserve");
+      return new Response(null,{status:204});
+    }),
+    AI:{async run(_,body){
+      const artwork=Array.isArray(body.messages[1].content);
+      usage.push(artwork?"artwork":"text");
+      return {response:artwork?{regions:[]}:{translations:translated}};
+    }}
+  };
+  for(const payload of [input,vision]){
+    const unconfigured={...env,READER_ACCESS:undefined};
+    assert.equal((await translateRequest(request(payload,headers),unconfigured,authenticate)).status,503);
+    assert.equal((await translateRequest(request(payload,headers),unconfigured)).status,503);
+    const missing=request(payload,headers);
+    missing.headers.delete("x-panel-chapter");
+    assert.equal((await translateRequest(missing,env,authenticate)).status,403);
+    for(const key of ["",chapter.slice(1),chapter.toUpperCase(),"x".repeat(64)]){
+      const invalid=request(payload,{...headers,"x-panel-chapter":key});
+      assert.equal((await translateRequest(invalid,env,authenticate)).status,403);
+    }
+    assert.equal((await translateRequest(request(payload,headers),env,async()=>"")).status,401);
+  }
+  assert.equal(checks.length,0);
+  for(const payload of [input,vision]){
+    for(const [allowed,status,expected] of [[false,200,403],["true",200,403],[true,503,503]]){
+      answer=Response.json({allowed},{status});
+      assert.equal((await translateRequest(request(payload,headers),env,authenticate)).status,expected);
+    }
+  }
+  assert.deepEqual(usage,[]);
+  for(const payload of [input,vision]){
+    answer=Response.json({allowed:true});
+    assert.equal((await translateRequest(request(payload,headers),env,authenticate)).status,200);
+  }
+  assert.deepEqual(usage,["reserve","text","reserve","artwork"]);
+  assert.equal(checks.length,8);
+  for(const check of checks){
+    assert.deepEqual(check,{path:"/v1/membership",method:"POST",authorization:headers.authorization,
+      type:"application/json",body:{op:"check",chapter}});
+  }
+});
+
 test("Only callers requesting partial results receive nulls for missing translations",async()=>{
-  const env={CORS_ORIGINS:origin,AI_QUOTA:binding(async()=>new Response(null,{status:204})),
+  const env={CORS_ORIGINS:origin,READER_ACCESS:access,AI_QUOTA:binding(async()=>new Response(null,{status:204})),
     AI:{run:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify({translations:[translated[0]]})}}]})}};
   assert.equal((await translateRequest(request(),env,authenticate)).status,422);
   const result=await translateRequest(request({...input,partial:true}),env,authenticate);
@@ -158,7 +215,7 @@ test("Only callers requesting partial results receive nulls for missing translat
 });
 
 test("Distinguishes structured output errors and temporary capacity from exhausted daily usage",async()=>{
-  const env={CORS_ORIGINS:origin,AI_QUOTA:binding(async()=>new Response(null,{status:204})),AI:{}};
+  const env={CORS_ORIGINS:origin,READER_ACCESS:access,AI_QUOTA:binding(async()=>new Response(null,{status:204})),AI:{}};
   for(const [message,status] of [["JSON Mode couldn't be met",422],["Capacity temporarily exceeded",503],["Daily neurons exceeded",429]]){
     env.AI.run=async()=>{throw Error(message);};
     assert.equal((await translateRequest(request(input),env,authenticate)).status,status);
@@ -167,7 +224,7 @@ test("Distinguishes structured output errors and temporary capacity from exhaust
 
 test("Vision reports empty or invalid output and shares the existing authorization and allowance",async()=>{
   let requests=0;
-  const env={CORS_ORIGINS:origin,
+  const env={CORS_ORIGINS:origin,READER_ACCESS:access,
     AI_QUOTA:binding(async(_,options)=>{
       assert.deepEqual(JSON.parse(options.body),{reader:"reader",neurons:estimateNeurons(requestForModel(validateBatch(vision)))});
       requests++;
@@ -227,7 +284,7 @@ test("Only a signed verified Firebase reader can consume shared requests",async 
     assert.equal(new URL(url).hostname,"www.googleapis.com");
     return Response.json({keys:[jwk]});
   });
-  const env={FIREBASE_PROJECT:project,CORS_ORIGINS:origin,AI:{run:async()=>({response:{translations:translated}})},
+  const env={FIREBASE_PROJECT:project,CORS_ORIGINS:origin,READER_ACCESS:access,AI:{run:async()=>({response:{translations:translated}})},
     AI_QUOTA:binding(async(_,options)=>{
       const usage=JSON.parse(options.body);
       assert.deepEqual(usage,{reader:createHash("sha256").update("reader-fixture").digest("hex"),

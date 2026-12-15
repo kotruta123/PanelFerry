@@ -1,8 +1,10 @@
 # Store submission
 
-Panel Ferry 2.11.16 (build 39) is a free testing build. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.12.0 (build 40) is a synchronized test release. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
+
+Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare billing, ad consent, signing and store materials.
 
 1. Open the existing app record for `studio.panelferry.reader`, or create one if the app has never been enrolled. Configure Play App Signing and upload an AAB signed with the authorized upload key to the internal testing track. Keep the private PKCS12 upload key for later releases.
 2. Verify an APK update over 2.4, a Play test install from the AAB, an English webpage translated to Russian, actual Korean and Japanese illustrated chapters, and interrupted translation. Check storage and battery behavior on a lower-end phone. Verify a live Firebase account, sync on a second phone, and in-app account removal.
@@ -25,6 +27,14 @@ Panel Ferry 2.11.16 (build 39) is a free testing build. GitHub Actions prepares 
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.12.0 release notes
+
+- Try the first-run guide, adjust appearance and translation language, and reopen the guide from Settings.
+- Check daily chapter usage, reuse same-day reservations across devices and apply a complimentary Plus code on web or Android.
+- Manage Plus through Google Play when configured. Test APKs use demonstration ad units. The reader and dialogs stay clear of app banners.
+- Protect chapter claims, account roles, subscription checks and code issuance on the membership service. The cloud relay requires the new reader's chapter header.
+- Android now shrinks release resources and code, restricts backups and supports a production signing certificate allowlist.
 
 ## 2.11.16 release notes
 

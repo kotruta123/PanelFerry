@@ -3,7 +3,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 const source=fs.readFileSync(new URL("../reader/account.js",import.meta.url),"utf8");
 const memory=new Map();
-let saved,closed=false,updates=0,conflict=true,deleted=false,roles=0,verification=0,headers=[];
+let saved,closed=false,updates=0,conflict=true,removed=false,deleted=false,roles=0,verification=0,headers=[];
 function host(kind,req){
   assert.equal(kind,"account");
   if(req.op==="read")return {token:saved};
@@ -16,7 +16,7 @@ function host(kind,req){
   if(url.pathname.endsWith(":signInWithPassword"))return ok({localId:"reader-a",email:"fixture@example.invalid",idToken:"jwt",refreshToken:"refresh",expiresIn:3600});
   if(url.pathname.endsWith(":lookup"))return ok({users:[{localId:"reader-a",email:"fixture@example.invalid",emailVerified:true}]});
   if(url.pathname.endsWith(":sendOobCode")){verification++;return ok({});}
-  if(url.pathname.endsWith(":delete")){assert.ok(closed);deleted=true;return ok({});}
+  if(url.pathname.endsWith(":delete")){assert.ok(closed&&removed);deleted=true;return ok({});}
   if(url.pathname.includes("readerOwners/")){roles++;return ok({fields:{enabled:{booleanValue:true}}});}
   if(url.pathname.endsWith(":commit")){
     assert.equal(body.writes.length,1);
@@ -33,13 +33,13 @@ const env=vm.createContext({URL,URLSearchParams,Date,TextEncoder,AbortController
  FerryData:{read:async(_,keys)=>keys.map(k=>memory.get(k)),write:async(_,rows)=>rows.forEach(([k,v])=>v==null?memory.delete(k):memory.set(k,JSON.parse(JSON.stringify(v))))}});
 const account=vm.runInContext(source+"\nFerryAccount",env);
 let rendered=[];
-account.connect({collect:()=>[["prefs",{target:"en",theme:"paper"}]],apply:entries=>rendered=entries,changed:()=>{}});
+account.connect({removeMembership:token=>{assert.equal(token,"jwt");removed=true;},collect:()=>[["prefs",{target:"en",theme:"paper"}]],apply:entries=>rendered=entries,changed:()=>{}});
 await assert.rejects(account.aiSession(),/Sign in/);
 await account.enter("fixture@example.invalid","test fixture");
 const lifetime=await account.aiSession();
 assert.equal(lifetime.aborted,false);
 await account.sync();
-assert.equal(roles,1);assert.equal(account.profile().owner,true);
+assert.equal(roles,0);assert.equal(account.profile().owner,undefined);
 assert.ok(rendered.some(([key,val])=>key.startsWith("follow:")&&val));
 account.queue("prefs",{target:"ru"});await account.sync();
 assert.equal(JSON.parse(memory.get("remote").fields.data.stringValue).prefs[1].target,"ru");
@@ -49,4 +49,4 @@ await account.removeAccount("test fixture");assert.ok(deleted);assert.equal(acco
 assert.equal(lifetime.aborted,true);
 await assert.rejects(account.aiSession(),/Sign in/);
 assert.equal(memory.get("remote").fields.data.stringValue,"");
-console.log("Firebase REST plumbing, owner lookup, conflicting writes, merge, token clearing and account removal passed with a deterministic service fixture.");
+console.log("Firebase REST plumbing, membership removal, conflicting writes, merge, token clearing and account removal passed with a deterministic service fixture.");

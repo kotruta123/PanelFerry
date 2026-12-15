@@ -329,7 +329,7 @@ const FerryFlow=(()=>{
           changed(i);
         };
         const result=await FerryCloudAI.recover(blob,{from:FerryLanguage.base(scanOptions.artLanguage||item.hint),to:target,
-          context,regions:item.regions||[],trim:item.promotionTop||0},controller.signal,showTile);
+          context,chapterKey:options.chapterKey,regions:item.regions||[],trim:item.promotionTop||0},controller.signal,showTile);
         if(!valid(stamp))return;
         if(result.error){
           visionIssue||=result.error;
@@ -494,7 +494,10 @@ const FerryFlow=(()=>{
       FerryDevice.cancel();flush();events.status?.();
     }
     function select(to,source,settings){
-      if(target&&(to!==target||source!==override||JSON.stringify(settings)!==JSON.stringify(options))){
+      // Attaching a reservation to an older draft must preserve its completed panels.
+      const {chapterKey,...previous}=options;
+      const {chapterKey:nextKey,...next}=settings;
+      if(target&&(to!==target||source!==override||JSON.stringify(next)!==JSON.stringify(previous))){
         pause();
         for(const [i,it] of doc.items.entries()){
           delete it.outputTarget;delete it.translated;delete it.translationIssue;delete it.translationProvider;delete it.aiIssue;

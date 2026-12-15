@@ -5,12 +5,16 @@ workers_dev = true
 
 [vars]
 FIREBASE_PROJECT = "panel-ferry"
-CORS_ORIGINS = "https://kotruta123.github.io,https://appassets.androidplatform.net,null"
+CORS_ORIGINS = "https://kotruta123.github.io,https://appassets.androidplatform.net,panelferry://app,null"
 DAILY_READER_REQUESTS = "120"
 DAILY_GLOBAL_REQUESTS = "300"
 
 [ai]
 binding = "AI"
+
+[[services]]
+binding = "READER_ACCESS"
+service = "panelferry-membership"
 
 [[durable_objects.bindings]]
 name = "AI_QUOTA"

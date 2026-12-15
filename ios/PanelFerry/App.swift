@@ -563,6 +563,20 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         }
         if kind=="stopPreload",backgroundSource,e["token"] as? String == token{closeSource();return}
         guard let id=e["id"] as? String else{return}
+        if kind=="digest" {
+            guard let base64=e["base64"] as? String,base64.utf8.count<=23_000_000 else {
+                emit("panelDeviceReply",["id":id])
+                return
+            }
+            Task {
+                let digest=await Task.detached(priority:.utility) {
+                    guard let data=Data(base64Encoded:base64) else{return ""}
+                    return SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
+                }.value
+                emit("panelDeviceReply",["id":id,"digest":digest])
+            }
+            return
+        }
         if kind=="exportChapter" {exportChapter(e,id);return}
         if kind=="notifications" {Task {await notifications(e,id)};return}
         if kind=="immersive",let enabled=e["enabled"] as? Bool {

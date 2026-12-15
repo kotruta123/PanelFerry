@@ -804,7 +804,7 @@ const FerryHorde=(()=>{
     let grace;
     try{
       const {from,to,context="",dialogue,texts}=batch;
-      const reply=FerryCloudAI.translate({from,to,texts,dialogue:!!dialogue,context:context.slice(-1600)},cloud.signal)
+      const reply=FerryCloudAI.translate({from,to,texts,chapterKey:batch.chapterKey,dialogue:!!dialogue,context:context.slice(-1600)},cloud.signal)
         .then(r=>{
           if(!Array.isArray(r.texts)||r.texts.length!==texts.length)return;
           if(r.texts.every((line,i)=>line&&FerryDevice.usableDialogue(line,texts[i],from,to))){

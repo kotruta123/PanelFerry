@@ -467,6 +467,73 @@ input::placeholder {
   display:none;
 }
 
+.quick-guide {
+  display:grid;
+  grid-template-areas:"title language theme done" "copy language theme done";
+  grid-template-columns:minmax(0,1fr) 175px 150px auto;
+  align-items:center;
+  gap:6px 20px;
+  margin-top:16px;
+  padding:20px 24px;
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:16px;
+}
+
+.quick-guide h2 {
+  grid-area:title;
+  display:flex;
+  align-items:center;
+  gap:9px;
+  font-size:1.15rem;
+}
+
+.quick-guide .ic {
+  color:var(--accent);
+}
+
+.quick-guide p {
+  grid-area:copy;
+  color:var(--muted);
+  font-size:14px;
+  max-width:58ch;
+}
+
+.quick-guide p button {
+  padding:0;
+  color:var(--accent);
+  text-decoration:underline;
+  text-underline-offset:2px;
+  font-weight:650;
+}
+
+.quick-guide label {
+  grid-area:language;
+  font-size:13px;
+  font-weight:650;
+  min-width:0;
+  align-self:end;
+}
+
+.quick-guide label+label {
+  grid-area:theme;
+}
+
+.quick-guide select {
+  display:block;
+  width:100%;
+  margin-top:5px;
+  font-size:16px;
+  font-weight:500;
+}
+
+.quick-guide .btn {
+  grid-area:done;
+  align-self:end;
+  justify-self:end;
+  min-height:46px;
+}
+
 .section {
   margin-top:32px;
 }
@@ -890,22 +957,164 @@ progress::-webkit-progress-value {
   font-size:14px;
 }
 
+.single.preferences {
+  max-width:1120px;
+}
+
+.preferences>.spread {
+  margin-bottom:22px;
+  flex-wrap:wrap;
+}
+
+.settings-layout {
+  display:grid;
+  grid-template-columns:350px minmax(0,1fr);
+  align-items:start;
+  gap:22px;
+}
+
+.settings-profile,.settings-preferences {
+  display:grid;
+  min-width:0;
+  gap:14px;
+}
+
 .settings-group {
-  margin:16px 0;
+  min-width:0;
+  --inset:22px;
   background:var(--panel);
   border:1px solid var(--line);
   border-radius:16px;
-  padding:18px 22px;
+  padding:18px var(--inset);
 }
 
 .settings-group h2 {
+  display:flex;
+  align-items:center;
+  gap:12px;
   font-size:1.12rem;
   letter-spacing:-.015em;
   margin-bottom:12px;
 }
 
-.settings-group>.small+.btn {
+.settings-group h2 .ic {
+  width:34px;
+  height:34px;
+  padding:7px;
+  border-radius:10px;
+  background:var(--tint);
+  color:var(--accent);
+}
+
+details.settings-group {
+  padding:0;
+}
+
+.settings-group summary {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  list-style:none;
+  cursor:pointer;
+  padding:15px var(--inset);
+  border-radius:inherit;
+}
+
+.settings-group summary::-webkit-details-marker {
+  display:none;
+}
+
+.settings-group summary h2 {
+  margin:0;
+}
+
+.settings-group summary::after {
+  content:"";
+  flex:none;
+  width:8px;
+  height:8px;
+  margin-right:4px;
+  border:solid var(--muted);
+  border-width:0 2px 2px 0;
+  transform:rotate(45deg);
+}
+
+.settings-group[open] summary::after {
+  transform:rotate(225deg);
+}
+
+.settings-group summary:hover h2 {
+  color:var(--accent);
+}
+
+.settings-body {
+  margin-inline:var(--inset);
+  border-top:1px solid var(--line);
+  padding-bottom:18px;
+}
+
+.settings-body>.small,.settings-body>.btn,#packs>.small {
   margin-top:12px;
+}
+
+#account .pref {
+  padding:0;
+}
+
+#account .actions {
+  gap:8px;
+}
+
+#account .actions .btn {
+  padding-inline:12px;
+}
+
+.settings-body .tabs {
+  background:var(--bg);
+}
+
+.settings-body .tabs button[aria-pressed=true] {
+  background:var(--panel);
+  color:var(--accent);
+  font-weight:700;
+  box-shadow:0 0 0 1px var(--accent);
+}
+
+#readingPreferences [data-pref=theme]::before {
+  display:inline-block;
+  content:"";
+  width:12px;
+  height:12px;
+  border-radius:50%;
+  margin-inline-end:6px;
+  vertical-align:-2px;
+  background:linear-gradient(90deg,#fff 50%,#1b1e25 50%);
+  border:1px solid #9299a8;
+}
+
+#readingPreferences [data-val=paper]::before {
+  background:#fff;
+}
+
+#readingPreferences [data-val=night]::before {
+  background:#1b1e25;
+}
+
+#about .linkbtn {
+  width:100%;
+  gap:12px;
+  min-height:48px;
+  text-align:left;
+  color:var(--ink);
+}
+
+#about .linkbtn .ic {
+  color:var(--accent);
+}
+
+#about .linkbtn+.linkbtn {
+  border-top:1px solid var(--line);
 }
 
 .pref {
@@ -1111,6 +1320,24 @@ progress::-webkit-progress-value {
 }
 
 @media(max-width:950px) {
+  .quick-guide {
+    grid-template-areas:"title done" "copy copy" "language theme";
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    gap:10px 14px;
+    padding:12px 16px 16px;
+  }
+  .quick-guide p {
+    max-width:none;
+  }
+  .quick-guide .btn {
+    min-height:44px;
+    padding-inline:12px;
+    gap:6px;
+  }
+  .settings-layout {
+    grid-template-columns:minmax(0,1fr);
+    gap:14px;
+  }
   .mast-inner,.topnav {
     gap:4px;
   }
@@ -1260,10 +1487,21 @@ progress::-webkit-progress-value {
 
 @media(max-width:560px) {
   .settings-group {
+    --inset:16px;
     padding:16px;
   }
-  .settings-group h2 {
-    margin-bottom:4px;
+  .preferences>.spread {
+    margin-bottom:16px;
+  }
+  .preferences h1 {
+    font-size:1.75rem;
+  }
+  #quickGuide {
+    padding-inline:10px;
+    gap:6px;
+  }
+  .settings-body .tabs button {
+    padding-inline:8px;
   }
   .pref {
     gap:10px;
@@ -1312,6 +1550,19 @@ progress::-webkit-progress-value {
 }
 
 @media(max-width:480px) {
+  .quick-guide {
+    grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);
+    gap:8px 10px;
+  }
+  .quick-guide h2 {
+    font-size:1rem;
+  }
+  .quick-guide h2 .ic {
+    display:none;
+  }
+  .quick-guide select {
+    padding-inline:8px;
+  }
   .compare {
     grid-template-columns:1fr;
   }
@@ -1350,6 +1601,30 @@ progress::-webkit-progress-value {
     width:100%;
     display:grid;
     grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+
+@media(max-width:355px) {
+  #readingPreferences [data-pref=theme]::before,#quickGuide .ic {
+    display:none;
+  }
+}
+
+@media(prefers-reduced-motion:no-preference) {
+  @keyframes reveal {
+    from {opacity:0;translate:0 6px;}
+  }
+  .quick-guide,.dialog,#toast:not(:empty) {
+    animation:reveal .18s ease-out;
+  }
+  .settings-group summary::after {
+    transition:transform .18s ease;
+  }
+  .btn,.nav,.tabs button,#uiLanguages button,.sample-link {
+    transition:background-color .15s,color .15s,border-color .15s,transform .15s;
+  }
+  .btn:active,.nav:active,.tabs button:active,.sample-link:active {
+    transform:scale(.97);
   }
 }
 

@@ -30,6 +30,9 @@ jobs:
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/follows.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/export.mjs
       - run: node tests/web-account.mjs
+      - run: CHROME_PATH="$(command -v google-chrome)" node tests/membership.mjs
+      - run: npm ci && npm test
+        working-directory: backend/membership
       - run: npm ci && npm test
         working-directory: backend/deepl-relay
       - run: npm ci && npm test

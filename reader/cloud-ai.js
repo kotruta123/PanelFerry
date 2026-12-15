@@ -9,7 +9,7 @@ const FerryCloudAI=(()=>{
   const configured=()=>!!origin();
   const available=()=>configured()&&FerryAccount.profile()?.verified===true;
   let quota;
-  async function request(input,signal){
+  async function request(input,signal,chapterKey){
     if(!available())return {status:401,error:"Sign in to a verified account to use Context AI."};
     if(quota?.until>Date.now())return quota.result;
     const controller=new AbortController(),abort=()=>controller.abort();
@@ -24,7 +24,7 @@ const FerryCloudAI=(()=>{
       if(!token)return {status:401,error:"Sign in again to use Context AI."};
       timer=setTimeout(()=>controller.abort(),35000);
       const response=await fetch(origin()+"/v1/translate",{method:"POST",redirect:"error",signal:controller.signal,
-        headers:{"content-type":"application/json",authorization:"Bearer "+token},
+        headers:{"content-type":"application/json",authorization:"Bearer "+token,...(chapterKey?{"X-Panel-Chapter":chapterKey}:{})},
         body:JSON.stringify(input)});
       const result=await response.json().catch(()=>null);
       if(response.ok)return {status:response.status,result};
@@ -35,8 +35,8 @@ const FerryCloudAI=(()=>{
       return {status:0,error:"Context AI could not be reached."};
     }finally{clearTimeout(timer);signal?.removeEventListener("abort",abort);session?.removeEventListener("abort",abort);}
   }
-  async function translate({from,to,texts,context,dialogue},signal){
-    const {result,...reply}=await request({from,to,texts,context,dialogue,partial:true},signal);
+  async function translate({from,to,texts,context,dialogue,chapterKey},signal){
+    const {result,...reply}=await request({from,to,texts,context,dialogue,partial:true},signal,chapterKey);
     if(reply.error)return reply;
     if(!Array.isArray(result?.texts)||result.texts.length!==texts.length||result.texts.some(value=>value!==null&&typeof value!=="string"))
       return {status:422,error:"Context AI returned an incomplete translation."};
@@ -46,8 +46,8 @@ const FerryCloudAI=(()=>{
     return Array.isArray(box)&&box.length===4&&box.every(value=>Number.isFinite(value)&&value>=0&&value<=1)&&
       box[2]>0&&box[3]>0&&box[0]+box[2]<=1.000001&&box[1]+box[3]<=1.000001;
   }
-  async function vision({from,to,context,image},signal){
-    const {result,...reply}=await request({from,to,context,image},signal);
+  async function vision({from,to,context,image},signal,chapterKey){
+    const {result,...reply}=await request({from,to,context,image},signal,chapterKey);
     if(reply.error||reply.status!==200)return reply;
     if(!Array.isArray(result?.regions)||result.regions.length>12)return {status:422,error:"Context AI returned incomplete image results."};
     return {...reply,regions:result.regions.filter(row=>validBox(row?.box)&&
@@ -87,7 +87,7 @@ const FerryCloudAI=(()=>{
       return null;
     }finally{canvas.width=canvas.height=1;}
   }
-  async function recover(blob,{from,to,context,regions,trim=0},signal,onTile){
+  async function recover(blob,{from,to,context,chapterKey,regions,trim=0},signal,onTile){
     if(!blob||signal.aborted)return {};
     const src=URL.createObjectURL(blob),img=new Image();
     let rejected,accepted=false;
@@ -100,7 +100,7 @@ const FerryCloudAI=(()=>{
         if(signal.aborted)break;
         const image=encode(img,tile);
         if(!image)continue;
-        const reply=await vision({from,to,context,image},signal);
+        const reply=await vision({from,to,context,image},signal,chapterKey);
         if(!reply.regions){
           if(reply.status!==422)return reply;
           rejected=reply;continue;

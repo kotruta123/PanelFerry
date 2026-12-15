@@ -10,7 +10,6 @@ import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -91,15 +90,12 @@ final class WebsiteLayout {
     void discardRetained() {
         WebView previous = retained;
         retained = null;
-        if (previous != null) {
-            previous.setWebViewClient(new WebViewClient());
-            previous.stopLoading();
-            previous.destroy();
-        }
+        if (previous != null) previous.destroy();
     }
 
     private boolean open(String url, String id, int ref, double position, boolean filtered) {
         if (!ReaderActivity.https(url) || id.isEmpty() || id.length() > 80) return false;
+        activity.ads.hide();
         close(null);
         token = id;
         address = url;
@@ -385,8 +381,6 @@ final class WebsiteLayout {
         activity.root.removeView(pane);
         pane.removeView(prior);
         prior.setOnTouchListener(null);
-        prior.setWebViewClient(new WebViewClient());
-        prior.stopLoading();
         prior.destroy();
         if (activity.reader != null) activity.reader.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         JSONObject event = ReaderActivity.message("closed", true);

@@ -45,6 +45,7 @@ try{
     const box=[.214,.111,.572,.142];
     window.visionTest={requests:[],fail:false,needsReview:false};
     FerryAccount.profile=()=>({verified:true,email:"reader@example.com"});
+    FerryAccess.claim=async()=> "a".repeat(64);
     FerryAccount.aiSession=async()=>new AbortController().signal;
     FerryAccount.relayToken=async()=>"fixture-token";
     FerryLanguage.analyze=async(_snapshot,_progress,_active,_device,_options,hooks)=>{
@@ -68,7 +69,7 @@ try{
       if(!String(url).startsWith(window.FERRY_WEB_CONFIG.aiOrigin+"/"))return fetchPage(url,options);
       const {image,texts,to}=JSON.parse(options.body);
       visionTest.requests.push({to,mime:image?.mime,length:image?.data?.length,texts:!!texts,
-        authorized:options.headers.authorization==="Bearer fixture-token",jpeg:image?.data?.startsWith("/9j/")});
+        authorized:options.headers.authorization==="Bearer fixture-token"&&options.headers["X-Panel-Chapter"]==="a".repeat(64),jpeg:image?.data?.startsWith("/9j/")});
       return Promise.resolve(visionTest.fail
         ?Response.json({error:"The daily Context AI allowance has been reached."},{status:429})
         :Response.json({regions:[{text:original,translated:"Hurry! They say the last boat is leaving soon!",box,lang:"ko",confidence:1}]}));
@@ -121,7 +122,7 @@ try{
   assert.equal(await evaluate('!!document.querySelector("#modal [role=dialog]")'),false);
   await click('[data-do="contextOff"]');
   await click('[data-do="cloudVisionOn"]');
-  await until('document.querySelector("#modal").textContent.includes("Cloudflare")');
+  await until('document.querySelector("#modal").textContent.includes("cloud service")');
   assert.equal(await evaluate("visionTest.requests.length"),0,"opening the consent dialog must not submit an image");
   await click('[data-do="cloudVisionConfirm"]');
   await read("already-scanned",fallback);
@@ -140,7 +141,7 @@ try{
   await click('[data-do="close"]');
   await evaluate("visionTest.fail=true");
   await read("quota",fallback);
-  await until('document.querySelector("#liveInfo small")?.textContent.includes("daily Context AI allowance")');
+  await until('document.querySelector("#liveInfo small")?.textContent.includes("daily Cloud AI allowance")');
   assert.equal(await evaluate("visionTest.requests.length"),2);
   await click('[data-do="close"]');
   await click('#liveInfo [data-do="reviewIssues"]');

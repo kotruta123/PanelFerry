@@ -1,15 +1,16 @@
 # Panel Ferry Firebase backend
 
-The production project is Panel Ferry, project ID panel-ferry. It uses Firebase Spark with email and password authentication and a Standard Cloud Firestore database in europe-west1 (Belgium). The app uses the Firebase Web client identifier for REST requests over HTTPS. Firebase has no custom server process, paid services, analytics integration, or billing account. The optional publisher import and contextual AI Workers use Cloudflare Workers Free with daily quotas. On-device OCR and translation continue offline after any needed model downloads.
+The production project is Panel Ferry, project ID panel-ferry. It uses Firebase Spark with email and password authentication and a Standard Cloud Firestore database in europe-west1 (Belgium). The app uses the Firebase Web client identifier for REST requests over HTTPS. Cloudflare Workers handle publisher import, optional online translation and reading plans. Starting a chapter translation requires an online membership check, including for on-device translation. Saved chapters remain available offline.
 
 ## Data model
 
 | Firestore path | Contents | Access |
 |---|---|---|
 | readerSync/{uid} | One versioned document for reading preferences, public catalog follows, and chapter progress and bookmarks. The data field holds bounded JSON. | A verified user can get and update their own document. No collection listing. |
-| readerOwners/{email} | Boolean enabled field for one owner email. | The matching verified email can get this document. Only a project operator can write it in the console. |
 
-Application accounts use Firebase email verification. There are no client-issued owner grants. Cloud deletion requires a recent password sign-in. It replaces synced content with an empty closed marker before removing the Auth account. The marker keeps older sessions from recreating the deleted record. The marker contains no profile fields, history or translated content. An operator can manage any administrative entitlement through the Firebase console.
+Application accounts use Firebase email verification. Administrators sign in through the same form as readers. The membership Worker checks the verified email against its server-side `ADMIN_EMAIL` secret. Its Durable Object stores daily chapter reservations, complimentary codes and Google Play subscription records.
+
+Cloud deletion requires a recent password sign-in. It replaces synced content with an empty closed marker and removes membership data before removing the Auth account. The marker keeps older sessions from recreating the deleted record. The marker contains no profile fields, history or translated content.
 
 The APK keeps the refresh token encrypted with a device-bound Android Keystore key. iOS stores it in a this-device-only Keychain item. ID tokens are kept in app memory. Firebase REST requests are limited to Firebase Auth, Secure Token and Firestore service paths. They cannot redirect. The Web API key in reader/account-config.js is a public project identifier. Keep service account JSON, owner credentials and signing material private.
 
@@ -20,8 +21,8 @@ The APK keeps the refresh token encrypted with a device-bound Android Keystore k
 
       firebase deploy --only firestore:rules --project panel-ferry
 
-- For a different project, register a Web app and set the public project ID and Web API key in reader/account-config.js. Rebuild both mobile apps.
-- To add or change the owner, use a readerOwners document whose ID exactly matches the app account’s verified email. Set enabled to a Boolean true.
+- For a different project, register a Web app and set the public project ID and Web API key in reader/account-config.js. Update `FIREBASE_PROJECT` in the membership and translation Workers and rebuild both mobile apps.
+- Deploy membership before the translation Worker. Configure the owner, Google Play verification and subscription notifications using the [membership setup guide](membership/README.md).
 
 Spark has an included quota for one Firestore database. The quota includes 1 GiB of stored data, 50,000 document reads per day and 20,000 document writes per day. Check project usage in the console. When a quota is unavailable, the app keeps reading locally and retries on a later synchronization. Optional DeepL translation uses a separate API plan.
 

@@ -27,7 +27,7 @@
     if(browser&&kind==="catalog")return browser.catalog(payload);
     if(browser&&kind==="account"&&typeof FerryWebAccount!=="undefined")return FerryWebAccount.handle(payload);
     const key=id(),wait=kind==="catalog"?35000:kind==="account"?38000:kind==="ocr"?150000:kind==="compact"?210000:kind==="vision"?30000:kind==="cloud"?120000:
-      ios||kind==="notifications"&&payload.op==="request"?180000:20000;
+      ios||kind==="billing"||kind==="ads"||kind==="notifications"&&payload.op==="request"?180000:20000;
     return new Promise(resolve=>{
       let left=wait,at=Date.now();
       const timer=setInterval(()=>{const now=Date.now(),delta=now-at;at=now;
@@ -369,7 +369,7 @@
               for(const batch of cloudBatches(missing,true,true,limit)){
                 check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);
                 const request={from,to,context,dialogue:batch[0].dialogue,texts:batch.map(j=>j.text),
-                  positions:batch.map(j=>j.position),mode:hordeMode,revision,finalPass:limit===1};
+                  chapterKey:options.chapterKey,positions:batch.map(j=>j.position),mode:hordeMode,revision,finalPass:limit===1};
                 const result=await FerryHorde.translate(request,controller.signal,seconds=>
                   progress("AI Horde is busy · retrying in "+seconds+"s",done,entries.length),
                   (values,sameModel)=>{
@@ -421,7 +421,7 @@
             check();
             if(ai)progress("Translating with Context AI",done,entries.length);
             const request={from,to,context,texts:batch.map(j=>j.text)};
-            const r=ai?await FerryCloudAI.translate({...request,dialogue:batch[0].dialogue}):
+            const r=ai?await FerryCloudAI.translate({...request,chapterKey:options.chapterKey,dialogue:batch[0].dialogue}):
               shared?await FerryRelay.translate(request):await call("cloud",{op:"translate",...request});check();
             if(r.error||r.timeout||!valid(r.texts,batch.length)){
               reason=r.error||(r.timeout?providerName+" did not respond.":providerName+" returned an incomplete batch.");
