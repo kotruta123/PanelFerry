@@ -688,6 +688,7 @@ const FerryUI=(()=>{
     "Interface language": "Язык интерфейса",
     "Switch interface to English": "Переключить интерфейс на английский",
     "Switch interface to Russian": "Переключить интерфейс на русский",
+    "Reader updated · Reload": "Приложение обновлено · Перезагрузить",
     "Main navigation": "Главное меню",
     "Mobile navigation": "Мобильное меню",
     "Skip to content": "Перейти к содержимому",

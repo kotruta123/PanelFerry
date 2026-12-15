@@ -93,14 +93,19 @@ try{
     document.querySelector("main").append(status);
     const original=document.createElement("p");original.className="bodycopy";original.id="sourceText";
     original.textContent="Settings";document.querySelector("main").append(original);
+    const update=document.createElement("button");update.id="readerUpdate";
+    update.textContent="Reader updated · Reload";document.querySelector(".mast-inner").append(update);
   })()`);
   await language("ru");
   await until('document.querySelector("#localeStatus").textContent==="Обработано разделов 3 из 8"');
   assert.equal(await evaluate('document.querySelector("#sourceText").textContent'),"Settings");
+  assert.equal(await evaluate('document.querySelector("#readerUpdate").textContent'),"Приложение обновлено · Перезагрузить");
   await evaluate('document.querySelector("#localeStatus").textContent="4 of 8 sections processed"');
   await until('document.querySelector("#localeStatus").textContent==="Обработано разделов 4 из 8"');
   await language("en");
   assert.equal(await evaluate('document.querySelector("#localeStatus").textContent'),"4 of 8 sections processed");
+  assert.equal(await evaluate('document.querySelector("#readerUpdate").textContent'),"Reader updated · Reload");
+  await evaluate('document.querySelector("#readerUpdate").remove()');
   // Account-only settings need the same translations as the guest screens.
   await evaluate(`window.originalProfile=FerryAccount.profile;
     FerryAccount.profile=()=>({verified:true});`);
