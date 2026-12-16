@@ -12,6 +12,7 @@ const FerryUI=(()=>{
     "Dialogue saved. Remove a saved phrase to remember another.":"Реплика сохранена. Чтобы запомнить новую фразу, удалите одну из сохранённых.",
     "Dialogue saved. Could not remember this translation on this device.":"Реплика сохранена. Не удалось запомнить перевод на этом устройстве.",
     "Text on this page":"Текст на этой странице",
+    "Page text":"Текст",
     "Cloud chapter":"Глава из облака",
     "Cloud chapters":"Главы в облаке",
     "Restore cloud translation":"Восстановить перевод из облака",

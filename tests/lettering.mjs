@@ -1371,6 +1371,84 @@ if(chrome){
     }
     for(const {rim,residue} of cleanup.impacts)assert.equal(residue,0,"Remove all "+rim+"px outline corners.");
     console.log("Five balloon scripts preserve decoration and revalidate geometry; all three impact rims clear completely.");
+    // Display captions can span a white gutter from edge to edge. Reproduce
+    // OCR padding across the next panel and a short isolated word within
+    // the same line without depending on an installed Korean font.
+    const headline=await browser.evaluate(`(async()=>{
+      const sheet=document.createElement("canvas");sheet.width=690;sheet.height=430;
+      const ctx=sheet.getContext("2d",{willReadFrequently:true});
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,690,430);
+      ctx.fillStyle="#172645";ctx.fillRect(0,224,690,206);
+      ctx.fillStyle="#171717";
+      for(let x=17;x<672;x+=55){
+        ctx.fillRect(x,80,8,105);ctx.fillRect(x+20,80,8,105);
+        ctx.fillRect(x,103,34,8);ctx.fillRect(x,154,34,8);
+      }
+      ctx.fillRect(615,119,69,9);
+      const img=new Image();img.src=sheet.toDataURL();await img.decode();
+      const main=[6/690,57/430,684/690,174/430],part=[290/690,80/430,91/690,105/430];
+      const row={text:"여기서 기다려",translated:"Подожди",lang:"ko",paddle:true,cropped:true,
+        confidence:.95,box:main,ink:[main]};
+      const isolated={...row,text:"서",isolated:true,box:part,ink:[part]};
+      const blocked=!FerryLettering.inspect(img,isolated,[isolated]);
+      const span=[13/690,78/430,672/690,109/430];
+      const joined=FerryLettering.printedSeam(ctx,690,430,{...row,box:span,ink:[span]});
+      const layer=FerryLettering.inspect(img,row,[row]);
+      if(!layer)return {blocked,missing:true};
+      const mask=document.createElement("canvas");mask.width=layer.w;mask.height=layer.h;
+      mask.getContext("2d").putImageData(new ImageData(layer.rgba,layer.w),0,0);
+      ctx.drawImage(mask,Math.round(layer.box[0]*690),Math.round(layer.box[1]*430));
+      const pixels=ctx.getImageData(0,0,690,430).data;
+      let residual=0,artwork=0;
+      for(let y=0;y<430;y++)for(let x=0;x<690;x++){
+        const green=pixels[4*(y*690+x)+1];
+        if(y<224&&green<245)residual++;
+        if(y>=224&&green!==38)artwork++;
+      }
+      const art=document.createElement("div"),button=document.createElement("button");
+      art.className="art";art.style.width="690px";button.className="overlay";
+      button.textContent=row.translated;button.dataset.line=mask.dataset.inkLine="0";
+      art.append(img,mask,button);document.body.append(art);
+      FerryLettering.fit(button,[row]);
+      const size=parseInt(button.style.fontSize);
+      art.remove();
+      return {blocked,residual,artwork,size,cap:layer.style?.cap,joined:joined?.mask.style};
+    })()`);
+    assert.ok(headline.blocked&&!headline.missing,"Never replace one isolated syllable in a full caption.");
+    assert.equal(headline.artwork+headline.residual,0,"Clear the final dark stroke and preserve the adjoining panel.");
+    assert.ok(headline.size>40&&headline.size<=headline.cap,"Scale large source lettering past the ordinary CSS cap.");
+    assert.ok(headline.joined?.display&&headline.joined.cap>90,
+      "A strip boundary must not shrink a large caption to the ordinary dialogue cap.");
+    const crossing=await browser.evaluate(`(async()=>{
+      const sheet=document.createElement("canvas");sheet.width=420;sheet.height=340;
+      const ctx=sheet.getContext("2d",{willReadFrequently:true});
+      const rect=(color,x,y,w,h)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h);};
+      rect("#fff",0,0,420,340);rect("#000",0,210,420,130);rect("#1f236d",0,214,420,126);
+      for(let i=0;i<8;i++){
+        const x=60+i*27,y=93+i*9;
+        rect("#fff",x-3,y-3,18,84);rect("#070707",x,y,12,78);
+      }
+      for(const x of [272,288]){rect("#fff",x-3,226,14,14);rect("#090909",x,229,8,8);}
+      const data=ctx.getImageData(0,0,420,340).data;
+      const scan=text=>FerryEffects.detect(data,420,340,async()=>({text,confidence:.95}));
+      const [effect]=await scan("끼이이익");
+      if(!effect?.graphic?.trailingDots)return null;
+      const img=new Image();img.src=sheet.toDataURL();await img.decode();
+      const row={...effect,ink:[effect.box],lang:"ko",paddle:true,cropped:true,translated:"СКРИП…"};
+      const layer=FerryLettering.inspect(img,row,[row]);
+      const mask=document.createElement("canvas");mask.width=layer.w;mask.height=layer.h;
+      mask.getContext("2d").putImageData(new ImageData(layer.rgba,layer.w),0,0);
+      ctx.drawImage(mask,Math.round(layer.box[0]*420),Math.round(layer.box[1]*340));
+      const clean=ctx.getImageData(0,0,420,340).data;
+      let worst=0;
+      for(let i=0;i<clean.length;i+=4){
+        const y=Math.floor(i/(4*420));
+        worst=Math.max(worst,Math.abs(clean[i+1]-(y<210?255:y<214?0:35)));
+      }
+      return {text:effect.text,worst,falsePositive:(await scan("사람")).length};
+    })()`);
+    assert.equal(crossing?.text,"끼이이익…","Keep trailing points while reading the pitched sound.");
+    assert.ok(crossing.worst<=2&&!crossing.falsePositive,"Restore the dark rule behind the sound without treating prose as an effect.");
     // Narrow blue fringes on dark ink are part of the text, not colored
     // illustrations. Use known pen widths and slants, not installed fonts.
     const styles=await browser.evaluate(`(async()=>{

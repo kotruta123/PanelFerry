@@ -15,7 +15,7 @@ const FerryEffects=(()=>{
     ["PUM BAM ドン ドーン 砰 쾅 쿵 БАХ","BANG BUM 咚","BANG!","БАХ!","¡PUM!","ドン！","쾅","砰！","Bum!","砰！","BOUM!","BUMM!","BAM!","BUM!","БАХ!","ŁUP!","GÜM!","بوم!","RẦM!","ปัง!","DOR!","धड़ाम!"],
     ["バン","","Bang!","Бах!","¡PUM!","バン！","탕","砰！","Bum!","砰！","Pan!","Peng!","Bang!","Pá!","Бах!","Bęc!","Pat!","طاخ!","Đoàng!","ปัง!","Dor!","धाँय!"],
     ["BOOM 轰 轟 쿠궁 БУМ","ボン","Boom!","Бум!","¡BUM!","ドーン！","쿠궁","轰！","Bum!","轟！","Boum!","Bumm!","Bum!","Bum!","Бум!","Bum!","Güm!","بوم!","Bùm!","ตูม!","Duar!","धमाका!"],
-    ["WHAM ドカ ドカッ 퍽 퍼억 빠악","ZAS","Wham!","Бах!","¡ZAS!","ドカッ","퍽","砰！","Poc!","砰！","Paf!","Wumm!","Sbam!","Pá!","Гуп!","Łubudu!","Pat!","بام!","Bốp!","ผัวะ!","Bam!","धड़ाम!"],
+    ["WHAM ドカ ドカッ 퍽 퍼억 빠악 뻐억 뻑","ZAS","Wham!","Бах!","¡ZAS!","ドカッ","퍽","砰！","Poc!","砰！","Paf!","Wumm!","Sbam!","Pá!","Гуп!","Łubudu!","Pat!","بام!","Bốp!","ผัวะ!","Bam!","धड़ाम!"],
     ["CRASH ガシャン ガシャーン 哐 콰앙 ガシャッ ДЗЫННЬ","ГРОХОТ","Crash!","Грохот!","¡CRASH!","ガシャーン","콰앙","哐！","Bum!","哐！","Patatras!","Krach!","Crash!","Cabrum!","Гуркіт!","Łomot!","Gümbür!","تحطّم!","Choang!","โครม!","Brak!","धड़ाम!"],
     ["CLANG ガシャ 咣","ガン","Clang!","Лязг!","¡CLANG!","ガン！","쨍","咣！","Zăng!","咣！","Clang!","Klang!","Clang!","Clang!","Брязь!","Brzdęk!","Çın!","طنين!","Keng!","เคร้ง!","Klang!","टन!"],
     ["ゴン BONK","","Bonk!","Тук!","¡PON!","ゴン","콩","咚！","Poc!","咚！","Poc!","Klonk!","Toc!","Toc!","Тук!","Puk!","Tak!","طَق!","Cốp!","โป๊ก!","Tok!","ठक!"],
@@ -27,7 +27,7 @@ const FerryEffects=(()=>{
     ["カチッ 咔 咔哒 咔噠 딸깍 찰칵 ЩЁЛК КЛАЦ 철컥","CLICK CLIC CLAC カチ","Click","Щёлк","Clic","カチッ","딸깍","咔哒","Clic","咔噠","Clic","Klick","Clic","Clic","Клац","Klik","Çıt","تك","Tách","คลิก","Klik","क्लिक"],
     ["SPLASH CHOF バシャ バシャッ 哗啦 嘩啦 풍덩 첨벙 철썩 철벅 철퍽 찰박 찰빡 첨벅 파샥 촤악 ПЛЕСК","CHAPOTEO CHAPOTEÓ","Splash!","Плеск!","¡CHOF!","バシャッ","첨벙","哗啦！","Pleosc!","嘩啦！","Plouf!","Platsch!","Splash!","Tchibum!","Хлюп!","Plusk!","Şap!","طرطشة!","Tõm!","ตูม!","Byur!","छपाक!"],
     ["WHOOSH SWOOSH ビュン ヒュッ 嗖 휙 휘익 훅 ВЖУХ 휘리릭 스아아","FIU","Whoosh","Вжух","Fiu","ヒュッ","휙","嗖","Vâj","嗖","Froush","Wusch","Fiu","Vupt","Фух","Świst","Vın","فوووش","Vút","ฟิ้ว","Wus","सूँ"],
-    ["SWISH シュッ スッ 唰 슥 스윽","","Swish","Шурх","Fiu","シュッ","스윽","唰","Fâș","唰","Frou","Schwupp","Frush","Fiu","Шурх","Szu","Hış","وشّ","Xoẹt","ฟึ่บ","Sret","सर्र"],
+    ["SWISH シュッ スッ 唰 슥 스윽 쓰윽 쓱","","Swish","Шурх","Fiu","シュッ","스윽","唰","Fâș","唰","Frou","Schwupp","Frush","Fiu","Шурх","Szu","Hış","وشّ","Xoẹt","ฟึ่บ","Sret","सर्र"],
     ["ドキ ドキッ 두근","THUMP","Thump","Тук","Toc","ドキッ","두근","扑通","Tup","撲通","Boum","Poch","Tum","Tum","Тук","Łup","Küt","دق","Thịch","ตึก","Dug","धक"],
     ["ドキドキ ドクドク 扑通扑通 撲通撲通 咚咚 두근두근","THUMPTHUMP","Thump thump","Тук-тук","Toc-toc","ドキドキ","두근두근","扑通扑通","Tup-tup","撲通撲通","Boum boum","Poch poch","Tum tum","Tum tum","Тук-тук","Łup łup","Küt küt","دق دق","Thình thịch","ตึกตัก","Dag dig dug","धक-धक"],
     ["ズキッ ズキン 지끈","THROB","Throb","Тук","Pum","ズキッ","지끈","怦","Tup","怦","Élancement","Poch","Pulsazione","Pulsar","Пульс","Puls","Zonk","خفقان","Nhói","ตุบ","Nyut","धक"],
@@ -39,7 +39,8 @@ const FerryEffects=(()=>{
     ["ギシッ 吱呀 끼익","CREAK СКРИП","Creak","Скрип","Ñic","ギシッ","끼익","吱呀","Scârț","吱呀","Crîîc","Knarr","Cigolio","Nhec","Рип","Skrzyp","Gıcır","صرير","Kẽo kẹt","เอี๊ยด","Kriit","चर्र"],
     ["DINGDONG ピンポン 叮咚 딩동","","Ding-dong","Динь-дон","Din don","ピンポン","딩동","叮咚","Ding-dong","叮咚","Ding-dong","Dingdong","Din don","Dim-dom","Дзень-дзень","Dzyń-dzyń","Ding dong","دينغ دونغ","Kính coong","ติ๊งต่อง","Ding dong","टिंग-टॉन्ग"],
     ["ピッ 삐삐 삐","BEEP BIP","Beep","Пип","Bip","ピッ","삐","哔","Bip","嗶","Bip","Piep","Bip","Bipe","Піп","Pip","Bip","بيب","Bíp","ปี๊บ","Bip","बीप"],
-    ["ギュッ ぎゅっ 꾸욱 꾹 꽈악 攥紧 攥緊","CLENCH","Clench","Сжать","Aprieta","ギュッ","꾹","攥紧","Strânge","攥緊","Serre","Ballt","Stringe","Aperta","Стиск","Zacisk","Sık","قبضة","Siết","กำ","Genggam","कस"],
+    ["ギュッ ぎゅっ 꾸욱 꾹 꽈악 攥紧 攥緊","CLENCH 꾸","Clench","Сжать","Aprieta","ギュッ","꾹","攥紧","Strânge","攥緊","Serre","Ballt","Stringe","Aperta","Стиск","Zacisk","Sık","قبضة","Siết","กำ","Genggam","कस"],
+    ["ガシッ 덥석","GRAB 턱","Grab","Хвать","Agarra","ガシッ","덥석","一把抓","Înșfacă","一把抓","Attrape","Pack","Afferra","Agarra","Хап","Łap","Yakala","أمسك","Chộp","หมับ","Sambar","झपट"],
     ["ピクッ ピク 씰룩","TWITCH","Twitch","Дёрг","Tic","ピクッ","씰룩","抽动","Tic","抽動","Tressaille","Zuck","Tic","Tique","Сіп","Drgnienie","Seğirme","رعشة","Giật","กระตุก","Kedut","फड़क"],
     ["ビクッ 움찔 一颤 一顫","FLINCH","Flinch","Вздрог","Respingo","ビクッ","움찔","一颤","Tresare","一顫","Sursaute","Schreck","Sussulto","Sobressalto","Здриг","Wzdryg","İrkilme","فزعة","Giật mình","สะดุ้ง","Tersentak","झटका"],
     ["UGH ハァッ 으윽 윽","","Ugh","Ух","Uf","うっ","윽","呃","Uf","呃","Argh","Uff","Ugh","Argh","Ух","Uch","Of","أف","Hự","อึก","Aduh","उफ़"],
@@ -52,6 +53,8 @@ const FerryEffects=(()=>{
     ["SPLOP ベチャッ 啪叽 啪嘰 ШЛЁП","","Sssplop","Шлёп","Chof","ベチャッ","철퍽","啪叽","Pleosc","啪嘰","Floc","Klatsch","Splaf","Tchof","Ляп","Plask","Şap","بلش","Bẹp","แผละ","Plak","पचाक"],
     ["BLERGH BLEARGH BLEGH PUAJ PUAG オエッ 우웩 БУЭ","呕 嘔","Blergh","Буэ","Puaj","オエッ","우웩","呕","Bleah","嘔","Beurk","Bäh","Bleah","Eca","Бе","Ble","Öğk","يع","Oẹ","แหวะ","Huek","उबक"],
     ["MMM МММ","","Mmm","М-м-м","Mmm","んー","음","嗯","Mmm","嗯","Mmm","Mmm","Mmm","Hmm","М-м-м","Mmm","Mmm","ممم","Ừm","อืม","Hmm","हम्म"],
+    ["MMPH MMMF むぐっ ムグッ 唔唔 으읍 움움웁","읍 웁 唔","Mmph","М-мф","Mmmf","むぐっ","으읍","唔唔","Mmf","唔唔","Mmf","Mmpf","Mmf","Mmf","М-мф","Mmf","Mmf","ممف","Ưm","อื้อ","Mmf","म्म्फ़"],
+    ["GACK ACKK 커억 크억 カハッ","욱 ACK","Gack","Кх","Arg","カハッ","커억","呃","Gâh","呃","Argh","Ack","Agh","Argh","Кх","Agh","Öf","آخ","Khặc","อั่ก","Akh","आह"],
     ["SNIFF クンクン 킁","ШМЫГ","Sniff","Шмыг","Snif","クンクン","킁","吸吸","Smârc","吸吸","Snif","Schnief","Sniff","Snif","Шморг","Chlip","Fıs","شمّ","Khụt khịt","ฟุด","Endus","सूँ"],
     ["チュッ 啵 츄 츕 ЧМОК 츄읍","MWAH MUAC CHUP","Mwah","Чмок","Muac","チュッ","츄","啵","Pup","啵","Smack","Schmatz","Smack","Muá","Цьом","Cmok","Muck","مواه","Chụt","จุ๊บ","Muah","मुआ"],
     ["저벅 터벅 뚜벅 コツッ","STEP ТОП","Step","Топ","Toc","コツッ","저벅","嗒","Toc","嗒","Toc","Tapp","Toc","Toc","Туп","Tup","Tak","خطوة","Cộp","ตึก","Tap","टप"],
@@ -69,7 +72,7 @@ const FerryEffects=(()=>{
     ["BOING BOIING ボヨン ポヨン 뿅","BÓING","Boing!","Прыг!","¡Boing!","ボヨン！","뿅","弹！","Boing!","彈！","Boing!","Boing!","Boing!","Boing!","Плиг!","Hop!","Zıp!","بوينغ!","Boong!","ดึ๋ง!","Boing!","टन्न!"],
     ["キラッ キラキラ 반짝 闪闪 閃閃","SPARKLE DESTELLO БЛЕСК","Sparkle","Блеск","Brillo","キラッ","반짝","闪","Sclipire","閃","Éclat","Glitzer","Brillìo","Brilho","Блиск","Błysk","Parıltı","بريق","Lấp lánh","วิบวับ","Kilau","चमक"],
     ["チリン ちりん 딸랑 叮铃 叮鈴 ДЗЫНЬ","JINGLE TINTÍN","Jingle","Дзынь","Tilín","チリン","딸랑","叮铃","Zdrang","叮鈴","Ding","Kling","Din","Trim","Дзень","Dzyń","Çın","رنين","Leng keng","กรุ๊งกริ๊ง","Kring","छन"],
-    ["ZZZ ZZZZ グーグー ぐうぐう 쿨쿨 ХРР","SNORE ZZZZZ","Zzz","Хр-р","Zzz","グーグー","쿨쿨","呼噜","Sforăit","呼嚕","Zzz","Schnarch","Zzz","Zzz","Хр-р","Chrr","Hrr","شخير","Khò khò","คร่อก","Zzz","खर्र"],
+    ["ZZZ ZZZZ グーグー ぐうぐう 쿨쿨 ХРР","SNORE ZZZZZ 쿨","Zzz","Хр-р","Zzz","グーグー","쿨쿨","呼噜","Sforăit","呼嚕","Zzz","Schnarch","Zzz","Zzz","Хр-р","Chrr","Hrr","شخير","Khò khò","คร่อก","Zzz","खर्र"],
     ["パチパチ 짝짝 啪啪啪","CLAP APLAUSOS АПЛОДИСМЕНТЫ","Clap clap","Хлоп-хлоп","Plas plas","パチパチ","짝짝","啪啪","Clap clap","啪啪","Clap clap","Klatsch klatsch","Clap clap","Palmas","Плеск-плеск","Klap klap","Şak şak","تصفيق","Bộp bộp","แปะ ๆ","Prok prok","ताली"]
   ]){
     for(const key of distinct.split(" "))sounds.set(key,{words,distinct:true});
@@ -86,11 +89,19 @@ const FerryEffects=(()=>{
   }
   for(const [key,words] of localized)if(words&&!sounds.has(key))sounds.set(key,{words,drawnOnly:true});
   localized.clear();
+  // Strict visual matching needs the same vocabulary as translation, not
+  // a broader set of similar-looking Korean syllables. Keep noun/verb
+  // homographs separate unless a painted sound has been confirmed.
+  const hangulBank=[false,true].map(drawn=>Object.freeze([...new Set([
+    ...Array.from(sounds).filter(([word,entry])=>/^[가-힣]{1,6}$/u.test(word)&&(entry.distinct||drawn&&!entry.drawnOnly)).map(([word])=>word),
+    "끼이익","끼이이익","쓰으윽","뻐어억"
+  ])]));
+  const hangulWords=(drawn=false)=>hangulBank[drawn?1:0];
   for(const [source,aliases] of [
     ["PUM","BAMM BOUMM ドオン"],["WHAM","POW KAPOW バキッ"],["BOOM","KABOOM CABRUM バゴーン"],
     ["SPLASH","PLOUF PLATSCH TCHIBUM BYUR PLUSK छपाक"],["WHOOSH","WUSCH VUPT วืด"],
     ["ACHOO","HATSCHI ATCHOUM ETCIÙ ATCHIM APSIK हाच्छी"],["MEOW","MIYAV MEONG म्याऊँ مياو"],
-    ["CRUNCH","CHRUP"],["WOOF","WUFF OUAF"]
+    ["CRUNCH","CHRUP"],["WOOF","WUFF OUAF"],["CLANG","철컹"],["ZZZ","드르렁"]
   ])for(const alias of aliases.split(" "))sounds.set(soundKey(alias),sounds.get(source));
   // Only successful dictionary matches enter this short-lived cache: no
   // arbitrary dialogue or OCR misses are retained. The confidence test is
@@ -116,6 +127,16 @@ const FerryEffects=(()=>{
     // Treat only the complete enclosed token as drawn, never a sentence.
     const marked=raw.match(/^(?:\*{1,2}\s*([^*]+?)\s*\*{1,2}|\[?\s*(?:SFX|SE)\s*:\s*([^\]]+?)\s*\]?)([!.]*)$/iu);
     if(marked){raw=(marked[1]||marked[2])+marked[3];drawn=true;}
+    // Grunts may alternate between clipped and drawn-out forms on one
+    // baseline. Never consume a following word as part of the reaction.
+    if(/^(?:으{0,6}윽|으{1,6}억)(?:[.!…,\s]+(?:으{0,6}윽|으{1,6}억)){0,3}[.!…]*$/u.test(raw))
+      return {words:sounds.get("UGH").words,beats:raw.match(/[윽억]/gu).length,ending:raw.match(/[.!…]+$/u)?.[0]||""};
+    if(/^(?:쿨|드르렁)\s*[-‐‑–—~]{1,3}$/u.test(raw))return {words:sounds.get("쿨쿨").words,beats:1,ending:"…"};
+    if(/^쿠우{0,6}울[.~-]*$/u.test(raw))return {words:sounds.get("쿨쿨").words,beats:1,ending:"…"};
+    // A clipped 읍 can be a town, and 욱 can be part of a name. Only a
+    // complete exclamation or independently detected effect is a vocalization.
+    const muffled=/^(?:[¡¿]?(?:M{2,6}(?:PH|F)|[ムむ][グぐ][ッっ]|唔{1,4}|으{0,5}읍|움{0,5}웁))([!?]{1,4})$/iu.exec(raw);
+    if(muffled)return {words:sounds.get("MMPH").words,beats:1,ending:muffled[1]};
     const ending=raw.match(/[.!~。]+$/u)?.[0]||"";
     const stem=raw.slice(0,raw.length-ending.length).replace(/^¡+/u,"").trim();
     // Keep an elongated hum separate from spaced beats. Do not assign
@@ -125,6 +146,8 @@ const FerryEffects=(()=>{
     if(!stem||!drawn&&/\p{Script=Latin}\s+\p{Script=Latin}/u.test(stem)&&
        !/^(?:ding\s+dong|(\p{L}+)(?:[\s.!¡,・·‐‑–—-]+\1){1,5})$/iu.test(stem))return;
     let key=soundKey(stem)
+      .replace(/^끼이{1,8}익$/u,"끼익").replace(/^([쓰스])으{1,8}윽$/u,"$1윽")
+      .replace(/^([뻐퍼])어{1,8}억$/u,"$1억").replace(/^꾸우{1,8}욱$/u,"꾸욱")
       .replace(/^ドー+ン$/u,"ドーン").replace(/^콰아+앙$/u,"콰앙").replace(/^촤아+악$/u,"촤악")
       .replace(/^쏴아+$/u,"쏴아").replace(/^WHOO+SH$/u,"WHOOSH").replace(/^BOO+M$/u,"BOOM")
       .replace(/^S+PLOP$/u,"SPLOP").replace(/^BLE+R+GH+$/u,"BLERGH").replace(/^PUA+J$/u,"PUAJ")
@@ -177,8 +200,9 @@ const FerryEffects=(()=>{
     const repeated=base.toUpperCase()===base?base:base.toLowerCase();
     const join=east?"":/^(?:en|fr|de|it|pt|pl|tr|ar|vi|th)$/u.test(to)?" ":"-";
     const suffix=ending.replace(/\.{2,}/gu,"…").replace(/!{3,}/gu,"!!")||word.match(/[!！]$/u)?.[0]||"";
-    const mark=east&&to!=="ko"?suffix.replace(/!/gu,"！"):suffix;
-    return (to==="es"&&mark.includes("!")?"¡":"")+base+(join+repeated).repeat(beats-1)+mark;
+    const mark=east&&to!=="ko"?suffix.replace(/!/gu,"！").replace(/\?/gu,"？"):suffix;
+    const opener=to==="es"?(mark.includes("?")?"¿":"")+(mark.includes("!")?"¡":""):"";
+    return opener+base+(join+repeated).repeat(beats-1)+mark;
   }
 
   // Identify stroke cores. Fine contour lines are too narrow to support
@@ -561,12 +585,18 @@ const FerryEffects=(()=>{
       // A thin oval can surround the printed word and touch a giant
       // sound below it. Keep the balloon rim out of both stroke groups.
       const thinOutline=Math.max(a,c)>w*.12&&count<a*c*.055&&count<Math.max(a,c)*w*.009;
-      if(!edge||thinOutline||light/edge<.58||colored>count*.25){
+      // Motion blur can turn the white outline into grey at a horizontal
+      // stroke. Keep only solid, neutral candidates for a paired-shape
+      // check below; never treat a weak outline alone as a sound.
+      const soft=edge&&light<edge*.58&&light>=edge*.24&&colored<count*.07&&
+        count>w*w*.0014&&a>w*.04&&c>w*.04;
+      if(!edge||thinOutline||!soft&&light/edge<.58||colored>count*.25){
         for(let j=0;j<count;j++)map[queue[j]]=0;
         continue;
       }
       bounds[label]=[l,t,r,b,start,count];
       const parts=[label++];
+      let blurred=!!soft;
       if(label>250)break;
       for(let j=groups.length-1;j>=0;j--){
         const other=groups[j];
@@ -577,21 +607,51 @@ const FerryEffects=(()=>{
         if(t>other.b&&b-t>w*.28&&other.b-other.t<w*.17&&other.r-other.l>w*.36&&other.parts.length>=5)continue;
         if(Math.max(b-t,other.b-other.t)>w*.28&&Math.min(b-t,other.b-other.t)<w*.17&&
            (t>other.b||b<other.t)&&overlap<.32*Math.min(r-l,other.r-other.l))continue;
-        if(Math.max(r,other.r)-Math.min(l,other.l)>.78*w)continue;
+        if(Math.max(r,other.r)-Math.min(l,other.l)>.82*w)continue;
         l=Math.min(l,other.l);r=Math.max(r,other.r);t=Math.min(t,other.t);b=Math.max(b,other.b);
         parts.push(...other.parts);
+        blurred||=other.blurred;
         edge+=other.edge;light+=other.light;dark+=other.dark;
         groups.splice(j,1);
       }
-      groups.push({l,t,r,b,parts,edge,light,dark});
+      groups.push({l,t,r,b,parts,edge,light,dark,blurred});
     }
     const repeated=groups.filter(g=>g.parts.length>=12&&g.parts.length<=48&&g.parts.length%4===0&&
       g.light>g.edge*.75&&g.dark<g.edge*.20&&g.r-g.l<w*.58&&g.b-g.t<w*.52);
     const isolated=groups.filter(g=>g.parts.length>=2&&g.parts.length<=6&&g.dark<g.edge*.02&&g.light>g.edge*.93&&
       g.b-g.t>w*.075&&g.b-g.t<w*.20&&g.r-g.l>(g.b-g.t)*.72&&g.r-g.l<(g.b-g.t)*1.12);
     const small=[];
+    function matchingImpact(g){
+      const a=g.r-g.l,c=g.b-g.t;
+      if(g.parts.length<4||g.parts.length>10||c<w*.18||c>w*.45||a<c*.9||a>c*2||
+        g.light<g.edge*.42||g.dark<g.edge*.10)return false;
+      // Compare the individual strokes, normalized to the whole word.
+      // Two different sizes of the same impact can share a panel.
+      return groups.some(other=>{
+        const x=other.r-other.l,y=other.b-other.t;
+        if(other===g||!other.blurred||other.parts.length!==g.parts.length||
+           Math.abs(x/a-y/c)>.09||x<a*.65||x>a*1.55)return false;
+        return g.parts.every((id,i)=>{
+          const p=bounds[id],q=bounds[other.parts[i]];
+          return Math.abs((p[0]-g.l)/a-(q[0]-other.l)/x)<.06&&Math.abs((p[1]-g.t)/c-(q[1]-other.t)/y)<.06&&
+            Math.abs((p[2]-p[0])/a-(q[2]-q[0])/x)<.07&&Math.abs((p[3]-p[1])/c-(q[3]-q[1])/y)<.07;
+        });
+      });
+    }
     return {map,bounds,repeated,isolated,small,groups:groups.filter(g=>{
       const a=g.r-g.l+1,c=g.b-g.t+1;
+      if(g.blurred)return matchingImpact(g);
+      // Large effects can straddle the transition from a white gutter to
+      // a painting, leaving a visible outline only below the panel edge.
+      if(a>w*.45&&a<=w*.82&&c>w*.26&&c<w*.55&&g.parts.length>=4&&g.parts.length<=16&&
+         g.light>g.edge*.90&&g.dark>g.edge*.01&&g.dark<g.edge*.4){
+        const pad=Math.ceil(w*.018);
+        const paper=y=>bright(y*w+pad)&&bright((y+1)*w-pad-1);
+        if(g.t>pad&&g.b<h-pad&&paper(g.t-pad)&&paper(g.t)&&!paper(g.b)){
+          g.crossing=true;
+          return true;
+        }
+      }
       const large=c>w*.26&&a>c*.75&&a<c*1.24&&g.parts.length<=6;
       if(g.parts.length<2||g.parts.length>18||a>=w*.68||c>=w*.5||a<=c*.62||
          g.dark<=g.edge*(c>w*.24?.055:.16)||g.dark>=g.edge*(large?.85:.56)||g.light<=g.edge*.79)return false;
@@ -624,7 +684,12 @@ const FerryEffects=(()=>{
     const dots=parts.map(k=>bounds[k]).filter(([x,y,u,v])=>
       x>l+a*.46&&y>t+c*.62&&u-x<c*.20&&v-y<c*.24);
     const ellipsis=dots.length===3&&a<c*1.35;
-    return {...group,count,angle,ellipsis,readWidth:ellipsis?Math.min(...dots.map(p=>p[0]))-l+Math.round(.08*c):a};
+    // On wide pitched sound effects a pair of square trailing dots can
+    // decode as another syllable. Keep them in the mask but not the OCR.
+    const tail=group.crossing&&dots.length===2&&dots.every(([x,y,u,v])=>
+      x>l+a*.84&&y>t+c*.80&&u-x<c*.10&&v-y<c*.10);
+    const readWidth=ellipsis||tail?Math.min(...dots.map(p=>p[0]))-l+(tail?-1:Math.round(.08*c)):a;
+    return {...group,count,angle,ellipsis,tail,readWidth};
   }
 
   // On hand lettering the horizontal recognizer can mistake a shared
@@ -669,7 +734,8 @@ const FerryEffects=(()=>{
       }
     }
     const votes=new Map();
-    const settings=ellipsis?[[2.1,0],[2.25,0],[2.6,0]]:[[1.3,0],[1.7,0],[1.7,-.17],[1.3,-.17]];
+    const settings=word.crossing&&angle>.31?[[1.3,.24],[1.5,.24],[1.8,.24]]:
+      ellipsis?[[2.1,0],[2.25,0],[2.6,0]]:[[1.3,0],[1.7,0],[1.7,-.17],[1.3,-.17]];
     if(w<500&&!ellipsis)settings.push([1.3,0,true],[1.7,0,true],[2.1,0,true]);
     for(const [stretch,rotation,small] of settings){
       const width=Math.round(a+c*(small?.1:ellipsis||angle>.15?.2:Math.abs(rotation)*.27));
@@ -748,13 +814,16 @@ const FerryEffects=(()=>{
       if(attempts>=5)break;
       // Do not seed the repair from thin pieces of a balloon outline
       // that run close to the crossing strokes of a large sound.
-      if(group.b-group.t>w*.24)group.parts=group.parts.filter(id=>bounds[id][5]>w*w*.0004);
+      if(group.b-group.t>w*.24&&!group.crossing)group.parts=group.parts.filter(id=>bounds[id][5]>w*w*.0004);
       if(group.parts.length<2)continue;
       const word=brushWord(group,map,w,bounds);
       if(!word)continue;
+      if(group.crossing&&Math.abs(word.angle)<.16)continue;
       attempts++;
       const reading=await decodeBrush(map,w,word,readLine);
       if(!reading)continue;
+      if((group.blurred||group.crossing)&&(!isSound(reading.text)||reading.confidence<(group.blurred?.86:.8)))continue;
+      if(word.tail)reading.text+="…";
       found.push({...word,...reading});
     }
     // At small scales outlined artwork can look almost identical to a
@@ -778,6 +847,10 @@ const FerryEffects=(()=>{
     }
     const rows=repeated.map(group=>repeatedSound(group,map,bounds,w,h)).filter(Boolean);
     for(const group of isolated.slice(0,4)){
+      const a=group.r-group.l+1,c=group.b-group.t+1;
+      if(lines.some(row=>!row.effect&&row.confidence>=.9&&/[가-힣].*[가-힣].*[가-힣]/u.test(row.text)&&
+        row.box[2]*w>a*1.8&&row.box[3]*h<c*1.6&&Math.abs((row.box[1]+row.box[3]/2)*h-group.t-c/2)<c*.2&&
+        Math.min((row.box[0]+row.box[2])*w,group.r+1)-Math.max(row.box[0]*w,group.l)>=a*.8))continue;
       const block=await printBlock(data,w,h,group,readLine);
       if(block)rows.push(block);
     }
@@ -807,6 +880,7 @@ const FerryEffects=(()=>{
       const ink=pair.map(p=>[p.l-l,p.t-top,p.r-p.l+1,p.b-p.t+1,p.angle]);
       const count=pair.reduce((sum,p)=>sum+p.count,0);
       const graphic={kind:"brush",width:w,seeds,count,ink};
+      if(word.tail)graphic.trailingDots=true;
       if(word.single&&pair.length===1)graphic.single=true;
       const box=[l/w,top/h,(right-l+1)/w,(bottom-top+1)/h];
       rows.push({text:pair.map(p=>p.text).join(""),confidence:Math.min(...pair.map(p=>p.confidence)),box,effect:"illustrated",graphic});
@@ -1354,7 +1428,7 @@ const FerryEffects=(()=>{
   // Brush letters frequently straddle the top or side of an illustrated
   // panel. Reconstruct the margin and rule from their unmasked ends,
   // keeping their colors out of the samples used to restore the artwork.
-  function paperEdge(data,w,h,mask,radius,vertical=false,thinRule=false){
+  function paperEdge(data,w,h,mask,radius,vertical=false,thinRule=false,crossing=false){
     const tones=[];
     const length=vertical?w:h,breadth=vertical?h:w;
     let rule=-1;
@@ -1373,8 +1447,8 @@ const FerryEffects=(()=>{
         if(y-rule>radius*1.6)return;
         // A black rule can meet a dark panel. Follow its far edge even
         // when the artwork itself is barely brighter than the border.
-        if(thinRule&&rule>=radius&&y>rule&&tones[rule-2]>235&&tones[rule-radius]>235&&
-           tones[rule]<20&&median>tones[rule]+18)return tones;
+        if((thinRule||crossing)&&rule>=radius&&y>rule&&tones[rule-2]>235&&tones[rule-radius]>235&&
+           tones[rule]<20&&median>tones[rule]+(crossing?8:18))return tones;
         if(row[Math.floor(row.length*.70)]>45){
           if(y-rule>=2)return tones;
           if(y>rule)return;
@@ -1501,7 +1575,7 @@ const FerryEffects=(()=>{
       const rgba=displayPaper(data,w,h,mask,box,Math.max(3,Math.round(width*.005)));
       return rgba&&{rgba,angle,kind,bounds:box,accent:"#151319"};
     }
-    const repair=graphic.stacked?.004:graphic.corners?.007:graphic.single?.009:
+    const repair=graphic.stacked?.004:graphic.corners?.007:graphic.single?.009:graphic.trailingDots?.015:
       ({mist:.003,chalk:.010,dye:.009,brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012);
     const radius=Math.max(3,Math.round(width*repair));
     const rows=Array.from({length:h},(_,y)=>data.slice(y*w*4,y*w*4+3));
@@ -1532,7 +1606,7 @@ const FerryEffects=(()=>{
       }
       spread(mask,w);
     }
-    const edge=(kind==="brush"||graphic.corners)&&paperEdge(data,w,h,mask,radius,false,!!graphic.corners||!!graphic.single);
+    const edge=(kind==="brush"||graphic.corners)&&paperEdge(data,w,h,mask,radius,false,!!graphic.corners||!!graphic.single,graphic.trailingDots);
     const band=kind==="mist"&&!joined?displayBand(data,w,h):0;
     const start=edge?edge.length:band;
     let rgba;
@@ -1670,5 +1744,5 @@ const FerryEffects=(()=>{
     ctx.fillText(text,x,y);
     return canvas;
   }
-  return {detect,crossesBrush,contour,layer,paint,isSound,isRepeatedSound,soundEffect,readPrint};
+  return {detect,crossesBrush,contour,layer,paint,isSound,isRepeatedSound,soundEffect,hangulWords,readPrint};
 })();

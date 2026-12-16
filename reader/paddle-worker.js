@@ -163,6 +163,19 @@ function completeGroups(lines,pixels,width,height,groups=[]){
         a<=w+unit&&b<=h+2*unit;
       const matches=lines.filter(inside);
       if(!matches.length)continue;
+      // Component rows can be the detached bars of Hangul, not separate
+      // lines. Keep two or more well-separated detector baselines when
+      // together they already enclose every ink band on the page.
+      if(!inverted&&matches.length<spot.rows){
+        // The dots and final mark can extend past the component envelope.
+        // Never expand the set of boxes we are allowed to *remove* below.
+        const encloses=([l,t,a,b],[u,v,c,d])=>u>=l-2&&u+c<=l+a+2&&v>=t-2&&v+d<=t+b+2;
+        const intact=lines.filter(line=>line[2]>=line[3]*1.35&&line[2]<=w+3*unit&&line[3]<=unit*2.9&&
+          spot.lines.some(part=>encloses(line,part)));
+        if(intact.length>=2&&intact.length<spot.rows&&
+          intact.every(([,t,,b],i)=>intact.every(([,v,,d],j)=>i===j||Math.abs(t+b/2-v-d/2)>.72*Math.max(b,d)))&&
+          spot.lines.every(part=>intact.some(line=>encloses(line,part))))continue;
+      }
       if(!inverted&&spot.rows<=6&&w*h<=200000&&unit>=width*.035)groups.push(spot);
       if(Math.min(...heights)<unit*.62)continue;
       if(matches.length>=spot.rows&&matches.every(line=>line[3]<=unit*2))continue;
@@ -273,7 +286,7 @@ function displayPause(data,width,[x,y,w,h],text){
 // Recover faintly connected letters and dots beside a detected line. Only
 // follow ink on solid black or white paper, stopping at an empty gutter.
 function printBounds(data,width,height,x,y,w,h){
-  if(h<18||h>width*.22||w<h*.72)return;
+  if(h<18||h>width*.29||w<h*.72)return;
   const gray=(a,b)=>data[(b*width+a)*4+1];
   let dark=0,light=0;
   for(let b=y;b<y+h;b++)for(let a=x;a<x+w;a++){
@@ -323,12 +336,44 @@ function printBounds(data,width,height,x,y,w,h){
   while(last+1<parts.length&&(parts[last+1].l<x+w||
       enclosed(parts[last+1])&&parts[last+1].l-parts[last].r<=h*.44))last++;
   const run=parts.slice(first,last+1);
+  // A solid decorative heart can be as tall as the word beside it. It is
+  // not a syllable. Check both lobes, the notch and the taper; leave the
+  // original drawing outside the text mask rather than OCR'ing it as √.
+  const endMark=run.at(-1),before=run.at(-2);
+  let decorated=false;
+  if(before&&light>dark&&endMark.l-before.r>h*.055&&endMark.l>=mid){
+    const {l,r,t,b}=endMark,a=r-l,d=b-t;
+    if(d>=h*.4&&a>=d*.6&&a<=d*1.35){
+      const sample=(u,v)=>ink(l+Math.floor(u*a),t+Math.floor(v*d));
+      const span=v=>{
+        let n=0;
+        for(let i=l;i<r;i++)if(ink(i,t+Math.floor(v*d)))n++;
+        return n/a;
+      };
+      if(sample(.25,.06)&&!sample(.5,.06)&&sample(.75,.06)&&
+        span(.27)>.84&&span(.52)>.58&&span(.89)<.38&&sample(.5,.89)){
+        run.pop();
+        decorated=true;
+      }
+    }
+  }
+  if(h>width*.22&&!decorated&&(w<h*2.7||run.length<3))return;
   const left=run[0].l,right=run.at(-1).r;
   top=Math.min(...run.map(p=>p.t));bottom=Math.max(...run.map(p=>p.b));
   if(left>mid||right<mid||right-left<w*.54||bottom-top<h*.4||bottom-top>h*1.1)return;
   if(!run.every(enclosed))return;
-  const margin=Math.min(left,top,width-right,height-bottom,Math.round((bottom-top)*.12));
+  const margin=decorated?0:Math.min(left,top,width-right,height-bottom,Math.round((bottom-top)*.12));
   const dot=p=>p.b-p.t<h*.28&&p.r-p.l<h*.28&&p.t>top+(bottom-top)*.6;
+  // Some comics set the ellipsis at the midline, including before a
+  // final !. Three equally sized, evenly spaced dots must be visible.
+  const emphasis=run.at(-1).b-run.at(-1).t>(bottom-top)*.6;
+  const dots=emphasis?run.slice(-4,-1):run.slice(-3);
+  const centered=dots.length===3&&run[0]!==dots[0]&&dots.every((p,i)=>{
+    const a=p.r-p.l,b=p.b-p.t,unit=bottom-top;
+    return b>=.06*unit&&b<=.2*unit&&a>=.65*b&&a<=1.5*b&&
+      Math.abs((p.t+p.b-top-bottom)/2)<unit*.14&&Math.abs(p.t-dots[0].t)<b*.25&&
+      Math.abs(b-dots[0].b+dots[0].t)<b*.35&&(!i||p.l-dots[i-1].l<=a*3.6);
+  })&&Math.abs(dots[2].l-2*dots[1].l+dots[0].l)<(dots[1].r-dots[1].l)*.5;
   const pauses=[];
   let word=left;
   for(let i=1;i<=run.length-3;i++){
@@ -342,13 +387,14 @@ function printBounds(data,width,height,x,y,w,h){
   // spaces in a short line can collapse to one pixel and disappear.
   const spans=[];
   for(const p of run){
-    if(dot(p))continue;
+    if(dot(p)||centered&&dots.includes(p))continue;
     const last=spans.at(-1);
     if(last&&p.l-last.r<(bottom-top)*.25)last.r=p.r;
     else spans.push({l:p.l,r:p.r});
   }
   return {box:[left-margin,top-margin,right-left+2*margin,bottom-top+2*margin],
-    spans:spans.map(p=>p.r-p.l),leading,pauses,trailing:word===undefined};
+    spans:spans.map(p=>p.r-p.l),leading,pauses,decorated,innerPause:centered&&emphasis,
+    trailing:word===undefined||centered&&!emphasis};
 }
 function restoreSpacing(text,print){
   if(!print||print.spans.length<2||!/^[가-힣]{3,22}[,.!?…]*$/u.test(text))return text;
@@ -367,6 +413,7 @@ function restoreSpacing(text,print){
   return at===count?words.join(" ")+text.slice(count):text;
 }
 function restorePauses(text,print){
+  if(print?.innerPause)text=text.replace(/([가-힣])[.·…\s]*([!?？！])$/u,"$1…$2");
   if(print?.leading&&/^[.·…]*[가-힣]/u.test(text))text=text.replace(/^[.·…]*/u,"…");
   if(!print?.trailing||!/[가-힣][.·…]*$/u.test(text))return text;
   const syllables=text.replace(/[\s.·…]/gu,"");
@@ -493,6 +540,49 @@ function repeatedImpact(data,width,box,reading){
   }
   return {text:first.text.repeat(2),confidence:score};
 }
+// Distinguish captions on white paper from lettering on a dark prop.
+// The gap between two such surfaces can be smaller than the line height.
+function paperStyle(data,width,height,x,y,w,h){
+  if(h<width*.025)return;
+  // At high magnification the detector can split a distressed wordmark
+  // into several fragments. Test the surrounding band at full width too.
+  if(x<=width*.05&&w>=width*.3&&w<width*.94&&h>=width*.17&&h<=width*.27&&
+      y>width*.3&&y+h+width*.3<height){
+    const pad=Math.ceil(h*.23);
+    const band=paperStyle(data,width,height,0,Math.floor(y)-pad,width,Math.ceil(h)+2*pad);
+    if(band?.wordmark)return band;
+  }
+  let light=0,dark=0,total=0;
+  for(let j=Math.floor(y);j<y+h;j+=3)for(let i=Math.floor(x);i<x+w;i+=3){
+    const p=(j*width+i)*4;
+    if(Math.min(data[p],data[p+1],data[p+2])>230)light++;
+    if(Math.max(data[p],data[p+1],data[p+2])<70)dark++;
+    total++;
+  }
+  if(light>total*.64)return {paperTone:"light"};
+  if(dark>total*.64)return {paperTone:"dark"};
+  // An edge-to-edge, heavy title mark with large empty gutters should
+  // not trigger fallback OCR of a few disconnected decorative strokes.
+  const gap=Math.ceil(width*.18);
+  if(w<width*.94||h<width*.20||h>width*.45||height<width*1.25||
+    y<gap||y+h+gap>=height||dark<total*.36||light<total*.34||light+dark<total*.85)return;
+  // A dense illustration in the middle of an otherwise empty strip
+  // does not qualify. Verify ink near both edges and throughout the band.
+  for(let k=0;k<8;k++){
+    const left=Math.floor(k*width/8),right=Math.floor((k+1)*width/8);
+    let ink=0,n=0;
+    for(let i=left;i<right;i+=4)for(let j=Math.floor(y);j<y+h;j+=4){
+      if(data[4*(j*width+i)+1]<65)ink++;
+      n++;
+    }
+    if(ink<n*.16)return;
+  }
+  for(let i=0;i<width;i+=4)for(let j=1;j<=gap;j+=4){
+    const t=4*(Math.floor(y-j)*width+i),b=4*(Math.floor(y+h+j)*width+i);
+    if(Math.min(data[t],data[t+1],data[t+2],data[b],data[b+1],data[b+2])<225)return;
+  }
+  return {wordmark:true};
+}
 async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
     const {width,height}=image;
     const scale=Math.min(1.6,(detail?1728:1472)/Math.max(width,height));
@@ -538,13 +628,13 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
         const close=allowGlow&&handLettering(pixels,width,height,print.box);
         if(close){rows.push(close);continue;}
       }
-      let reading=await readLine(...line);
+      let reading=await readLine(...line),expanded;
       // Similar initials such as ㄷ and ㅌ can collapse at normal pitch.
       // Re-read short, uncertain lines at two widths and require agreement
       // on both the spelling and punctuation before changing a syllable.
       if(reading.confidence>=.75&&reading.confidence<.97&&w>h*1.6&&
         /^[가-힣]{2,6}[,?!…]$/u.test(reading.text)){
-        const wide=await readLine(...line,1.6);
+        const wide=expanded=await readLine(...line,1.6);
         if(wide.confidence>=.96&&wide.confidence>reading.confidence+.03&&
           wide.text.length===reading.text.length&&wide.text.at(-1)===reading.text.at(-1)&&
           Array.from(reading.text).filter((c,i)=>wide.text[i]!==c).length===1){
@@ -555,7 +645,7 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
       // Tightening the crop can change a name's final vowel and drop
       // its period. Verify readable punctuation at a wider pitch first.
       if(reading.confidence>=.7&&reading.confidence<.92&&/[가-힣]{2}[.!?]$/u.test(reading.text)){
-        const wide=await readLine(...line,1.6);
+        const wide=expanded||await readLine(...line,1.6);
         if(wide.confidence>=.93&&compact(wide.text)===compact(reading.text))reading=wide;
       }
       if(print){
@@ -633,7 +723,19 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
           }
         }
       }
-      if(print&&reading.confidence<.92&&w>h*2.6){
+      if(print?.innerPause&&reading.confidence<.92&&w>h*2.6){
+        // In a drawn-out cry CTC can collapse a repeated syllable before
+        // the ellipsis. Compare two pitches of the full printed line.
+        const wide=await readLine(x,y,w,h,1.6);
+        const longer=compact(wide.text),shorter=compact(reading.text);
+        const dropped=longer.slice(0,-2)+longer.at(-1)===shorter;
+        const partial=/[ㄱ-ㅎ][!?]$/u.test(shorter)&&longer.slice(0,-2)===shorter.slice(0,-2)&&
+          longer.at(-1)===shorter.at(-1)&&longer.at(-2)?.normalize("NFKD")[0]===shorter.at(-2).normalize("NFKD");
+        if(wide.confidence>=.9&&/^[가-힣]{3,8}[!?]$/u.test(longer)&&(dropped||partial)){
+          const check=await readLine(x,y,w,h,partial?1.7:1.9);
+          if(check.confidence>=.9&&compact(check.text)===longer)reading=wide;
+        }
+      }else if(print&&reading.confidence<.92&&w>h*2.6){
         const tight=await readLine(line[0]+line[2]*.01,line[1]+line[3]*.19,line[2]*.98,line[3]*.62);
         if(tight.confidence>reading.confidence&&compact(tight.text).length===compact(reading.text).length&&
             compact(tight.text).replace(/[가-힣]/gu,"_")===compact(reading.text).replace(/[가-힣]/gu,"_"))reading=tight;
@@ -678,16 +780,9 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
       }
       reading=repeatedImpact(pixels,width,line,reading)||reading;
       reading.text=restorePauses(restoreSpacing(reading.text,print),print);
-      let onPaper=false;
-      if(h>=width*.075&&h<=width*.42&&/[!?？！.。…]/u.test(reading.text)){
-        let white=0,samples=0;
-        for(let j=Math.floor(y);j<y+h;j+=3)for(let i=Math.floor(x);i<x+w;i+=3){
-          const pos=(j*width+i)*4;
-          if(Math.min(pixels[pos],pixels[pos+1],pixels[pos+2])>230)white++;
-          samples++;
-        }
-        onPaper=white>samples*.64;
-      }
+      const display=!!print?.decorated&&reading.confidence>=.9&&/^[가-힣]{2,}$/u.test(reading.text);
+      const style=/[가-힣!?？！.。…]/u.test(reading.text)?paperStyle(pixels,width,height,x,y,w,h):undefined;
+      const onPaper=display||h>=width*.075&&h<=width*.42&&/[!?？！.。…]/u.test(reading.text)&&style?.paperTone==="light";
       // Small, centered stammers can reach the recognizer as a single square.
       // Require a printed comma after the first syllable to confirm the split.
       if(reading.confidence<.65&&w>=h*.72&&w<=h*1.3&&h>width*.08&&h<width*.23&&
@@ -700,7 +795,7 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
           }
         }
       }
-      rows.push({...reading,outlined,onPaper,box:[x/width,y/height,w/width,h/height]});
+      rows.push({...reading,outlined,onPaper,...style,...(display?{display:true}:{}),box:[x/width,y/height,w/width,h/height]});
     }
     if(groups.length){
       await recoverBands(groups,rows,pixels,width,height,readLine);
@@ -721,6 +816,13 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
         const existing=rows.filter(inside);
         const known=existing.find(row=>row.confidence>=.91&&/[가-힣][?!]$/u.test(row.text)&&row.box[2]>=w/width*.88);
         const one=await readLine(x,y,w,h);
+        // Enlarged letters often touch the sides of detector boxes,
+        // collapsing a word boundary. Reuse the independent ink reading.
+        if(one.confidence>=.97&&/^[가-힣]+(?: [가-힣]+)+$/u.test(one.text)){
+          for(const row of existing){
+            if(row.text.length<one.text.length&&compact(row.text)===compact(one.text))row.text=one.text;
+          }
+        }
         if(one.confidence<.94||!/[가-힣][.·…]{0,3}[?!]$/u.test(one.text))continue;
         const two=known?.text===one.text?known:await readLine(x,y,w,h,1.3);
         if(two.confidence<.91||two.text!==one.text)continue;

@@ -12,8 +12,8 @@ class Marian {
     const mem=this.kernel.memory;
     this.offset=0;
     const alloc=n=>{const p=this.offset;this.offset=(p+n+15)&~15;const delta=this.offset-mem.buffer.byteLength;if(delta>0)mem.grow(Math.ceil(delta/65536));return p;};
-    for(const n of manifest.names){
-      const t=await readPack(prefix(pair)+n);if(!t)throw Error("Incomplete pack. Remove it in Settings and download it again.");
+    for await(const [n,t] of packTensors(prefix(pair),manifest.names)){
+      if(!t)throw Error("Incomplete pack. Remove it in Settings and download it again.");
       if(t.scales){
         const [rows,cols]=t.shape;
         const ptr=alloc(t.weights.byteLength);new Int8Array(mem.buffer,ptr,t.weights.length).set(t.weights);
@@ -102,7 +102,21 @@ class Marian {
     }
     return {logits:this.mul(this.head,this.norm("model.decoder.layer_norm",x),this.logitsBias),cache};
   }
-  generate(ids,beamSize=4){
+  // On tiny inputs a greedy pivot can emit the same phrase all the way
+  // to the length cap. Suppress only the next identical continuation after
+  // three complete back-to-back cycles, not a word recurring in prose.
+  blockLoop(ids,logits){
+    const n=ids.length;
+    for(let width=1;width<=Math.min(12,n/3);width++){
+      let i=n-width;
+      while(i<n&&ids[i]===ids[i-width]&&ids[i]===ids[i-2*width])i++;
+      if(i!==n)continue;
+      const token=ids[n-width];
+      if(!ids.slice(n-width).some(id=>/\p{L}/u.test(this.decoderTokens[id]||"")))continue;
+      logits[token]=-Infinity;
+    }
+  }
+  generate(ids,beamSize=4,allowRepetition=false){
     const eos=this.c.eos_token_id??0,pad=this.c.pad_token_id,first=this.c.decoder_start_token_id??pad;
     const cross=this.encode([...ids,eos]),limit=Math.min(this.c.max_position_embeddings||512,260,Math.max(24,ids.length*3+15));
     const penalty=this.c.length_penalty??1,finished=[];
@@ -112,6 +126,7 @@ class Marian {
       for(const b of beam){
         const {logits,cache}=this.next(b.id,pos,b.cache,cross);
         logits[pad]=-Infinity;if(!pos)logits[eos]=-Infinity;
+        if(!allowRepetition&&pos>=3)this.blockLoop(b.ids,logits);
         // A single beam compares tokens from the same parent. Softmax
         // cannot change the argmax; avoid an exp and a second pass over
         // the vocabulary for every token on the Quick path.
@@ -163,7 +178,8 @@ class Marian {
     const tag=targetTag(settings.pair,settings.target,this.vocab);
     const prefix=tag===null?[]:[tag],width=settings.quality==="quick"?1:4;
     const limit=width===1?120:200,parts=[];
-    for(let i=0;i<ids.length;i+=limit)parts.push(this.generate(prefix.concat(ids.slice(i,i+limit)),width));
+    const repeating=/(\p{L}{1,18})(?:[^\p{L}\p{N}]{0,5}\1){2}/iu.test(s);
+    for(let i=0;i<ids.length;i+=limit)parts.push(this.generate(prefix.concat(ids.slice(i,i+limit)),width,repeating));
     const result=parts.join(" ").trim();if(!result)throw Error("No translation was produced. Check the source language and retry.");return result;
   }
 }

@@ -193,6 +193,41 @@ const FerryHorde=(()=>{
     const word=syllables.join(separator);
     return word[0].toUpperCase()+word.slice(1);
   }
+  function badgeName(row,to){
+    if(!row.nameBadge||row.incomplete||row.lang!=="ko"||!(row.confidence>=.85))return;
+    return fullName(row.text,to);
+  }
+  function fullName(text,to){
+    if(!/^[김이박최정강조윤장임한오서신권황안송전고문손양명류유홍진노남심우나차주백허지왕][가-힣]{2}$/u.test(text))return;
+    const lang=["en","es","it","fr","de","pt","pl","ro","id","tr","vi"].includes(to)?"en":to;
+    const alphabet=syllablesByLanguage[lang];if(!alphabet)return;
+    const family=alphabet.family[text[0]]||spelling(text[0],alphabet);
+    const given=spelling(text.slice(1),alphabet,lang==="ru"?"":"-");
+    return family+" "+given;
+  }
+  // A short proper-name compound in a Korean heading is not a command.
+  // Keep the chapter locator verbatim; never transliterate an entire prose
+  // sentence, a descriptive prefix, or a Latin-language publisher suffix.
+  const institutions={교도소:["Prison","Тюрьма"],구치소:["Detention Center","Следственный изолятор"],
+    고등학교:["High School","Старшая школа"],중학교:["Middle School","Средняя школа"],
+    대학교:["University","Университет"],병원:["Hospital","Больница"],경찰서:["Police Station","Полицейский участок"]};
+  function institutionTitle(text,to){
+    if(!["ru","en"].includes(to))return;
+    const parts=/^([가-힣]{2,3})\s*(교도소|구치소|고등학교|중학교|대학교|병원|경찰서)(\s*(?:[-·—]|[|])\s*(?:(?:제\s*)?\d+(?:화)?|chapter\s+\d+))?$/iu.exec(text.trim());
+    if(!parts)return;
+    const [,place,kind,number=""]=parts;
+    if(/^(?:소년|여자|남자|여성|남성|중앙|국립|시립|사립|종합|정신|대학|아동|어린이|비밀|최악|새로운|우리|지하|유령|사랑|죽음|최고|마지막|무인|미래|동물|특수|사설|도시|한국|미국|일본|중국|전국|국가|국제|일반|군사|임시|경찰|서울|부산|인천)$|[의한는던된을를]$/u.test(place))return;
+    if(to==="en")return spelling(place,syllablesByLanguage.en)+" "+institutions[kind][0]+number;
+    // Korean unaspirated stops voice between vowels or after a sonorant.
+    const name=Array.from(place,(letter,i)=>{
+      const syllable=spelling(letter,syllablesByLanguage.ru).toLowerCase();
+      if(!i)return syllable.replace(/^дж/u,"ч");
+      if(![0,4,8,16,21].includes((place.charCodeAt(i-1)-0xac00)%28))return syllable;
+      const voiced=({0:"г",3:"д",7:"б"})[Math.floor((letter.charCodeAt(0)-0xac00)/588)];
+      return voiced?voiced+syllable.slice(1):syllable;
+    }).join("");
+    return institutions[kind][1]+" «"+name[0].toUpperCase()+name.slice(1)+"»"+number;
+  }
   // A leading 아 in a name is easy to confuse with an interjection or
   // Russian "А". Only repair a standalone, capitalized phonetic match.
   function restoreInitial(source,value,to){
@@ -1239,8 +1274,187 @@ const FerryHorde=(()=>{
     return lead+(ru?"Говорят, "+modifier+subjectRu+(soon?" скоро ":" ")+verb:
       "They say the "+modifier+noun+(subject==="비행기"?" takes off":" leaves")+(soon?" soon":""))+end;
   }
+  // Resolve short fragments through their grammatical neighbors. 게 after
+  // -라는 is a nominalizer; 내 before an object noun is possessive. Neither
+  // should be inferred from the isolated syllable alone.
+  const consequences={
+    벌:["punishment","наказание"],처벌:["punishment","наказание"],형벌:["sentence","приговор"],
+    보상:["reward","награда"],대가:["price","цена"],운명:["fate","судьба"],희망:["hope","надежда"],
+    정의:["justice","справедливость"],사랑:["love","любовь"],행복:["happiness","счастье"]
+  };
+  const culpability={죄:["sins","грехи"],잘못:["mistakes","ошибки"],실수:["mistakes","ошибки"],
+    거짓말:["lies","ложь"],배신:["betrayal","предательство"]};
+  // A Korean conditional often drops the subject across several narrator
+  // captions. Carry only a stated first-person topic through a bounded
+  // declarative sequence. A question, new speaker or quoted line resets it.
+  const firstSubject=/^(?:나는|내가|저는|제가)/u;
+  function narratedConditional(line,ru,scene){
+    const rows=(scene||"").replace(/[ \t]/gu,"").replace(/\.{3,}/gu,"…").split("\n"),index=rows.indexOf(line);
+    if(index<0||rows.lastIndexOf(line)!==index)return;
+    const prior=rows.slice(Math.max(0,index-12),index);
+    let active=firstSubject.test(line);
+    for(let i=prior.length-1;!active&&i>=0;i--){
+      const previous=prior[i];
+      if(/[!?？！「」“”"]|^(?:넌|너는|너가|네가|그는|그가|그녀|우리|우린|당신|저희|그들)|(?:세요|하라|해라|하자|해요|입니다|습니다)[.。]?$/u.test(previous))break;
+      if(firstSubject.test(previous)){
+        active=/(?:다|다[.。…]|했지|였다|었다|았다)$/u.test(previous);break;
+      }
+    }
+    if(!active)return;
+    const content=line.replace(firstSubject,"");
+    const accept=/^기꺼이(?:받을|받아들일)수있다([.…!]*)$/u.exec(content);
+    if(accept&&prior.slice(-2).some(row=>/(?:거|것|이)라면[,，…]*$/u.test(row)))
+      return (ru?"я с готовностью это приму":"I’ll gladly accept it")+accept[1];
+    const where={이곳:["here","здесь"],여기:["here","здесь"],그곳:["there","там"],거기:["there","там"],
+      이방:["in this room","в этой комнате"],그방:["in that room","в той комнате"],
+      감옥:["in prison","в тюрьме"],교도소:["in prison","в тюрьме"],감방:["in a cell","в камере"],
+      이감방:["in this cell","в этой камере"],집:["at home","дома"],학교:["at school","в школе"]};
+    const part=/^([가-힣]{1,4}?)에(?:서)?(?:(\d{1,3})(년|개월|일|시간)(?:간|동안)?)?(갇히는|살아야하는|지내야하는|기다려야하는|머물러야하는|일해야하는)(?:거|것이)라면([,，…]*)$/u.exec(content);
+    if(!part||!where[part[1]])return;
+    const [,place,count,unit,action,end]=part,position=where[place][ru?1:0];
+    const continuing=/(?:거|것이)라면[,，…]*$/u.test(prior.at(-1)||"");
+    const opener=ru?(continuing?"если ":"Если "):(continuing?"if ":"If ");
+    const predicate=action==="갇히는"?(ru?"меня запрут":"I’m locked up"):
+      (ru?"мне придётся ":"I have to ")+{살아야하는:["live","прожить"],지내야하는:["stay","пробыть"],
+        기다려야하는:["wait","ждать"],머물러야하는:["stay","остаться"],일해야하는:["work","работать"]}[action][ru?1:0];
+    let duration="";
+    if(count){
+      const forms={년:["year","год","года","лет"],개월:["month","месяц","месяца","месяцев"],
+        일:["day","день","дня","дней"],시간:["hour","час","часа","часов"]}[unit];
+      const n=Number(count),last=n%10;
+      const ending=n%100>=11&&n%100<=14?3:last===1?1:last>=2&&last<=4?2:3;
+      duration=(ru?" ":" for ")+count+" "+(ru?forms[ending]:forms[0]+(n===1?"":"s"));
+    }
+    return opener+predicate+" "+position+duration+(end.replace("，",",")||",");
+  }
+  // Compound calls often contain a clipped assessment and a separate
+  // instruction. Translate both acts even if punctuation was lost in OCR.
+  function compoundCall(line,ru){
+    // Calling a person forward and reading a name with an age both
+    // identify a full name independently of a visible uniform tag.
+    const nextPerson=/^다음(?:사람)?([!！.])([가-힣]{3})([!！,])(?:나와|나오세요|앞으로)([!！.]*)$/u.exec(line);
+    if(nextPerson){
+      const name=fullName(nextPerson[2],ru?"ru":"en");
+      if(name)return (ru?"Следующий":"Next")+nextPerson[1].normalize("NFKC")+" "+name+nextPerson[3].normalize("NFKC")+" "+
+        (ru?"Выйдите вперёд":"Step forward")+(nextPerson[4].normalize("NFKC")||"!");
+    }
+    const identity=/^(?:이름은|성명은?|이름[:：])([가-힣]{3})[,，](?:나이(?:는)?)?([1-9]\d?)(?:세|살)([.…!]*)$/u.exec(line);
+    if(identity){
+      const name=fullName(identity[1],ru?"ru":"en"),age=Number(identity[2]),last=age%10;
+      const unit=age>=11&&age<=14?"лет":last===1?"год":last>=2&&last<=4?"года":"лет";
+      if(name)return (ru?"Имя — ":"Name: ")+name+", "+age+(ru?" "+unit:age===1?" year old":" years old")+identity[3];
+    }
+    const clearance=/^(아무것도없|이상없|문제없)(?:네|다|어|습니다|네요)?([.!…]?)(통과|다음|대기|들어가|가도돼)([.!…]*)$/u.exec(line);
+    if(clearance){
+      const [,state,mark,call,end]=clearance;
+      const result=state==="문제없"?(ru?"Всё в порядке":"No problem"):(ru?"Всё чисто":"All clear");
+      const next={통과:["Go ahead","Проходи"],다음:["Next","Следующий"],대기:["Stand by","Жди"],
+        들어가:["Come in","Входи"],가도돼:["You can go","Можешь идти"]}[call][ru?1:0];
+      return result+(mark||".")+" "+next+(end||".");
+    }
+    const echo=/^([가-힣]{2,4})([?？!！]+)(?:뭐가|무슨)\1(?:이)?라는(?:거지|거야|겁니까)([?？!！]+)$/u.exec(line);
+    if(echo){
+      const answer={합격:["Pass","Зачёт"],불합격:["Fail","Незачёт"],통과:["Passed","Пройдено"],
+        탈락:["Eliminated","Выбываю"],실패:["Failure","Провал"],취소:["Cancelled","Отменено"],거절:["Refused","Отказ"]}[echo[1]];
+      if(!answer)return;
+      const word=answer[ru?1:0];
+      return word+echo[2].normalize("NFKC")+(ru?" Что значит «"+word.toLowerCase()+"»":" What do you mean, “"+word.toLowerCase()+"”")+echo[3].normalize("NFKC");
+    }
+    const order=/^(?:(점호|수업|훈련|연습|휴식|검사)(?:끝|종료)([.!…]?))?(일동|전원|모두)(취침|기상|집합|해산|차렷|기립|착석)(?:한다|하세요)?([.!…]*)$/u.exec(line);
+    if(!order)return;
+    const [,phase,mark,,action,end]=order;
+    const lead=phase?{점호:["Roll call is over","Перекличка окончена"],수업:["Class is over","Урок окончен"],
+      훈련:["Training is over","Тренировка окончена"],연습:["Practice is over","Репетиция окончена"],
+      휴식:["Break’s over","Перерыв окончен"],검사:["Inspection is over","Проверка окончена"]}[phase][ru?1:0]+(mark||".")+" ":"";
+    return lead+{취침:["Everyone to bed","Всем спать"],기상:["Everyone up","Подъём"],집합:["Fall in","Всем построиться"],
+      해산:["Dismissed","Разойдись"],차렷:["Attention","Смирно"],기립:["Everyone stand","Всем встать"],착석:["Everyone sit down","Всем сесть"]}[action][ru?1:0]+(end||"!");
+  }
+  function localClause(text,to,scene){
+    const ru=to==="ru",line=text.replace(/\s+/gu,"").replace(/\.{3,}/gu,"…");
+    // Informal requests to identify oneself use 까다 idiomatically. Keep
+    // literal documents, other objects, and negative commands out of it.
+    const identity=/^(?:(?:새로)?(?:들어)?왔으면)?(?:네|니)?(?:호적|신상)(?:부터|을|이나)?까(?:봐|라|야지|야(?:할거|되는거|될거)아(?:냐|니야))([?!…]*)$/u.exec(line);
+    if(identity){
+      const question=/아(?:냐|니야)[?!…]*$/u.test(line);
+      if(question)return (ru?"Для начала представься, а":"Why don’t you introduce yourself first")+"?";
+      return (ru?"Расскажи о себе":"Tell us about yourself")+(identity[1]||".");
+    }
+    // The question and the terse charge that follows form an exchange.
+    // A crime category, e.g. a family relationship, must not disappear
+    // when an offline pivot shortens a noun phrase.
+    if(/^(?:죄명|혐의)(?:은|는)?[?…]*$/u.test(line)){
+      return (ru?"Обвинение":"Charge")+(line.match(/[?…]+$/u)?.[0]||"");
+    }
+    const charge=/^(존속살인|살인미수|특수절도|절도|사기|폭행)(?:죄)?(?:입니다|이에요|이야|다)([.…!]*)$/u.exec(line);
+    if(charge&&/(?:죄명|혐의|사건|재판|법원|교도소|감옥)/u.test(scene||"")){
+      const title={존속살인:["Parricide","Убийство родственника по восходящей линии"],
+        살인미수:["Attempted murder","Покушение на убийство"],특수절도:["Aggravated theft","Кража с отягчающими обстоятельствами"],
+        절도:["Theft","Кража"],사기:["Fraud","Мошенничество"],폭행:["Assault","Нападение"]}[charge[1]];
+      if(charge[1]==="존속살인"&&/(?:아버지와\s*어머니|부모)/u.test(scene))
+        return (ru?"Убийство родителей":"Parricide")+(charge[2]||".");
+      return title[ru?1:0]+(charge[2]||".");
+    }
+    if(/^(?:나는|저는)(?:그렇게|그리|이렇게)배웠다([.。]?)$/u.test(line))
+      return (ru?"Так меня учили":"That’s what I was taught")+(/[.。]$/u.test(line)?".":"");
+    if(/라면|기꺼이/u.test(line)){
+      const narrated=narratedConditional(line,ru,scene);if(narrated)return narrated;
+    }
+    if(/통과|없|라는|일동|전원|모두|다음|이름|성명/u.test(line)){
+      const spoken=compoundCall(line,ru);if(spoken)return spoken;
+    }
+    const order=/^(?:(힘빼|진정해|가만있어)([!.…]))?(움직이지|떠들지|건드리지|뛰지|말하지|만지지|울지|걱정하지)마(세요)?([!.…]*)$/u.exec(line.replace(/지매(?=[!.…]*$)/u,"지마"));
+    if(order){
+      const [,first,stop,verb,polite,end]=order;
+      const command={움직이지:["move","двигайся","двигайтесь"],떠들지:["make noise","шуми","шумите"],
+        건드리지:["touch it","трогай","трогайте"],뛰지:["run","беги","бегите"],말하지:["speak","говори","говорите"],
+        만지지:["touch it","трогай","трогайте"],울지:["cry","плачь","плачьте"],걱정하지:["worry","волнуйся","волнуйтесь"]}[verb];
+      const lead=first?{힘빼:["Relax","Расслабься"],진정해:["Calm down","Успокойся"],가만있어:["Stay still","Стой спокойно"]}[first][ru?1:0]+stop+" ":"";
+      return lead+(ru?"Не "+command[polite?2:1]:(polite?"Please don’t ":"Don’t ")+command[0])+(end||(stop==="!"?"!":""));
+    }
+    if(!/(?:라는게|거라고|고작|기껏|그래야|그걸로|그것으로|용서받|벌을받|처벌을받)/u.test(line))return;
+    const nearby=(scene||"").replace(/[ \t]/gu,"").replace(/\.{3,}/gu,"…");
+    const frame=/^(이|그|저)?([가-힣]{1,3}?)(?:이)?라는게(?:(고작|기껏해야)([.…]*))?$/u.exec(line);
+    if(frame&&Object.hasOwn(consequences,frame[2])){
+      const [,what,noun,limit,end=""]=frame;
+      if(!limit&&!nearby.includes(line+"\n고작")&&!nearby.includes(line+"\n기껏해야"))return;
+      const subject=consequences[noun][ru?1:0];
+      const article=what==="이"?"this ":what?"that ":"the ";
+      const whole=/[ое]$/u.test(subject)?"всё":subject==="приговор"?"весь":"вся";
+      const intro=ru?"И "+whole+" "+subject+" —":"And "+article+subject+" is";
+      return limit?intro+(ru?" всего лишь":" just")+end:intro;
+    }
+    const limited=/^(고작|기껏해야)([.…]*)$/u.exec(line);
+    if(limited&&/라는게\n(?:고작|기껏해야)/u.test(nearby))return (ru?"всего лишь":"just")+limited[2];
+    const object=/^(그걸로|그것으로|이걸로|이것으로)(내|제|우리)([가-힣]{1,3})(?:을|를)$/u;
+    const forgive=/^용서받을수있을까(?:요)?([?？!…]+)$/u;
+    const lines=nearby.split("\n");
+    for(let i=1;i<lines.length;i++){
+      const stem=object.exec(lines[i-1]);
+      if(!stem||!Object.hasOwn(culpability,stem[3])||line!==lines[i]&&line!==lines[i-1])continue;
+      const ending=forgive.exec(lines[i]);if(!ending)continue;
+      const [,how,owner,noun]=stem,plural=owner==="우리",thisOne=how.startsWith("이");
+      if(line===lines[i-1])return ru?"Неужели этого хватит,":
+        "Would "+(thisOne?"this":"that")+" be enough";
+      return (ru?"чтобы "+(plural?"нам":"мне")+" простили "+culpability[noun][1]:
+        "for "+(plural?"our":"my")+" "+culpability[noun][0]+" to be forgiven")+ending[1].replace(/？/gu,"?");
+    }
+    const justice=/^그래야(공평|공정|정당|정의롭)(?:하다|다)고([,…!.]*)$/u.exec(line);
+    if(justice){
+      const just=justice[1]==="정의롭";
+      const result=ru?just?"Только так восторжествует справедливость":"Только так будет справедливо":
+        just?"Only then would justice be served":"Only then would it be fair";
+      return (nearby.includes(",\n"+line)?result[0].toLowerCase()+result.slice(1):result)+justice[2];
+    }
+    const law=/^(죄|범죄|잘못)(?:를|을)(?:지으면|저지르면|하면)(?:벌|처벌)을받는다([.!]?)$/u.exec(line);
+    if(law){
+      const act={죄:["sin","грех"],범죄:["crime","преступление"],잘못:["wrongdoing","проступок"]}[law[1]];
+      return (ru?"За "+act[1]+" полагается наказание":"Every "+act[0]+" is punished")+law[2];
+    }
+  }
   function localDialogue(text,to,scene,draft){
     if(!["en","ru"].includes(to)||!/[가-힣]/u.test(text))return;
+    const fragment=localClause(text,to,scene);
+    if(fragment)return fragment;
     // This entry point receives offline dialogue only. Leave preflight
     // empty so the model sees the complete source, including the stutter.
     if(draft&&/(?:왔|오셨|도착했|출발)/u.test(text)){
@@ -1250,5 +1464,5 @@ const FerryHorde=(()=>{
     }
     return koreanLettering(text,to)||spokenKorean(text,draft,to,scene);
   }
-  return {translate,soundEffect,localDialogue,rejectCopies,maxLines,maxCharacters,canRetry:()=>Date.now()>=waitUntil};
+  return {translate,soundEffect,localDialogue,institutionTitle,badgeName,rejectCopies,maxLines,maxCharacters,canRetry:()=>Date.now()>=waitUntil};
 })();

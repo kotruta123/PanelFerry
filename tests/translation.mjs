@@ -98,3 +98,81 @@ for(const server of ["range","whole","wrong-range"]){
   assert.equal(requests.filter(r=>r.name==="source.spm").length,1);
 }
 if(!process.argv.includes("--fixture"))console.log("10-byte protobuf fields, malformed fields, BPE, twenty destination options, installed tokenizer repair and three interrupted-download recovery paths passed.");
+
+// Force a deterministic greedy cycle. A legitimate chant has the same
+// repeated source and must survive the guard without losing a beat.
+const runCycle=vm.runInContext(String.raw`(tokens,source)=>{
+  const net=new Marian();net.c={pad_token_id:3};net.decoderTokens=["","▁Go",",","<pad>"];
+  net.encoder={encode:()=>[1,2]};net.vocab={};net.encode=()=>[];
+  let steps=0;
+  net.next=(_,pos)=>{
+    steps++;const logits=new Float32Array([1,-3,-3,-3]);
+    if(pos<tokens.length)logits[tokens[pos]]=4;
+    return {logits,cache:[]};
+  };
+  return [net.translate(source,{quality:"quick"}),steps];
+}`,context);
+const repeatingTokens=Array(8).fill([1,2]).flat();
+assert.deepEqual([...runCycle(repeatingTokens,"문을 열어.")],["Go, Go, Go,",7]);
+assert.equal(runCycle(repeatingTokens,"가, 가, 가, 가!")[1],17);
+assert.deepEqual([...runCycle([1,1,1,1,1,1],"Stop!")],["Go Go Go",4]);
+assert.equal(runCycle([1,2,2,2,2,2],"Stop!")[1],7,"Punctuation alone does not count as a repeated word.");
+
+// Opt in only: fetch the app's pinned, data-only OPUS packs into RAM. No
+// text leaves the process. Use the real worker, SIMD decoder and two-stage
+// portable route; replace only browser messaging and IndexedDB.
+if(process.argv.includes("--portable")||process.argv.includes("--portable-all")){
+  const cases={ko:"문이 닫혔다.",en:"The door was closed.",ja:"ドアが閉まりました。",zh:"门关上了。",es:"Se cerró la puerta."};
+  store.clear();
+  const phrases=new Map(),outputs=[];
+  context.self=context;
+  context.importScripts=()=>{};
+  vm.runInContext(fs.readFileSync(path.join(root,"translator-worker.js"),"utf8"),context);
+  const app=vm.createContext({console,AbortController,URL,clearTimeout,setTimeout:(fn,delay)=>setTimeout(fn,delay).unref(),
+    FerryData:{read:async(_,keys)=>keys.map(k=>phrases.get(k)),write:async(_,pairs)=>pairs.forEach(([k,v])=>phrases.set(k,v))},
+    Worker:class {
+      postMessage(data){
+        context.postMessage=reply=>{
+          if(reply.texts)outputs.push({pair:data.pair,source:[...data.texts],texts:[...reply.texts]});
+          this.onmessage({data:reply});
+        };
+        context.onmessage({data});
+      }
+      terminate(){}
+    }});
+  app.window=app;
+  for(const name of ["model-data","effects","dialogue","linguistics","horde","device"])
+    vm.runInContext(fs.readFileSync(path.join(root,name+".js"),"utf8"),app);
+  for(const [lang,text] of Object.entries(cases)){
+    if(lang!=="ko"&&lang!=="en"&&!process.argv.includes("--portable-all"))continue;
+    const route=vm.runInContext("packRoute('"+lang+"','ru')",context);
+    for(const pair of route){
+      context.fetch=async(url,options)=>{
+        assert.ok(/^https:\/\/huggingface\.co\/Helsinki-NLP\/opus-mt-[a-zA-Z-]+\/resolve\/[0-9a-f]{40}\/[\w.]+$/u.test(url),url);
+        assert.ok(!options?.body);
+        return fetch(url,options);
+      };
+      context.pairId=pair;
+      await vm.runInContext("downloadPack(pairId,()=>{})",context);
+    }
+    context.fetch=async name=>{
+      assert.match(name,/^dot-(?:simd|scalar)\.wasm$/u,"The loaded pack must work without network access.");
+      return new Response(fs.readFileSync(path.join(root,name)));
+    };
+    const input={comic:true,lang,items:[{type:"image",regions:[{lang,text},{lang,text}]}]};
+    const run=()=>app.FerryDevice.translate(input,"ru","",()=>{},()=>true,()=>true,{engine:"portable",quality:"quick"});
+    outputs.length=0;phrases.clear();
+    const start=performance.now(),doc=await run(),translated=doc.items[0].regions[0];
+    assert.ok(!translated.translationIssue,translated.translationIssue);
+    assert.match(translated.translated,/двер[а-яё]*/iu,JSON.stringify(outputs));
+    assert.match(translated.translated,/закр[а-яё]*/iu,JSON.stringify(outputs));
+    assert.equal(doc.items[0].regions[1].translated,translated.translated);
+    assert.deepEqual(outputs.map(x=>x.pair),[...route]);
+    assert.ok(outputs.every(x=>x.texts.length===1),"Decode identical passages once per stage.");
+    const elapsed=performance.now()-start;
+    await run();
+    assert.equal(outputs.length,route.length,"A repeated read must work entirely from cache.");
+    console.log("OPUS "+route.join(" → ")+": "+translated.translated+" ("+Math.round(elapsed)+" ms incl. model load; cached reread: zero decodes)");
+    if(lang!=="en")for(const key of store.keys())if(key.startsWith(lang+"-en@"))store.delete(key);
+  }
+}

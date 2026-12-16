@@ -105,7 +105,11 @@ const FerryPaddle=(()=>{
         failed=true;close();
       }finally{rejectPending=null;}
     }
-    return {read,close};
+    // Both detector presets cap enlargement at 1.6x. On smaller images
+    // their raster and the CTC crops are byte-identical; a second scan
+    // cannot add information. Targeted retry tiles require at least 1 MP.
+    const canRefine=img=>Math.max(img.naturalWidth,img.naturalHeight)*1.6>1472;
+    return {read,close,canRefine};
   }
   // The isolated block is a second opinion on the syllable. A matching
   // full line can also contain punctuation outside that tight crop.
@@ -114,6 +118,17 @@ const FerryPaddle=(()=>{
     const text=FerryDialogue.clean(row.text,"ko");
     return text.startsWith(block.text)&&/^[가-힣][!?…~.]+$/u.test(text)&&
       FerryDialogue.sensible(text,row.confidence,true)&&FerryDialogue.coverage(row.box,block.box)>.6;
+  }
+  // The isolated-letter recognizer can read one perfectly printed syllable
+  // inside a caption with higher confidence than the line reader. A matching
+  // glyph at the same baseline corroborates the sentence, not a second reply.
+  function containsBlock(line,block){
+    if(!block.isolated||line.isolated||line.effect||line.confidence<.82||
+      !/^[가-힣]$/u.test(block.text)||!line.text.includes(block.text)||
+      !/[가-힣].*[가-힣]/u.test(line.text))return false;
+    const [,t,w,h]=line.box,[,y,a,b]=block.box;
+    return w>=a*1.65&&b>=h*.54&&b<=h*1.2&&Math.abs(t+h/2-y-b/2)<h*.23&&
+      FerryDialogue.coverage(line.box,block.box)>.85;
   }
   // A second scale can recover a clipped syllable but lose another line in the same panel.
   function reconcile(rows,retry){
@@ -135,8 +150,8 @@ const FerryPaddle=(()=>{
         continue;
       }
       const prior=merged[match];
-      if(punctuated(row,prior))merged[match]=row;
-      if(prior.display||prior.isolated||punctuated(prior,row))continue;
+      if(punctuated(row,prior)||containsBlock(row,prior))merged[match]=row;
+      if(prior.display||prior.isolated||punctuated(prior,row)||containsBlock(prior,row))continue;
       if(row.display||row.isolated){
         merged[match]=row;
         continue;
@@ -174,9 +189,34 @@ const FerryPaddle=(()=>{
     }
     return fragments;
   }
+  // Numbered uniforms: two small, separate labels on the same baseline.
+  // An isolated family name in this setting is not a verb or a title.
+  // Keep the number itself out of the translation and chapter vocabulary.
+  function badge(row,rows,width,height){
+    if(row.effect||row.ink?.length!==1||!/^[가-힣]{2,3}$/u.test(row.text))return false;
+    const [x,y,w,h]=row.box;
+    if(w>.28||w*width<1.45*h*height||w*width>3.7*h*height)return false;
+    const candidate=rows.find(r=>!r.effect&&!r.onPaper&&!r.outlined&&r.text===row.text&&
+      FerryDialogue.coverage(r.box,row.box)>.94);
+    if(!candidate)return false;
+    return rows.some(r=>{
+      if(r.effect||r.onPaper||r.outlined||r.confidence<.72||!/^[$S]?\d{2,6}$/u.test(r.text))return false;
+      const [l,t,a,b]=r.box,gap=Math.max(l-x-w,x-l-a);
+      if((r.text.length<3||a<w*.6)&&l+a<.99&&l>.01)return false;
+      return gap>w*.15&&gap<w*3&&a<w*1.65&&b>=h*.65&&b<=h*1.4&&Math.abs(t+b/2-y-h/2)<=h*.32;
+    });
+  }
   function regions(rows,width,height){
     const accepted=[],uncertain=[];
     let rescan=false;
+    const marks=rows.filter(r=>r.wordmark);
+    if(marks.length){
+      rows=rows.filter(r=>!marks.some(mark=>FerryDialogue.coverage(r.box,mark.box)>.4));
+      if(!rows.some(r=>/[가-힣]/u.test(r.text))){
+        accepted.signature=true;
+        return accepted;
+      }
+    }
     // Narrow end cards can contain only a right-aligned credit column.
     // Keep those names out of the story and its translation history.
     if(height<width&&rows.length>=4&&rows.every(r=>r.box[0]>.5)){
@@ -191,7 +231,7 @@ const FerryPaddle=(()=>{
     const lettering=rows.filter(r=>r.effect&&!rows.some(line=>!line.effect&&line.confidence>=.8&&
       line.box[2]>r.box[2]*1.6&&line.text.replace(/\s/gu,"").length>=r.text.length+2&&
       FerryDialogue.coverage(line.box,r.box)>.8));
-    const blocks=rows.filter(row=>row.isolated&&!rows.some(full=>punctuated(full,row)));
+    const blocks=rows.filter(row=>row.isolated&&!rows.some(full=>punctuated(full,row)||containsBlock(full,row)));
     const background=backgroundFragments(rows,width,height);
     for(let row of rows){
       if(background?.has(row))continue;
@@ -250,7 +290,7 @@ const FerryPaddle=(()=>{
           Math.abs(other.box[0]+other.box[2]/2-x-w/2)<.10&&
           other.box[3]>=h*.46&&Math.abs(other.box[1]-y)<1.35*h);
       const maxHeight=shout?.42:largeLine?.31:row.outlined?.30:emphasis?.26:.22;
-      if(!letters||h*height>width*maxHeight||w*width<.72*h*height)continue;
+      if(!letters||Math.round(h*height)>Math.round(width*maxHeight)||w*width<.72*h*height)continue;
       if(h*height>width*.13&&row.confidence<.94&&/^([가-힣])\1+$/u.test(row.text))continue;
       if(row.confidence<.60){
         // A repeating border pattern at a panel edge can be decoded as
@@ -264,6 +304,7 @@ const FerryPaddle=(()=>{
       }
       // Separate words on a baseline can arrive in detection order, right to left.
       const neighbor=accepted.find(line=>{
+        if(row.paperTone&&line.paperTone&&row.paperTone!==line.paperTone)return false;
         const [l,t,a,b]=line.box;
         const gap=Math.max(l-x-w,x-l-a)*width;
         const unit=Math.min(h,b);
@@ -305,7 +346,13 @@ const FerryPaddle=(()=>{
         result.signature=true;
       }
     }
-    for(const r of result)r.paddle=true;
+    for(const r of result){
+      r.paddle=true;
+      if(!badge(r,rows,width,height))continue;
+      r.nameBadge=true;
+      const [x,,w]=r.box;
+      if(r.confidence<.85||x<.012||x+w>.988)r.incomplete=true;
+    }
     // A weak duplicate in the middle of a confirmed line is already covered.
     const uncovered=uncertain.filter(box=>!result.some(r=>r.ink.some(line=>FerryDialogue.coverage(box,line)>.65))&&
       !accepted.some(r=>r.confidence>=.9&&FerryDialogue.coverage(box,r.box)>.94&&

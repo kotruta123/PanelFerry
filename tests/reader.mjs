@@ -423,6 +423,24 @@ webContext.window=webContext;
 for(const name of ["model-data","effects","dialogue","horde","device"])
   vm.runInContext(fs.readFileSync(new URL(name+".js",root),"utf8"),webContext);
 const soundEffect=vm.runInContext("FerryHorde.soundEffect",webContext);
+const badgeRows=(text,opts={})=>paddle.regions([
+  {box:[.29,.12,.17,.032],text,confidence:.95,...opts},
+  {box:[.55,.12,.17,.03],text:"1207",confidence:.98}
+],690,1600);
+const nameTags=badgeRows("왕오혁");
+assert.equal(nameTags.length,1);
+assert.equal(nameTags[0].nameBadge,true);
+assert.equal(badgeRows("김민수",{confidence:.74})[0].incomplete,true);
+assert.equal(badgeRows("김민수",{onPaper:true})[0].nameBadge,undefined);
+assert.equal(badgeRows("정말로",{box:[.18,.25,.17,.032]})[0].nameBadge,undefined);
+const tagged=async (regions,target,savedPhrases=[])=>{
+  const result=await webContext.FerryDevice.translate({comic:true,lang:"ko",items:[{type:"image",regions}]},
+    target,"",()=>{},()=>false,()=>true,{engine:"portable",savedPhrases});
+  return result.items[0].regions[0].translated;
+};
+assert.equal(await tagged(nameTags,"ru"),"Ван Охёк");
+assert.equal(await tagged(badgeRows("김민수"),"es"),"Kim Min-su");
+assert.equal(await tagged(nameTags,"ru",[{source:"왕오혁",target:"ru",translation:"Мой вариант"}]),"Мой вариант");
 assert.equal(soundEffect("안","en",true),undefined,"Ordinary words must not become split sound fragments.");
 assert.equal(soundEffect("안","en",true,heartbeat.graphic),"da!");
 assert.equal(soundEffect("두근","ru",true),"Тук");

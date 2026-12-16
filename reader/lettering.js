@@ -21,7 +21,8 @@ const FerryLettering=(()=>{
     const [x,y,w,h]=region.box;
     const glyph=region.ink?.length?Math.min(85,Math.max(5,h*height/region.ink.length)):h*height;
     const margin=(region.effect==="red"?Math.max(30,width*.05):Math.min(30,Math.max(3,glyph*.27)))*scale;
-    const px=region.paddle||extraWidth?Math.min((margin+extraWidth)/width,x*.9,(1-x-w)*.9):margin/width;
+    const compact=region.display&&region.paddle&&!region.effect&&w<.38&&region.ink?.length===1;
+    const px=region.paddle||extraWidth?Math.min((compact&&!extraWidth?Math.min(margin,8):margin+extraWidth)/width,x*.9,(1-x-w)*.9):margin/width;
     // Display type can begin just below a hard panel edge. Its detector
     // measures the full ink band, so keep vertical padding inside the gutter.
     const vertical=region.display?Math.min(margin,Math.max(4,h*height*.08)):margin;
@@ -33,7 +34,9 @@ const FerryLettering=(()=>{
       const left=Math.min((gradient?.11:0)*scale+margin/width,x*.9),top=Math.min(margin/height,y*.99);
       box=[x-left,y-top,w+left+Math.min(margin/width,(1-x-w)*.9),h+top+Math.min(margin/height,(1-y-h)*.99)];
     }
-    if(box[0]<=0||box[1]<0||box[0]+box[2]>=1||box[1]+box[3]>1)return null;
+    const edgeCaption=region.paddle&&!region.effect&&!region.outlined&&!region.glowing&&region.confidence>=.85&&w>.65;
+    if(box[0]<0||box[1]<0||box[0]+box[2]>1||box[1]+box[3]>1||
+       !edgeCaption&&(box[0]===0||box[0]+box[2]===1))return null;
     if(!region.paddle&&(box[1]===0||box[1]+box[3]===1))return null;
     for(const r of others){
       if(r===region||!validBox(r.box))continue;
@@ -244,6 +247,20 @@ const FerryLettering=(()=>{
       }
     }
     if(repaint<Math.max(8,w*h*.0027)||repaint>w*h*.38)return null;
+    // On a very dark, uniform sign even the solid lettering may only
+    // differ by 20–30 levels. Follow the dim fringe inside the recognized
+    // lines, never beyond the plate or across a strongly contrasting rule.
+    if(bg.gradients&&bg.mean<40&&!foreground.length&&inkBoxes.length>1){
+      for(const [l,t,r,b] of slots){
+        for(let y=Math.max(1,Math.floor(t));y<Math.min(h-1,b);y++){
+          for(let x=Math.max(1,Math.floor(l));x<Math.min(w-1,r);x++){
+            const p=y*w+x,j=p*4,k=p*3;
+            const delta=data[j+1]-estimated[k+1];
+            if(delta>=2&&delta<60&&Math.abs(data[j]-estimated[k])<60&&Math.abs(data[j+2]-estimated[k+2])<60)marked[p]=1;
+          }
+        }
+      }
+    }
     // Include antialiasing and JPEG fringes immediately around the confirmed glyphs.
     // On dark shaded paper a colored glow can extend well past the bright letter core.
     const glow=bg.rows&&bg.mean<90;
@@ -919,10 +936,12 @@ const FerryLettering=(()=>{
   // both directions keeps rounded letters and random diagonals upright.
   function printStyle(data,w,h,lines,layer,text){
     if(!layer?.background||(!layer.flat&&!layer.uniform&&!layer.pastel)||layer.tint||layer.textured)return;
-    const letters=text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu);
-    if(!letters||letters.length<4||letters.length<text.replace(/\s/gu,"").length*.58)return;
+    const eastAsian=/[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
+    const letters=eastAsian?text.match(/[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu):
+      text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu);
+    if(!letters||letters.length<(eastAsian?2:4)||letters.length<text.replace(/\s/gu,"").length*.58)return;
     const [x,y,a,b]=lines.reduce((longest,line)=>line[2]>longest[2]?line:longest);
-    if(b<12||b>100||a<b*2||a*b>120000)return;
+    if(b<12||b>(eastAsian?215:100)||a<b*(eastAsian?1.35:2)||a*b>155000)return;
     const left=Math.max(0,Math.floor(x)),right=Math.min(w,Math.ceil(x+a));
     const start=Math.max(0,Math.floor(y)),end=Math.min(h,Math.ceil(y+b));
     const width=right-left,pad=Math.ceil(b*.25)+2;
@@ -952,8 +971,8 @@ const FerryLettering=(()=>{
     const italic=score(lean)>Math.max(score(upright)*1.035,score(reverse)*1.10);
     // Ink area divided by the number of horizontal and vertical stroke
     // runs estimates pen width independently of the size of the print.
-    const caps=letters.every(l=>l===l.toUpperCase());
-    const stroke=count/runs/height,normal=caps?.12:height<18?.095:.087;
+    const caps=!eastAsian&&letters.every(l=>l===l.toUpperCase());
+    const stroke=count/runs/height,normal=eastAsian?.093:caps?.12:height<18?.095:.087;
     const weight=stroke>normal*1.60?850:stroke>=normal?700:400;
     const cap=Math.round(height*(caps?1.5:1.28));
     // Favor the solid ink over the antialiased boundary. Unlike a generic
@@ -964,7 +983,7 @@ const FerryLettering=(()=>{
       if(Math.abs(luminance(rgb)-paper)>105)layer.foreground=hexColor(rgb);
       break;
     }
-    return {italic,weight,cap};
+    return {italic,weight,cap,display:eastAsian&&height>=38};
   }
   // Tighten a single cloud-shaped balloon to its solid black lettering.
   // Artwork in the colored corners must never become part of the mask.
@@ -1150,15 +1169,93 @@ const FerryLettering=(()=>{
     }
     return {rgba,background:color,foreground:"#171717",flat:false,pastel:lines};
   }
+  // A small sewn name tag has its own paper and border. The two sides of
+  // the OCR crop show the uniform, not the material behind the letters.
+  // Trace the warm, light interior column by column; reject a missing tag
+  // instead of interpolating the shirt over the entire label.
+  function badgeLayer(data,w,h,[x,y,a,b]){
+    if(a<35||b<14||a*b>65000)return null;
+    const columns=[],tops=[],bottoms=[];
+    for(let u=Math.max(1,Math.floor(x));u<Math.min(w-1,x+a);u++){
+      const points=[];
+      for(let v=Math.max(1,Math.floor(y));v<Math.min(h-1,y+b);v++){
+        const i=(v*w+u)*4,r=data[i],g=data[i+1],blue=data[i+2];
+        if(r>=g-5&&r-blue>16&&g-blue>3&&r>126&&g>92&&blue>65)points.push(i);
+      }
+      if(points.length<b*.15)continue;
+      const t=Math.floor(points[0]/4/w),d=Math.floor(points.at(-1)/4/w);
+      if(d-t<b*.47)continue;
+      columns.push({u,t,d,color:[0,1,2].map(c=>median(points.map(i=>data[i+c])))});
+      tops.push(t);bottoms.push(d);
+    }
+    if(columns.length<a*.60)return null;
+    const top=median(tops),bottom=median(bottoms),left=columns[0].u,right=columns.at(-1).u;
+    if(bottom-top<b*.5||right-left<a*.75)return null;
+    const rgba=new Uint8ClampedArray(data.length);
+    let ink=0,j=0;
+    for(let u=left;u<=right;u++){
+      while(j+1<columns.length&&columns[j+1].u<=u)j++;
+      const near=columns.slice(Math.max(0,j-3),j+4);
+      const t=median(near.map(col=>col.t)),d=median(near.map(col=>col.d));
+      if(Math.abs(t-top)>b*.23||Math.abs(d-bottom)>b*.23)return null;
+      const color=[0,1,2].map(c=>median(near.map(col=>col.color[c])));
+      for(let v=t;v<=d;v++){
+        const p=4*(v*w+u);
+        if(data[p+3]<255)return null;
+        if(data[p+1]<65)ink++;
+        rgba.set(color,p);rgba[p+3]=255;
+      }
+    }
+    if(ink<a*b*.04||ink>a*b*.38)return null;
+    return {rgba,foreground:"#20151a",badge:[left+1,top+1,right-left-1,bottom-top-1]};
+  }
   function sampleRepair(img,region,box,wide=false,foil=false){
     const W=img.naturalWidth,H=img.naturalHeight;
-    const x=Math.floor(box[0]*W),y=Math.floor(box[1]*H),w=Math.ceil((box[0]+box[2])*W)-x,h=Math.ceil((box[1]+box[3])*H)-y;
+    const x=Math.floor(box[0]*W),w=Math.ceil((box[0]+box[2])*W)-x;
+    let y=Math.floor(box[1]*H),h=Math.ceil((box[1]+box[3])*H)-y;
     if(w*h>870000||w<12||h<10)return null;
     const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
     try{
       const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,x,y,w,h,0,0,w,h);
       const lines=(region.ink?.length?region.ink:[region.box]).map(([l,t,a,b])=>[l*W-x,t*H-y,a*W,b*H]);
-      const pixels=ctx.getImageData(0,0,w,h).data;
+      let pixels=ctx.getImageData(0,0,w,h).data;
+      if(region.nameBadge){
+        if(wide||lines.length!==1||region.confidence<.85)return null;
+        const tag=badgeLayer(pixels,w,h,lines[0]);
+        return tag&&{...tag,box:[x/W,y/H,w/W,h/H],w,h};
+      }
+      // Wide webtoon captions are often padded across the horizontal
+      // rule at a strip boundary. Require three rows of blank paper after
+      // that rule; do not sample the panel above it as a side decoration.
+      if(region.paddle&&!region.effect&&!region.glowing&&!region.outlined&&region.confidence>=.85&&
+         region.box[2]>.60&&h>48){
+        const margin=reverse=>{
+          let rule=false,blank=0;
+          for(let k=0;k<h*.25;k++){
+            const row=reverse?h-1-k:k;
+            let paper=0;
+            for(let col=0;col<w;col+=4)if(pixels[(row*w+col)*4+1]>234)paper++;
+            if(paper<w*.025)rule=true;
+            blank=paper>=w*.24?blank+1:0;
+            if(blank===3)return rule?k-2:0;
+          }
+          return 0;
+        };
+        const start=margin(false),end=h-margin(true);
+        if(start||end<h){
+          if(lines.some(([,t,,b])=>t+b*.35<start||t+b*.65>end))return null;
+          for(const line of lines){
+            line[3]=Math.min(end,line[1]+line[3])-Math.max(start,line[1]);
+            line[1]=Math.max(0,line[1]-start);
+          }
+          pixels=pixels.subarray(start*w*4,end*w*4);y+=start;h=end-start;
+        }
+        // An edge-touching box is safe only when the outermost columns
+        // contain paper. Shrinking through a glyph leaves a dark fragment.
+        if(x===0||x+w===W)for(let row=0;row<h;row++){
+          if(x===0&&pixels[row*w*4+1]<222||x+w===W&&pixels[((row+1)*w-1)*4+1]<222)return null;
+        }
+      }
       if(foil){
         const label=FerryTilt.foilLayer(pixels,w,h,lines[0],restorePaper,spread);
         return label&&{box:[x/W,y/H,w/W,h/H],w,h,...label};
@@ -1225,6 +1322,7 @@ const FerryLettering=(()=>{
         (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||
         (captions&&!region.paddle&&lines.length>1&&printedLayer(pixels,w,h,lines,edges))||
         repair(pixels,w,h,lines)||curvedPaper(pixels,w,h,lines,region)||pastelPaper(pixels,w,h,lines,region);
+      if(captions&&region.confidence<.7&&layer&&!layer.uniform&&!layer.flat&&luminance(layer.background)<110)return null;
       // Both side samples can agree because the search for clipped ink
       // reached both shoulders of an oval. If the interior is white but
       // the proposed fill is not, retry a tighter crop before balloonSpace
@@ -1246,13 +1344,17 @@ const FerryLettering=(()=>{
       // exclamation point. Preserve that emphasis on verified uniform paper.
       const enlarged=burst||region.paddle&&!region.outlined&&layer?.uniform&&lines.length===1&&
         (region.display||lines[0][3]>=W*.22);
-      const style=!enlarged&&printStyle(pixels,w,h,lines,layer,region.text);
+      const style=printStyle(pixels,w,h,lines,layer,region.text);
       return layer&&{box:[x/W,y/H,w/W,h/H],w,h,burst:enlarged,style,...layer};
     }finally{canvas.width=canvas.height=1;}
   }
   function balloonSpace(img,layer,region,others){
     const W=img.naturalWidth,H=img.naturalHeight;
     const left=Math.round(layer.box[0]*W),top=Math.round(layer.box[1]*H),right=left+layer.w,bottom=top+layer.h;
+    if(layer.badge){
+      const [x,y,a,b]=layer.badge;
+      return {frame:layer.box,inset:0,textFrame:[(left+x)/W,(top+y)/H,a/W,b/H]};
+    }
     const shortLine=region.paddle&&region.ink?.length===1&&layer.w<layer.h*2;
     const xPad=Math.min(110,Math.floor(layer.w*(shortLine?1:.45))),yPad=Math.min(145,Math.floor(layer.h*1.45));
     const x=Math.max(0,left-xPad),y=Math.max(0,top-yPad);
@@ -1264,6 +1366,37 @@ const FerryLettering=(()=>{
     c.width=c.height=1;
     const nearby=others.filter(r=>r!==region&&Array.isArray(r.box)&&r.box.length===4&&r.box.every(Number.isFinite))
       .map(r=>{const [a,b,ww,hh]=r.box;return [a*W,b*H,(a+ww)*W,(b+hh)*H];});
+    // A very confident isolated syllable is not necessarily the complete
+    // caption. Only replace it when no unaccounted dark print continues
+    // across the same white baseline. A weak crop can also cut through
+    // the bottom consonant of a Hangul block.
+    if(region.paddle&&region.ink?.length===1&&!region.outlined&&!region.glowing&&
+       (region.isolated||region.confidence<.78)&&Math.min(...color)>=236){
+      const [l,t,a,b]=region.ink[0].map((v,i)=>Math.round(v*(i%2?H:W)));
+      const printed=(x1,y1,x2,y2,side)=>{
+        if(nearby.some(([l,t,r,d])=>x1<r&&x2>l&&y1<d&&y2>t))return false;
+        const area=(x2-x1)*(y2-y1);
+        if(x2-x1<5||y2-y1<4)return false;
+        let dark=0,white=0,rows=0;
+        for(let v=y1;v<y2;v++){
+          let ink=0;
+          for(let u=x1;u<x2;u++){
+            const p=4*((v-y)*w+u-x);
+            if(data[p+1]>=230)white++;
+            if(Math.max(data[p],data[p+1],data[p+2])>115)continue;
+            if(u>=left&&v>=top&&u<right&&v<bottom&&layer.rgba[4*((v-top)*layer.w+u-left)+3]>128)continue;
+            ink++;
+          }
+          if(ink>=2)rows++;
+          dark+=ink;
+        }
+        return white>=area*.55&&dark>=area*.065&&rows>=(y2-y1)*(side?.34:.32);
+      };
+      const reach=Math.ceil(b*.92),depth=Math.ceil(b*.45);
+      if(region.isolated&&b>=W*.07&&
+         (printed(Math.max(x,l-reach),t,l,t+b,true)||printed(l+a,t,Math.min(x+w,l+a+reach),t+b,true)))return null;
+      if(region.confidence<.78&&printed(l,t+b,l+a,Math.min(y+h,t+b+depth),false))return null;
+    }
     function clear(l,t,r,b){
       if(l<x||r>x+w||t<y||b>y+h||nearby.some(([a,d,ar,db])=>l<ar&&r>a&&t<db&&b>d))return false;
       let outliers=0;
@@ -1576,9 +1709,11 @@ const FerryLettering=(()=>{
       layer=printedLayer(data,w,h,lines);
     }
     if(!layer)return null;
+    const style=row.text&&printStyle(data,w,h,lines,layer,row.text);
     const {rows,background,foreground,white,uniform}=layer;
     if(rows.some(rgb=>deviation(rgb,background)>90))return null;
-    return {left,top,w,h,inset:Array(h).fill(layer.inset),paper:rows,foreground,mask:{lines,white,uniform,central:background}};
+    return {left,top,w,h,inset:Array(h).fill(layer.inset),paper:rows,foreground,
+      mask:{lines,white,uniform,central:background,...(style?.display?{style}:{})}};
   }
   // Classify once across the cut. Only retain runs of stroke positions,
   // so each strip can rebuild its own background from the original pixels.
@@ -1633,8 +1768,12 @@ const FerryLettering=(()=>{
       ctx.translate(0,-offset);
       return FerryEffects.paint(c,ctx,{...layer,w:c.width,h:height},region.translated);
     }
+    // Measure the lettering once on the uncut source. Both image strips
+    // must use exactly the same weight, size and baseline at every zoom.
+    const style=region.seam.mask?.style;
+    const cap=style?.display?Math.min(style.cap,Math.floor(width*.26)):Math.min(maxSize,Math.floor(width*.056));
     const layout=fitLines(ctx,region.translated,c.width-5-2*Math.max(...region.seam.inset),height-4,
-      5,Math.min(maxSize,Math.floor(width*.056),height));
+      5,Math.min(cap,height),false,style);
     if(layout){
       const {lines,step}=layout;
       const offset=lower?upper:0;
@@ -1737,7 +1876,8 @@ const FerryLettering=(()=>{
         return c;
       }
       const scale=layer.darkTitle?.13:(layer.burst||layer.tint)?.115:.056;
-      const max=Math.min(layer.style?.cap||100,Math.floor(c.height*.80),Math.max(12,Math.round(W*scale)));
+      const max=Math.min(layer.style?.cap||100,Math.floor(c.height*.80),
+        layer.style?.display?Math.round(W*.26):Math.max(12,Math.round(W*scale)));
       // Narrow replies can contain a single long inflected word. Use the
       // actual printable width as well as the page scale for the lower bound.
       const available=Math.round(textWidth*W)-5-2*layer.inset-(layer.style?.italic?Math.ceil(max*.18):0);
@@ -1784,7 +1924,10 @@ const FerryLettering=(()=>{
     // A scroll measurement forces layout. Search the size range instead
     // of forcing a separate layout for every intervening pixel.
     const cap=layer.style?Math.max(12,Math.round(layer.style.cap*W/(box[2]*width))):Infinity;
-    let fits=0,lo=5,hi=Math.min(layer.burst?80:32,cap,Math.floor(H/1.12),Math.floor(W));
+    // Display type can be much larger than 32 CSS pixels when a narrow
+    // webtoon strip fills a desktop reader. Respect the measured ink size
+    // at this zoom and shrink to fit the translated words and line count.
+    let fits=0,lo=5,hi=Math.min(layer.style?.display?cap:layer.burst?80:32,cap,Math.floor(H/1.12),Math.floor(W));
     while(lo<=hi){
       const px=(lo+hi)>>1;
       el.style.fontSize=px+"px";

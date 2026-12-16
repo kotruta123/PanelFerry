@@ -72,6 +72,8 @@ try{
     const fetchPage=window.fetch;
     window.fetch=(url,options)=>{
       if(!String(url).startsWith(window.FERRY_WEB_CONFIG.aiOrigin+"/"))return fetchPage(url,options);
+      if(options.credentials!=="omit"||options.referrerPolicy!=="no-referrer"||options.cache!=="no-store"||options.redirect!=="error")
+        throw Error("Image requests require the private transport settings.");
       const {image,texts,to}=JSON.parse(options.body);
       visionTest.requests.push({to,mime:image?.mime,length:image?.data?.length,texts:!!texts,
         authorized:options.headers.authorization==="Bearer fixture-token"&&options.headers["X-Panel-Chapter"]==="a".repeat(64),jpeg:image?.data?.startsWith("/9j/")});

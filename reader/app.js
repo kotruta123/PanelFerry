@@ -262,6 +262,7 @@
     put(current).catch (() => { });
   }
   function change(view, keep = false) {
+    releasePageText();
     if(view!=="home")FerryWelcome.leave();
     FerryLayout.close();
     clearTimeout(progressTimer);clearTimeout(toastTimer);$("#toast").textContent="";
@@ -833,6 +834,51 @@
         (r.translated&&r.translated!==r.text?'<span dir="auto" lang="'+esc(current.doc.target)+'">'+esc(r.translated)+'</span>':"")+
         '</button>').join("")+'</details></figcaption>';
   }
+  // Webtoons split a single drawing into consecutive image files, including
+  // through balloons. Keep the transcript with its panel, but never insert a
+  // visible row between the files. A viewport observer drives the controls
+  // without measuring a whole chapter on every scroll event.
+  let pageObserver;
+  const visibleStrips=new Set();
+  function releasePageText(){
+    pageObserver?.disconnect();pageObserver=null;visibleStrips.clear();
+    $(".bottomnav [data-do=pageText]")?.remove();
+  }
+  function pageNotes(){
+    return [...visibleStrips].filter(el=>el.isConnected&&!el.hidden&&el.querySelector(".panel-script"))
+      .sort((a,b)=>Number(a.id.slice(6))-Number(b.id.slice(6)));
+  }
+  function updatePageText(){
+    if(!pageObserver)return;
+    const hide=!pageNotes().length;
+    for(const button of document.querySelectorAll("[data-do=pageText]")){
+      if(button.hidden!==hide)button.hidden=hide;
+    }
+  }
+  function attachPageText(){
+    const root=$(".reading-content.continuous");
+    if(!root||renderedMode!=="translated")return;
+    $(".bottomnav").insertAdjacentHTML("beforeend",'<button hidden class="nav" data-do="pageText" aria-label="Text on this page">'+ic("dialogue")+'Page text</button>');
+    root.insertAdjacentHTML("afterend",'<button hidden class="mini strip-notes" data-do="pageText" title="Text on this page" aria-label="Text on this page">'+ic("dialogue")+'</button>');
+    $(".focus-top").insertAdjacentHTML("beforeend",'<button hidden class="mini" data-do="pageText" aria-label="Text on this page">'+ic("dialogue")+'</button>');
+    pageObserver=new IntersectionObserver((entries,observer)=>{
+      if(observer!==pageObserver)return;
+      for(const row of entries){
+        if(row.isIntersecting)visibleStrips.add(row.target);
+        else visibleStrips.delete(row.target);
+      }
+      updatePageText();
+    });
+    for(const el of root.querySelectorAll(".comic-strip"))pageObserver.observe(el);
+  }
+  function showPageText(){
+    const panels=pageNotes();if(!panels.length)return;
+    dialog("Text on this page",'<div class="find-results"></div>');
+    const list=modal.querySelector(".find-results");
+    for(const panel of panels)for(const button of panel.querySelectorAll(".panel-script .find-hit")){
+      list.append(button.cloneNode(true));
+    }
+  }
   function figure(item, i, mode, retained) {
     const src=retained?.getAttribute("src")||artSrc(item,i),local=item.localImage;
     if(!src&&!local)return '<p class="notice warn">'+esc(item.error||"Image unavailable.")+'</p>';
@@ -894,7 +940,7 @@
         jobs.push({art,size});
       }
       pendingPieces.clear();fitAll=false;
-      let updated=false;
+      let updated=false,notesChanged=false;
       for(const {art,size} of jobs){
         const overlays=art.querySelectorAll(".overlay");
         const i=Number(overlays[0].dataset.item),item=current?.doc.items[i];
@@ -919,11 +965,13 @@
           if(caption)caption.outerHTML=next;
           else if(next)figure.insertAdjacentHTML("beforeend",next);
           if(next&&expanded)figure.querySelector(".panel-script").open=true;
+          notesChanged=true;
         }
         if(renderedMode!=="translated")continue;
         if(!!item.placementReview===failed)continue;
         item.placementReview=failed;updated=true;
       }
+      if(notesChanged)updatePageText();
       if(updated&&live?.rec===current)liveStatus();
     });
   }
@@ -945,6 +993,7 @@
   }
   function reader() {
     if (!current)return go("home");
+    releasePageText();
     const d = current.doc, mode = d.originalOnly ? "original" : prefs.mode;
     const continuous=isContinuous(d,mode);renderedMode=mode;
     const illustrated=d.items.some(it=>it.type==="image");
@@ -978,7 +1027,7 @@
       if(typeof window.PanelHost?.immersive!=="function"&&!FerryDevice.apple)return false;
       return FerryDevice.call("immersive",{enabled:on});
     }});
-    attachLocal(main);fit();if(live)liveStatus();showNext();
+    attachPageText();attachLocal(main);fit();if(live)liveStatus();showNext();
 
   }
   function legacyArtNote(doc){
@@ -1456,6 +1505,7 @@
     if(details&&el.querySelector(".panel-script[open]"))details.open=true;
     if(retained&&incoming)incoming.replaceWith(retained);
     el.replaceChildren(hold.content);el.hidden=!!hidePromotion(item,renderedMode);attachLocal(el);
+    if(visibleStrips.has(el))updatePageText();
     if(above){const diff=el.getBoundingClientRect().height-before.height;if(diff)scrollBy(0,diff);}
     if(el.querySelector(".overlay"))fit(el);
   }
@@ -2150,6 +2200,7 @@
       preparation.issue="";startNext(preparation);return;
     }
     if(a==="stopNext"){cancelPreload();return;}
+    if(a==="pageText")return showPageText();
     if(a==="findChapter")return findPanel();
     if(a==="fullscreen")return FerryFullscreen.active?FerryFullscreen.leave():FerryFullscreen.enter();
     if(a==="focusReveal")return FerryFullscreen.reveal();

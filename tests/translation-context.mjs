@@ -827,3 +827,127 @@ assert.ok(fallbackDialog[0].aiIssue);
 env.PanelHost.compact=originalCompact;
 env.FerryAccount.aiSession=priorSession;
 console.log("Transit narration and complete spoken lines use scene evidence in both local routes and during automatic fallback.");
+
+// The same failure shapes occur in balloons and in text-only narration:
+// dropped negatives, isolated bound nouns and a question across two boxes.
+const speechFixture=["힘 빼! 움직이지 마!","으윽, 으으윽…!","죄를 지으면 벌을 받는다",
+  "그래야 공평하다고,","그래야 정의롭다고…","그 벌이라는 게 고작…","그걸로 내 죄를","용서받을 수 있을까?","합격♥"];
+const expectedSpeech=["Расслабься! Не двигайся!","Ух-ух…!","За грех полагается наказание",
+  "Только так будет справедливо,","только так восторжествует справедливость…","И всё наказание — всего лишь…",
+  "Неужели этого хватит,","чтобы мне простили грехи?","Зачёт♥"];
+const noInference=native.length+packs.length;
+for(const mode of ["device","portable"]){
+  const rows=speechFixture.map(text=>({text,confidence:.98,cropped:true}));
+  assert.deepEqual(lines(await translate("ko",rows,"ru",mode)),expectedSpeech);
+  const splitAnswer=await translate("ko",["용서받을 수 있을까?"],"en",mode,
+    {neighbors:{before:[{text:"이걸로 우리 실수를",lang:"ko",lettering:true}]}});
+  assert.deepEqual(lines(splitAnswer),["for our mistakes to be forgiven?"]);
+  for(const [lang,text] of [["ja","動くな！"],["ko","움직이지 마!"],["zh","别动！"],["en","Don’t move!"],["es","¡No te muevas!"]]){
+    assert.deepEqual(lines(await translate(lang,[text],"ru",mode)),["Не двигайся!"]);
+  }
+}
+assert.equal(native.length+packs.length,noInference);
+for(const [lang,intro,name,rendered] of [
+  ["ja","ミソラと呼んでください。","ミソラ","Мисора"],
+  ["ko","저는 세라라고 합니다.","세라","Сэра"],
+  ["zh","请叫我晓云。","晓云","Сяоюнь"],
+  ["en","Please call me June.","JUNE","Джун"],
+  ["es","Llámame Alma.","ALMA","Альма"]
+]){
+  const page={...panel(intro,lang,{...modelRow,translated:"Зовите меня "+rendered+"."}),outputTarget:"ru"};
+  const call={...calling,text:name+"!",lang};
+  assert.equal(recall([page],call),rendered+"!");
+  const fillers=Array.from({length:15},(_,i)=>({...panel("Next scene "+i,"en",
+    {...modelRow,translated:"Следующая сцена "+i+"…".repeat(150)}),outputTarget:"ru"}));
+  const book={comic:true,target:"ru",items:[fillers[0],fillers[1],page,...fillers.slice(2),{type:"image",regions:[call]}]};
+  const onlineWindow=()=>flow.lineContext(book,book.items.length-1,call).chapter;
+  assert.ok(onlineWindow().includes(intro+" → Зовите меня "+rendered+"."),lang+" alias lost in long scene");
+  page.regions[0].manual=true;
+  assert.ok(!onlineWindow().includes(intro),lang+" personal correction must stay private");
+  assert.equal(recall([page],call),undefined);
+  assert.equal(env.FerryDevice.usableDialogue("Двигай, двигай, двигай, двигай!",intro,lang,"ru"),false);
+}
+assert.equal(env.FerryDevice.usableDialogue("Беги, беги, беги, беги!","Run, run, run, run!","en","ru"),true);
+assert.equal(dialogue.localNarration("종건교도소 - 1","ru","",true),"Тюрьма «Чонгон» - 1");
+assert.equal(koreanRepair("왔으면 호적부터 까야할 거 아냐","ru",""),"Для начала представься, а?");
+assert.equal(koreanRepair("신상부터 까봐!","en",""),"Tell us about yourself!");
+assert.equal(koreanRepair("호적을 보지 마","ru",""),undefined);
+assert.equal(koreanRepair("존속 살인입니다","ru","죄명은…\n존속 살인입니다\n아버지와 어머니를"),"Убийство родителей.");
+assert.equal(koreanRepair("사기입니다","en",""),undefined);
+assert.equal(koreanRepair("사기입니다","en","혐의는?"),"Fraud.");
+assert.equal(dialogue.localNarration("한빛고등학교 - 3","en","",true),"Hanbit High School - 3");
+assert.equal(dialogue.localNarration("종합병원","ru","",true),undefined);
+assert.equal(dialogue.localNarration("교도소로 간다.","ru","",true),undefined);
+assert.equal(dialogue.localNarration("한빛고등학교","ru","",false),undefined);
+for(const text of ["게","내","그 벌이라는 게","그걸로 내 죄를","용서받을 수 있을까?","죄를 지으면 벌을 받지 않는다","움직이지 말라고?"])
+  assert.equal(koreanRepair(text,"ru",""),undefined,text);
+console.log("Nine linked Korean utterances, five-language negative commands and scoped character aliases passed without local inference.");
+for(const [lang,text] of [["ja","動くな！"],["ko","움직이지 마!"],["zh","别动！"],["en","Don’t move!"],["es","¡No te muevas!"]]){
+  env.fetch=async()=>reply(["Двигайся!"]);
+  assert.deepEqual(lines(await translate(lang,[text],"ru","ai",{fresh:true})),["Не двигайся!"]);
+  env.fetch=async()=>reply(["Замри!"]);
+  assert.deepEqual(lines(await translate(lang,[text],"ru","ai",{fresh:true})),["Замри!"]);
+}
+assert.equal(dialogue.localReply("합격","ko","ru","",{display:true,confidence:1}),"Зачёт");
+
+// Keep separate short turns inside the same speech balloon. The compact
+// model can lose the opening command, even when both sentences were read.
+const multiActs={ja:"待って！どうして？",ko:"잠깐만! 왜?",zh:"等等！为什么？",en:"Wait! Why?",es:"¡Espera! ¿Por qué?"};
+const beforeTurns=native.length+packs.length;
+for(const [lang,text] of Object.entries(multiActs)){
+  assert.equal(dialogue.translationUnits(text,lang).length,2);
+  assert.equal(dialogue.translationUnits(text,lang,"ai").length,1,"Keep one contextual cloud position.");
+  for(const mode of ["device","portable"]){
+    const [row]=await translate(lang,[text],"ru",mode);
+    assert.equal(row.translated,"Подожди! Почему?",lang);
+    assert.equal(row.text,text,"The OCR evidence is immutable.");
+  }
+}
+const firstCue="나는 그렇게 배웠다",lockedUp="이곳에 갇히는 거라면";
+const longWait="이 방에서 20년간 살아야 하는 거라면",willing="기꺼이 받을 수 있다";
+const callsAndCaptions=["아무것도 없네 통과",firstCue,lockedUp,longWait,willing,"합격? 뭐가 합격이라는 거지?","점호 끝! 일동 취침한다!"];
+for(const mode of ["device","portable"]){
+  const expected=["Всё чисто. Проходи.","Так меня учили","Если меня запрут здесь,",
+    "если мне придётся прожить в этой комнате 20 лет,","я с готовностью это приму",
+    "Зачёт? Что значит «зачёт»?","Перекличка окончена! Всем спать!"];
+  assert.deepEqual(lines(await translate("ko",callsAndCaptions,"ru",mode)),expected);
+  const later=await translate("ko",[longWait,willing],"en",mode,{neighbors:{before:[
+    {text:firstCue,lang:"ko",lettering:true},{text:lockedUp,lang:"ko",lettering:true}
+  ]}});
+  assert.deepEqual(lines(later),["if I have to live in this room for 20 years,","I’ll gladly accept it"]);
+}
+assert.equal(native.length+packs.length,beforeTurns);
+for(const extra of ["그는 그렇게 생각했다","너는 어떻게 생각해?","그녀는 말했다.","어서 와!","우리도 기다린다."]){
+  assert.equal(koreanRepair(longWait,"ru",[firstCue,extra,longWait].join("\n")),undefined,extra);
+}
+assert.equal(koreanRepair(longWait,"ru",longWait),undefined,"No inferred narrator without a cue.");
+assert.equal(koreanRepair(willing,"ru",firstCue+"\n"+willing),undefined,"Accepting requires an adjacent conditional.");
+for(const [n,unit] of [[1,"год"],[2,"года"],[11,"лет"],[21,"год"],[24,"года"]]){
+  const text="집에서 "+n+"년 동안 기다려야 하는 것이라면";
+  assert.equal(koreanRepair(text,"ru",firstCue+"\n"+text),"Если мне придётся ждать дома "+n+" "+unit+",");
+}
+assert.equal(koreanRepair("훈련 종료! 전원 해산!","en",""),"Training is over! Dismissed!");
+assert.equal(koreanRepair("문제없어. 다음!","ru",""),"Всё в порядке. Следующий!");
+assert.equal(koreanRepair("취소? 뭐가 취소라는 거야?","ru",""),"Отменено? Что значит «отменено»?");
+assert.equal(koreanRepair("합격? 뭐가 취소라는 거야?","ru",""),undefined);
+for(const text of ['He said “Stop! Why?”','What…? Who?','Dr. Miller! Why?','Wait! It isn’t over','S-Seul… are you here?'])
+  assert.equal(dialogue.translationUnits(text,"en").length,1,text);
+let modelTurns=[];
+env.PanelHost.compact=raw=>{
+  const request=JSON.parse(raw);modelTurns=request.texts;
+  env.panelDeviceReply({id:request.id,texts:["За воротами кто-то есть?"]});
+};
+assert.deepEqual(lines(await translate("en",["Wait! Is someone behind the gate?"],"ru","device",{fresh:true})),
+  ["Подожди! За воротами кто-то есть?"]);
+assert.deepEqual(modelTurns,["Is someone behind the gate?"]);
+env.PanelHost.compact=originalCompact;
+console.log("Compact speech keeps both turns across five languages. Narration uses only a recent first-person cue, with Russian duration agreement and speaker resets.");
+const nameCallouts=["힘빼! 움직이지 매","다음! 왕오혁! 나와!","이름은 왕오혁, 22세…","성명 김지수, 21살."];
+for(const mode of ["device","portable"])assert.deepEqual(lines(await translate("ko",nameCallouts,"ru",mode)),
+  ["Расслабься! Не двигайся!","Следующий! Ван Охёк! Выйдите вперёд!","Имя — Ван Охёк, 22 года…","Имя — Ким Джису, 21 год."]);
+assert.equal(koreanRepair("다음! 김지수! 나와!","en",""),"Next! Kim Ji-su! Step forward!");
+assert.equal(koreanRepair("이름은 사과다, 12살.","ru",""),undefined);
+assert.equal(dialogue.clean("움직이지 매니저","ko"),"움직이지 매니저");
+assert.equal(dialogue.clean("움직이지 매!","ko"),"움직이지 마!");
+assert.equal(env.FerryDevice.usableDialogue("Двигай, двигайся, двигай, двигайте!",nameCallouts[0],"ko","ru"),false);
+assert.equal(env.FerryDevice.usableDialogue("Двигай, двигайся, двигай, двигайте!","가 가 가 가!","ko","ru"),true);

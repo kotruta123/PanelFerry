@@ -30,6 +30,7 @@ const FerryCloudAI=(()=>{
       // should not hold the first readable panel for the full cloud timeout.
       timer=setTimeout(()=>controller.abort(),automatic?15000:35000);
       const response=await fetch(origin()+"/v1/translate",{method:"POST",redirect:"error",signal:controller.signal,
+        credentials:"omit",referrerPolicy:"no-referrer",cache:"no-store",
         headers:{"content-type":"application/json",authorization:"Bearer "+token,...(chapterKey?{"X-Panel-Chapter":chapterKey}:{})},
         body:JSON.stringify(input)});
       const result=await response.json().catch(()=>null);

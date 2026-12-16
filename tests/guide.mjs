@@ -148,17 +148,30 @@ try{
   }
   // A mask rejected near an illustration must not hide a translated line
   // from the reader. Resizing cannot duplicate it or lose the edit action.
+  await evaluate('document.querySelector("style:last-child").remove()');
   await evaluate(`FerryLettering.fit=(el,rows)=>{
     if(el.dataset.line==="0"){el.hidden=true;el.previousElementSibling.hidden=true;}
     else originalFit(el,rows);
   };void 0`);
-  for(const width of [412,390]){
+  for(const width of [412,1080,860,390]){
     await call("Emulation.setDeviceMetricsOverride",{width,height:810,deviceScaleFactor:1,mobile:true});
+    await evaluate('document.querySelector(".comic-strip").scrollIntoView({block:"center"})');
     await settle();
     assert.equal(await evaluate('document.querySelectorAll(".panel-script .find-hit").length'),1);
     assert.equal(await evaluate('document.querySelector(".panel-script span[lang=ru]").textContent'),await evaluate('FERRY_SAMPLE.items[1].regions[0].ru'));
+    const control=width<=840?".bottomnav [data-do=pageText]":".strip-notes";
+    await until(`!!document.querySelector("${control}:not([hidden])")`);
+    assert.ok(await evaluate(`(()=>{
+      const piece=document.querySelector(".comic-strip"),img=piece.querySelector("img").getBoundingClientRect();
+      const btn=document.querySelector("${control}").getBoundingClientRect();
+      return !piece.querySelector("figcaption").offsetHeight && btn.width>0 && btn.right<=innerWidth &&
+        (innerWidth<=840 || btn.left>=img.right) &&
+        Math.abs(piece.getBoundingClientRect().height-img.height)<.01;
+    })()`),"No seam or floating control on the drawing at "+width+"px");
   }
-  await click(".panel-script summary");await click(".panel-script .find-hit");await click("[data-do=editLine]");
+  await click(".bottomnav [data-do=pageText]");
+  assert.equal(await evaluate('document.querySelectorAll("#modal .find-hit").length'),1);
+  await click("#modal .find-hit");await click("[data-do=editLine]");
   assert.equal(await evaluate("document.querySelector('#lineTarget').value"),await evaluate("FERRY_SAMPLE.items[1].regions[0].ru"));
   console.log("Guide: 14 EN/RU steps, 20 sample editions and 12 rendered reader widths passed with no dark source remnants.");
 }finally{await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

@@ -65,7 +65,8 @@ try{
   await browser.evaluate("FerryImports.validKey=()=>true;FerryData.read=async()=>[];FerryData.write=async()=>{};void 0");
   const chosen=process.argv.slice(2);
   for(const lang of chosen.length?chosen:["ja","zh","ko","en","es"]){
-    const modes=lang==="ja"?["native","weak pair","wrong pair","portable"]:lang==="zh"?["native","portable"]:["portable"];
+    const modes=lang==="ja"?["native","weak pair","wrong pair","portable"]:
+      ["zh","ko"].includes(lang)?["native","portable"]:["portable"];
     for(const mode of modes){
       await browser.evaluate("window.out=null;void ("+scan+")("+JSON.stringify(lang)+","+JSON.stringify(mode)+").then(r=>window.out=r).catch(e=>window.out={error:String(e)})");
       const r=await browser.until("window.out",120000);
@@ -74,6 +75,8 @@ try{
       const fold=text=>text.normalize("NFKC");
       const expected=mode==="wrong pair"?[r.words[0],r.words[2]]:r.words;
       assert.deepEqual(r.rows.map(fold),expected.map(fold),lang+" "+mode);
+      if(lang==="ko"&&mode==="native")assert.equal(r.calls,0,
+        "Android-capable Korean scans should use the shared on-device Paddle reader before native fallback.");
       console.log(lang,mode,r.rows.join(" | "));
     }
   }

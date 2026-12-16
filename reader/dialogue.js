@@ -67,6 +67,10 @@ const FerryDialogue=(()=>{
       });
     }
     if(lang==="ko"){
+      // Narrow negative commands can gain a stray vertical stroke in 마.
+      // Never normalize a following noun or a longer word ending in 매.
+      result=result.replace(/^(?:(?:힘\s*빼|진정해|가만있어)[!.…]\s*)?(?:움직이|떠들|건드리|뛰|말하|만지|울|걱정하)지\s*매(?=[!.…]*$)/u,
+        command=>command.slice(0,-1)+"마");
       // Check similar-looking syllables only where the following inflection
       // or the preceding expression rules out the alternate reading.
       result=result.replace(/꽃아(?=왔|와서|오[는며던])/gu,"쫓아")
@@ -145,7 +149,8 @@ const FerryDialogue=(()=>{
   // a brush-stroke detector. Do not infer this from ordinary verbs like TAP.
   const effectText=(text,confidence,cropped=false)=>typeof FerryEffects!=="undefined"&&
     (confidence>=.85?!!FerryEffects.isSound?.(text):
-      confidence>=(cropped?.7:.8)&&!!FerryEffects.isRepeatedSound?.(text));
+      confidence>=(cropped?.7:.8)&&!!FerryEffects.isRepeatedSound?.(text)||
+      cropped&&confidence>=.68&&/^움{2,5}웁[!?！？]{1,3}$/u.test(text)&&!!FerryEffects.isSound?.(text));
   const isEffect=row=>!!row.effect||effectText(row.text,row.confidence,!!row.cropped);
   function sensible(s,confidence,cropped=false){
     const value=normalize(s);
@@ -214,6 +219,7 @@ const FerryDialogue=(()=>{
   function affinity(a,b,height){
     // A reflowed line already represents the complete vertical balloon.
     if(a.vertical||b.vertical)return -1;
+    if(a.paperTone&&b.paperTone&&a.paperTone!==b.paperTone)return -1;
     if(a.standaloneEffect||b.standaloneEffect)return -1;
     const A=a.box,B=b.box;
     const dx=Math.min(A[0]+A[2],B[0]+B[2])-Math.max(A[0],B[0]);
@@ -389,6 +395,15 @@ const FerryDialogue=(()=>{
     // Sentence punctuation helps the on-device model interpret a lengthened spoken ending.
     if(lang==="ko"&&contextual!=="ai")text=text.replace(/(\p{Script=Hangul})\s*[~～〜:]+(?=\s*$)/u,"$1.");
     if(contextual)return [capitalize(text)];
+    // Compact pivots can silently lose the first act of a short exchange.
+    // Split only complete turns with strong boundaries. Preserve ellipses,
+    // quotations, stammers, abbreviations, and each online context window.
+    if(text.length<=160&&/[?!？！]/u.test(text)&&!/[.。…"'“”«»「」『』()]/u.test(text)){
+      const turns=text.match(/[^?!？！]+[?!？！]+/gu);
+      if(turns&&turns.length>=2&&turns.length<=4&&turns.join("")===text&&
+        new Set(turns.map(turn=>turn.replace(/[?!？！\s]/gu,"").toLowerCase())).size>1&&
+        turns.every(turn=>turn.length<=100&&/\p{L}/u.test(turn)))return turns.map(capitalize);
+    }
     const chunks=text.match(/[^…]+(?:…[!?？！]*)?|…+/gu)||[text],out=[];
     let current="",substantive=false;
     const words=s=>s?.match(/[\p{L}\p{N}]+/gu)||[];
@@ -488,7 +503,7 @@ const FerryDialogue=(()=>{
   // tired" and "Soy médico" are not introductions. Never infer a partial
   // word alignment, a nickname, gender or inflection from free-form prose.
   const namePatterns={
-    en:/^(?:my name is|call me) (.+)$/iu,es:/^(?:me llamo|mi nombre es) (.+)$/iu,
+    en:/^(?:my name is|(?:please )?call me) (.+)$/iu,es:/^(?:me llamo|mi nombre es|llámame) (.+)$/iu,
     fr:/^(?:je m['’]appelle|mon nom est) (.+)$/iu,de:/^(?:ich hei(?:ße|sse)|mein name ist) (.+)$/iu,
     it:/^(?:mi chiamo|il mio nome è) (.+)$/iu,pt:/^(?:me chamo|meu nome é) (.+)$/iu,
     ro:/^(?:mă numesc|mă cheamă|numele meu este) (.+)$/iu,pl:/^nazywam się (.+)$/iu,
@@ -511,7 +526,10 @@ const FerryDialogue=(()=>{
   function introduced(text,lang){
     if(!text||text.length>90||!Object.hasOwn(namePatterns,lang))return;
     const body=normalize(text).replace(/^[¡「«“"]+|[.!…。！।»」”"]+$/gu,"");
-    const name=body.match(namePatterns[lang])?.[1]?.trim();
+    const alias=lang==="ja"?/^(?:私は)?(.+?)(?:と申します|と呼んで(?:ください)?)$/u:
+      lang==="ko"?/^(?:저는 |나는 )?([가-힣]{2,6}?)(?:이)?라고 (?:합니다|해요|불러(?:줘| 주세요))$/u:
+      lang==="zh"?/^(?:请|請)叫我(.+)$/u:lang==="ru"?/^(?:зовите|зови) меня (.+)$/iu:null;
+    const name=(body.match(namePatterns[lang])?.[1]||alias?.exec(body)?.[1])?.trim();
     if(nameToken(name,lang))return name;
   }
   // Later scenes revisit previous pages, most of which have no explicit
@@ -602,6 +620,8 @@ const FerryDialogue=(()=>{
   // words. Keep them out of the reverse dictionary: "no problem" after
   // thanks and "no problem" after an apology are different speech acts.
   const responses={
+    passed:["Pass","Aprobado","合格","합격","合格","合格","Зачёт","Admis","Admis","Bestanden","Promosso","Aprovado","Залік","Zdane","Geçti","ناجح","Đạt","ผ่าน","Lulus","पास"],
+    freeze:["Don’t move","No te muevas","動くな","움직이지 마","别动","別動","Не двигайся","Nu te mișca","Ne bouge pas","Nicht bewegen","Non muoverti","Não se mexa","Не рухайся","Nie ruszaj się","Kıpırdama","لا تتحرك","Đừng cử động","อย่าขยับ","Jangan bergerak","हिलो मत"],
     sorry:["It’s okay","No pasa nada","大丈夫だよ","괜찮아","没关系","沒關係","Ничего страшного","Nu-i nimic","Ce n’est pas grave","Schon gut","Non fa niente","Não faz mal","Нічого страшного","Nic nie szkodzi","Sorun değil","لا بأس","Không sao","ไม่เป็นไร","Tidak apa-apa","कोई बात नहीं"],
     thanks:["You’re welcome","De nada","どういたしまして","천만에","不客气","不客氣","Не за что","Cu plăcere","De rien","Gern geschehen","Prego","De nada","Нема за що","Nie ma za co","Rica ederim","عفوًا","Không có gì","ไม่เป็นไร","Sama-sama","कोई बात नहीं"]
   };
@@ -630,11 +650,24 @@ const FerryDialogue=(()=>{
     return (doubt==="tal vez"?"Может, ":"Пожалуй, ")+(female?"она не только жалка":"он не только жалок")+
       ", но и "+(degree?"немного ":"")+(female?adjective.replace(/ен$/u,"н")+"а":adjective)+end;
   }
+  const freezeOrder=/^¡?(?:움직이지\s*마|動くな|動かないで|别动|別動|不要动|不要動|don['’]t move|do not move|no te muevas)([!.…]*)$/iu;
+  // Only repair an explicit semantic reversal. Broad negation checks
+  // would reject natural affirmative alternatives such as "Stay still!".
+  function reversedOrder(text,from,to,value){
+    if(!from||text.length>32||value.length>60)return;
+    if(!/^(?:¡?(?:move|muévete|动|動|動け|움직여|двигайся|двигайтесь|двигай)[!！.。,…\s]*){1,5}$/iu.test(value))return;
+    if(freezeOrder.test(normalize(text).normalize("NFKC")))return localReply(text,from,to);
+  }
   function localReply(text,from,to,previous="",row){
     const column=replyLanguages.indexOf(to==="zh"?"zh-Hans":to);
     if(column<0||!from||from===to||text.length>100)return;
     const source=from.split("-")[0],cleaned=normalize(text).replace(/\.{3,}/gu,"…")
       .replace(/[！？。؟।]/gu,c=>({"！":"!","？":"?","。":".","؟":"?","।":"."})[c]);
+    const verdict=/^(?:합격|통과|合格|通过|通過|pass(?:ed)?|aprobado)\s*([♥♡❤]\ufe0f?)$/iu.exec(cleaned);
+    if(verdict&&/^(?:ko|ja|zh|en|es)$/u.test(source))return responses.passed[column]+verdict[1];
+    if(source==="ko"&&cleaned==="합격"&&row?.confidence>=.9&&(row.display||row.cropped||row.ink?.length===1))return responses.passed[column];
+    const still=freezeOrder.exec(cleaned);
+    if(still&&/^(?:ko|ja|zh|en|es)$/u.test(source))return punctuate(responses.freeze[column],to,still[1]);
     if(source==="es"&&to==="ru"){
       const aside=spanishAside(cleaned);
       if(aside)return aside;
@@ -707,6 +740,10 @@ const FerryDialogue=(()=>{
   function localNarration(text,to,scene,heading=false){
     if(!["en","ru"].includes(to)||!text||text.length>180||!/[가-힣]/u.test(text))return;
     const body=normalize(text),ru=to==="ru";
+    if(heading&&typeof FerryHorde!=="undefined"){
+      const institution=FerryHorde.institutionTitle?.(body,to);
+      if(institution)return institution;
+    }
     // Only strip a publisher suffix if the heading itself is independently
     // present in the page. Keep numbered chapter/volume metadata.
     const parts=heading?body.split(/\s+[·|—]\s+/u):[body];
@@ -763,5 +800,5 @@ const FerryDialogue=(()=>{
       region.effect==="illustrated"&&region.confidence>=.75||
       region.effect==="tilted"&&region.graphic?.print&&region.confidence>=.81||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,directQuestion,caption,spanishVoices,localInput,localNarration,savedLookup,chapterVocabulary};
+  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,reversedOrder,directQuestion,caption,spanishVoices,localInput,localNarration,savedLookup,chapterVocabulary,introduced};
 })();

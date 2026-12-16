@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.14.1 (build 48) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.0 (build 49) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -20,6 +20,14 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 ## Web release
 
 Run `node tools/build_pages.mjs` from the repository root with Node.js 22 to build `outputs/pages/`. For a synchronized release, run the Pages workflow on `main`. Verify the deployed reader and the matching Android downloads in the GitHub prerelease. This workflow does not submit to Google Play.
+
+## 2.15.0 release notes
+
+- Scanner 55 checks overlapping OCR candidates against the full line before accepting a shorter, higher-confidence crop. It separates dark signs from narration and gives stretched cries, slanted impacts, squeaks and other drawn sounds another chance at recognition. Decorative hearts and title art are protected.
+- Replacement lettering follows the source size and weight in oversized captions. The eraser checks the edge of the paper, dark signs and uniform labels separately. The reader keeps split captions continuous and no longer inserts a transcript bar between two parts of a drawing. Use **Page text** while a panel is visible, including from the fullscreen controls. New control animations honor reduced motion.
+- Offline changes include repetition guards, short multi-sentence balloons, Korean subjects, names, negation, ages and commands. New introduction patterns also inform AI scenes. Saved phrases and manual edits still take precedence. These are translation and context rules, not a retrained model.
+- Pack installation now validates metadata and tensor data and writes each checkpoint atomically. Weight reads are batched. Large desktops can keep both sides of an English pivot in memory until idle; mobile keeps one decoder. The reader only reuses a joined scan for matching artwork. AI requests opt out of browser caching, cookies and referrers.
+- Choose **Reprocess chapter** on older saved editions, or reopen a source. No need to reinstall packs or erase the shelf. Some difficult effects, low-confidence crops and speech with ambiguous speakers can still need review. See [verification](VERIFICATION.md) for measurements and limits.
 
 ## 2.14.1 release notes
 

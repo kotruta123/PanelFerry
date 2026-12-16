@@ -113,6 +113,9 @@ Object.assign(env,{self:env,setTimeout,clearTimeout,OffscreenCanvas:class {},
 vm.runInContext(readFileSync(new URL("../reader/paddle.js",import.meta.url),"utf8"),env);
 const scanner=vm.runInContext("FerryPaddle.scanner()",env);
 try{
+  assert.equal(scanner.canRefine({naturalWidth:920,naturalHeight:800}),false,
+    "Identical 1.6x crops must not start a second detector pass.");
+  assert.equal(scanner.canRefine({naturalWidth:760,naturalHeight:1400}),true);
   const page={naturalWidth:1200,naturalHeight:1600},focus=[.4,.4,.1,.03];
   const result=await scanner.read(page,true,[focus]);
   assert.equal(result.length,1);
@@ -124,6 +127,25 @@ try{
   assert.deepEqual(areas,[[480,640,120,48],undefined]);
 }finally{scanner.close();}
 console.log("Korean retries restrict the re-read to uncertain lines and retain original coordinates.");
+
+const paddle=vm.runInContext("FerryPaddle",env);
+const phrase={text:"지금 내 차례",confidence:.92,box:[.1,.3,.8,.092]};
+const syllable={text:"내",confidence:1,isolated:true,onPaper:true,box:[.42,.315,.112,.062]};
+for(const [a,b] of [[phrase,syllable],[syllable,phrase]]){
+  for(const rows of [[a,b],paddle.reconcile([a],[b])]){
+    assert.deepEqual(Array.from(paddle.regions(rows,690,1600),r=>r.text),[phrase.text],
+      "A confident isolated glyph cannot displace its entire caption.");
+  }
+}
+assert.equal(paddle.reconcile([syllable],[{...phrase,text:"지금 네 차례"}])[0].text,syllable.text);
+assert.equal(paddle.reconcile([syllable],[{...phrase,confidence:.62}])[0].text,syllable.text);
+const black={text:"대문 앞에",confidence:.96,box:[.12,.32,.72,.07],paperTone:"light"};
+const white={text:"출입 금지",confidence:.97,box:[.23,.41,.5,.04],paperTone:"dark"};
+assert.equal(paddle.regions([black,white],690,1600).length,2,"A dark sign is not part of a nearby narration.");
+assert.equal(paddle.regions([black,{...white,paperTone:"light"}],690,1600).length,1);
+const banner={text:"도시여행",box:[0,.24,1,.12],wordmark:true,confidence:.97};
+assert.ok(paddle.regions([banner,{...syllable,box:[.3,.25,.1,.07]}],690,1600).signature);
+assert.deepEqual(Array.from(paddle.regions([banner,white],690,1600),r=>r.text),[white.text]);
 
 // Exercise the real two-axis detector packing with an identity probability
 // map. Every dot, even an isolated one, must map to the original pixel.
@@ -149,6 +171,46 @@ for(const dots of [[[432,34],[451,406]],[[1,12],[888,520]],[[689,92],[724,101],[
 assert.ok(dims[0][0]<width*.4&&dims[0][1]<height*.5);
 assert.equal(dims[1][0],width,"Two isolated edge marks protect the entire span.");
 console.log("Compact Korean detector preserves every marked location, including page edges.");
+
+// All shape tests use hand-constructed pixels rather than platform fonts.
+mark(0,0,w,h,255);
+mark(102,80,40,58,0);mark(147,80,40,58,0);
+for(const x of [193,210,227])mark(x,105,7,7,0);
+const printed=()=>worker.printBounds(pixels,w,h,90,68,170,82);
+assert.equal(worker.restorePauses("안녕",printed()),"안녕…");
+mark(242,81,8,56,0);
+assert.equal(worker.restorePauses("안녕!",printed()),"안녕…!");
+mark(210,105,7,7,255);
+assert.equal(worker.restorePauses("안녕!",printed()),"안녕!","Two dots are not an ellipsis.");
+mark(0,0,w,h,255);
+mark(110,80,54,76,0);mark(168,80,54,76,0);
+for(let y=0;y<70;y++){
+  const radius=Math.round(Math.min(30,(70-y)*.57));
+  mark(269-radius,83+y,radius*2+1,1,0);
+  if(y<12)mark(265,83+y,9,1,255);
+}
+const heart=()=>worker.printBounds(pixels,w,h,85,56,183,123);
+assert.ok(heart().decorated);
+assert.deepEqual([...heart().box],[110,80,112,76],"Word mask excludes the original heart.");
+mark(265,83,9,12,0);
+assert.equal(heart(),undefined,"A filled triangle is not a two-lobed decoration.");
+const logoWidth=400,logoHeight=600,logo=new Uint8ClampedArray(logoWidth*logoHeight*4).fill(255);
+for(let y=209;y<257;y++)logo.fill(0,y*logoWidth*4,(y+1)*logoWidth*4);
+const style=()=>worker.paperStyle(logo,logoWidth,logoHeight,0,180,400,100);
+assert.ok(style().wordmark);
+assert.ok(worker.paperStyle(logo,logoWidth,logoHeight,9,195,147,70).wordmark,
+  "A cropped first syllable cannot become dialogue when detail mode splits a logo.");
+for(let y=209;y<257;y++)logo.fill(255,y*logoWidth*4,(y*logoWidth+50)*4);
+assert.equal(style(),undefined,"A dark block without ink across the page is not a wordmark.");
+for(let y=209;y<257;y++)logo.fill(0,y*logoWidth*4,(y*logoWidth+50)*4);
+logo.fill(0,144*logoWidth*4,153*logoWidth*4);
+assert.equal(style(),undefined,"Missing blank space rules out a standalone logo.");
+const bands=[[126,60,78,50],[100,104,144,54]];
+worker.FerryPanels={spots:(_p,_w,_h,inverted)=>inverted?[]:[{rect:[99,60,110,100],rows:3,
+  clearMargin:true,lines:[[129,64,69,21],[149,88,48,17],[105,108,130,21]]}]};
+assert.deepEqual(worker.completeGroups(bands,null,w,h),bands,
+  "Detached lower consonants must not become a third line of dialogue.");
+console.log("Korean caption ownership, distinct signs, compact reactions, ink pauses and title masks passed.");
 
 // Exercise the tie-break independently from platform font rendering.
 worker.FerryEffects={isSound:t=>t==="톡"||t==="탁"};

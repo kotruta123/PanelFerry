@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=54;
+  const recognitionVersion=55;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -53,6 +53,9 @@
   function checkLineCoverage(regions,spots=[],uncertain=[]){
     const boxes=regions.flatMap(r=>r.ink);
     for(const region of regions){
+      // The line may be entirely present while the edge of a name tag is
+      // cut off. Line coverage alone cannot validate a missing syllable.
+      if(region.nameBadge&&region.incomplete)continue;
       delete region.incomplete;
       const connected=spots.filter(lines=>lines.some(line=>region.ink.some(box=>FerryDialogue.coverage(line,box)>.55)));
       if(connected.some(lines=>FerryPanels.missingLines(lines,region.ink).length)||
@@ -1196,7 +1199,7 @@
           const cover=illustratedTitle(img,rows);
           if(cover)return cover;
           let result=FerryPaddle.regions(rows,img.naturalWidth,img.naturalHeight);
-          if(result.review||result.rescan){
+          if((result.review||result.rescan)&&paddle.canRefine?.(img)!==false){
             const retry=await paddle.read(img,!detailed,result.rescan?undefined:result.uncertain);check();
             if(retry)result=FerryPaddle.regions(FerryPaddle.reconcile(rows,retry),img.naturalWidth,img.naturalHeight);
           }
@@ -1253,12 +1256,32 @@
       return recognize(img,language,false,detailed);
     }
 
-    async function joinBoundary(i,p,blob,detailed){
+    // Both halves of a split balloon are content-addressed. A preloaded
+    // neighbor is also the next page to be processed; hash its bytes once.
+    const digests=new WeakMap();
+    function imageDigest(blob){
+      if(!crypto.subtle)return "";
+      if(!digests.has(blob))digests.set(blob,(async()=>{
+        const h=new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer()));
+        return Array.from(h,v=>v.toString(16).padStart(2,"0")).join("");
+      })());
+      return digests.get(blob);
+    }
+    async function joinBoundary(i,p,blob,detailed,saved){
       const next=page.items[i+1],width=p.width;
       if(!page.comic||!blob||!pending.has(i+1)||next?.type!=="image"||next.promotion||p.promotion||
         next.layout?.gap>.012||Math.abs((next.layout?.width??1)-(p.layout?.width??1))>.002||
         Math.abs((next.layout?.offset??0)-(p.layout?.offset??0))>.002||
         width<240||width>1800||p.height<width||typeof FerryLettering==="undefined")return;
+      if(saved&&saved.input===JSON.stringify(p.regions.map(r=>r.box))){
+        fetchPanel(i+1);
+        const other=await fetches.get(i+1);
+        if(other&&saved.next&&saved.next===await imageDigest(other)){
+          check();
+          p.regions=p.regions.filter((_,index)=>!saved.removed.includes(index)).concat(copyRegions(saved.added));
+          return;
+        }
+      }
       const depth=Math.min(440,Math.round(width*.55));
       const strip=document.createElement("canvas");
       strip.width=strip.naturalWidth=width;strip.height=strip.naturalHeight=2*depth;strip.complete=true;
@@ -1438,7 +1461,7 @@
             }
           }else{
             const blob=await bytes;check();
-            if(crypto.subtle){const h=new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer()));digest=Array.from(h,v=>v.toString(16).padStart(2,"0")).join("");}
+            digest=await imageDigest(blob);
             if(digest)old=await cached(digest);
             check();
             if(digest&&old?.digest===digest)Object.assign(p,old.panel,{regions:copyRegions(old.panel.regions)});
@@ -1501,18 +1524,34 @@
           const visibleLines=p.regions.evidence,uncertainLines=p.regions.uncertain;
           if(p.regions.readings)p.regions=p.regions.slice();
           check();if(forced)p.regions=p.regions.map(r=>({...r,lang:forced}));
-          if(cacheable&&!p.ocrReview&&digest&&digest!==old?.digest)await FerryData.write("recognition",[[cacheKey,{digest,
-            panel:{width:p.width,height:p.height,regions:copyRegions(p.regions),ocrReview:false,promotion:!!p.promotion,promotionTop:p.promotionTop||0}}]]);
+          const hit=digest&&digest===old?.digest;
+          let record=cacheable&&!p.ocrReview&&digest&&!hit?{digest,
+            panel:{width:p.width,height:p.height,regions:copyRegions(p.regions),ocrReview:false,promotion:!!p.promotion,promotionTop:p.promotionTop||0}}:null;
           if((l==="ko"||p.regions.some(r=>r.paddle))&&page.comic){
             const previous=page.items[i-1]?.regions?.filter(r=>r.seam&&r.seam.nextHeight===p.height);
             if(previous?.length)p.regions=p.regions.filter(r=>!previous.some(prior=>FerryDialogue.coverage(prior.seam.nextBox,r.box)>=.5));
-            try{await joinBoundary(i,p,retainedBlob,detailed);}catch{check();}
+            const before=p.regions.slice(),saved=hit&&old.edge;
+            try{
+              await joinBoundary(i,p,retainedBlob,detailed,saved);
+              // Never cache a failed/empty seam scan. Keep the unjoined
+              // reading intact for the same image next to different art.
+              if((record||hit)&&p.regions.some(r=>r.seam)&&fetches.has(i+1)){
+                const next=await imageDigest(await fetches.get(i+1));
+                const input=JSON.stringify(before.map(r=>r.box));
+                if(next&&(next!==saved?.next||input!==saved?.input)){
+                  const removed=before.flatMap((r,n)=>p.regions.includes(r)?[]:[n]);
+                  const added=copyRegions(p.regions.filter(r=>r.seam));
+                  record={...(record||old),edge:{next,input,removed,added}};
+                }
+              }
+            }catch{check();}
             if(p.ocrReview&&(visibleLines||uncertainLines)&&(previous?.length||p.regions.some(r=>r.seam))){
               const extra=(previous||[]).map(r=>({ink:[r.seam.nextBox]}));
               p.ocrReview=checkLineCoverage([...p.regions,...extra],visibleLines,uncertainLines);
             }
           }
           check();
+          if(record)await FerryData.write("recognition",[[cacheKey,record]]);
           if(!p.promotion&&p.transcript&&(!forced||forced===p.hint))
             p.regions=reconcileTranscript(p.regions,p.transcript,p.hint||l);
           const {width,height,regions,ocrReview,promotion,promotionTop}=p;

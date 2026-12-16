@@ -39,6 +39,8 @@ jobs:
       - run: node tests/web-account.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/membership.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/guide.mjs
+      - run: CHROME_PATH="$(command -v google-chrome)" node tests/pack-store.mjs
+      - run: CHROME_PATH="$(command -v google-chrome)" node tests/strip-cache.mjs
       - run: node tests/guest-access.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/localization.mjs
       - run: npm ci && npx playwright install --with-deps chromium && npm test

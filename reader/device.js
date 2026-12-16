@@ -128,6 +128,7 @@
     if(typeof value!=="string")return value;
     value=value.trim();
     if(job.dialogue){
+      value=FerryDialogue.reversedOrder?.(job.text,job.from,target,value)||value;
       // Short questions can lose punctuation in isolation. Restore it only
       // when the source and output positively ask for the same information.
       if(finalQuestion.test(job.text)&&!finalQuestion.test(value)){
@@ -232,6 +233,12 @@
   }
   function usable(value,job,target){
     if(typeof value!=="string"||!value.trim()||value.length>9000||!/\p{L}/u.test(value)||value.includes("�"))return false;
+    // Discard runaway drafts from old packs or online providers, including
+    // cache hits. Keep deliberate source chanting, stutters and long cries.
+    if(job.dialogue&&value.length>=9&&(/(\p{L})\1{8}/iu.test(value)||
+      /(?:^|[^\p{L}])(\p{L}{2,18})(?:[\s,.!…-]{1,4}\1){3}(?!\p{L})/iu.test(value)||
+      target==="ru"&&/(?:^|[^\p{L}])([а-яё]{5,14})[а-яё]{0,3}(?:[\s,.!…-]{1,4}\1[а-яё]{0,3}){3}(?!\p{L})/iu.test(value))&&
+      !/(\p{L}{1,18})(?:[^\p{L}\p{N}]{0,5}\1){2}/iu.test(job.text))return false;
     const targetLetters=scriptLetters(value,target);
     if((job.dialogue||job.prose||target==="en"||target==="ru")&&targetLetters*2<value.match(/\p{L}/gu).length)return false;
     if(job.dialogue||job.prose){
@@ -373,13 +380,13 @@
     ]):new Map();
     const scenes=new Map(),previous=new Map();
     if((!cloud||assisted)&&speech.size){
-      const localLines=[...(options.neighbors?.before||[]).filter(r=>r.lettering!==false).slice(-8),
+      const localLines=[...(options.neighbors?.before||[]).filter(r=>r.lettering!==false).slice(-12),
         ...all.filter(r=>speech.has(r)&&!FerryDialogue.isEffect(r)&&!r.incomplete),...(options.neighbors?.after||[]).slice(0,4)];
       localLines.forEach((row,i)=>{
         if(!speech.has(row))return;
         previous.set(row,localLines[i-1]?.text);
         if(["en","ru"].includes(to)&&/[가-힣]/u.test(row.text))
-          scenes.set(row,localLines.slice(Math.max(0,i-8),i+5).map(r=>r.text.trim()).join("\n"));
+          scenes.set(row,localLines.slice(Math.max(0,i-(/라면|기꺼이/u.test(row.text)?12:8)),i+5).map(r=>r.text.trim()).join("\n"));
       });
     }
     const sourceOf=rec=>{
@@ -440,7 +447,8 @@
         const drawn=FerryDialogue.isEffect(rec);
         const sound=typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(rec.text,to,drawn,rec.graphic,effects);
         if(drawn)effects.push(rec.text);
-        const local=sound||(!cloud&&!drawn&&FerryDialogue.localReply(rec.text,sourceOf(rec),to,previous.get(rec),rec))||
+        const name=!drawn&&rec.nameBadge&&typeof FerryHorde!=="undefined"&&FerryHorde.badgeName?.(rec,to);
+        const local=name||sound||(!cloud&&!drawn&&FerryDialogue.localReply(rec.text,sourceOf(rec),to,previous.get(rec),rec))||
           (!cloud&&scenes.has(rec)&&typeof FerryHorde!=="undefined"&&FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec)));
         if(local){
           if(community&&!drawn)reactions.push(rec.text);
@@ -463,9 +471,13 @@
         lines.every(line=>FerryDialogue.clean(line,from)===lines[0]);
       const contextual=cloud&&!repetition?(ai?"ai":true):false;
       const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",contextual,lines):[rec.text];
-      const backup=assisted&&lettering&&!FerryDialogue.isEffect(rec)?FerryDialogue.localReply(rec.text,from,to,previous.get(rec),rec):narrativeBackup.get(rec);
+      const backup=assisted&&lettering&&!FerryDialogue.isEffect(rec)?
+        FerryDialogue.localReply(rec.text,from,to,previous.get(rec),rec)||
+        (scenes.has(rec)&&typeof FerryHorde!=="undefined"&&FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec))):
+        narrativeBackup.get(rec);
       const caption=lettering&&FerryDialogue.caption(rec)&&(!FerryDialogue.isEffect(rec)||!!rec.graphic?.print);
-      return {rec,from,lettering,caption,voice:voices.get(rec),backup,parts:units.flatMap(split)};
+      const turns=!cloud&&!repetition&&units.length>1&&units.every(unit=>/[!?？！]$/u.test(unit));
+      return {rec,from,lettering,caption,voice:voices.get(rec),backup,turns,parts:units.flatMap(split)};
     });
     const groups=new Map(),approved=new Set(),jobs=new Map(),links=[];
     // Number repeated cloud dialogue even when a sibling was cached or
@@ -521,10 +533,17 @@
         [memory,nearby].filter(Boolean).join("\n");
       const group=JSON.stringify([e.from,context,e.lettering]);
       if(!groups.has(group))groups.set(group,[]);
-      const refs=e.parts.map(text=>{
+      const refs=e.parts.map((text,part)=>{
         const dialogue=e.lettering;
+        if(e.turns){
+          const value=FerryDialogue.localReply(text,e.from,to,part?e.parts[part-1]:previous.get(e.rec));
+          if(value){
+            engines.add("Translation memory");
+            return {text,value,provider:"Translation memory"};
+          }
+        }
         const localText=FerryDialogue.localInput(text,e.from);
-        const localKey=JSON.stringify(["pf29",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,localText,...(e.voice?[e.voice]:[])]);
+        const localKey=JSON.stringify(["pf30",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,localText,...(e.voice?[e.voice]:[])]);
         // Identical lines in the same scene can have different speakers or referents.
         const key=community?JSON.stringify(["pf29","horde-v15",hordeMode,dialogue,e.from,to,context,position,text]):
           ai?JSON.stringify(["pf29","context-ai-v10",dialogue,e.from,to,context,indexed?position:null,text]):
@@ -778,7 +797,9 @@
         let result=rest.map(j=>j.localText);
         for(const [stage,pair] of route.entries()){
           check();const target=pair.endsWith("-en")?"en":to;
-          const keys=result.map(text=>JSON.stringify(["pack26",quality,pair,target,text]));
+          // A cached pivot can contain the previous decoder's repetition
+          // even though the final target phrase looks syntactically valid.
+          const keys=result.map(text=>JSON.stringify(["pack27",quality,pair,target,text]));
           const saved=options.fresh?[]:await FerryData.read("phrases",keys);
           // Different originals can converge on the same English pivot.
           // Decode each unique sequence once and restore the original order.

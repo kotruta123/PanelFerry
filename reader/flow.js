@@ -61,10 +61,15 @@ const FerryFlow=(()=>{
   function termsFor(row){
     const text=row.text;
     const prior=memoryTerms.get(row);
-    if(prior?.text===text)return prior;
+    if(prior?.text===text&&prior.lang===row.lang)return prior;
     const words=(text.match(/[\p{L}\p{M}]{2,}/gu)||[]).map(term);
-    const name=nameIntro.exec(text)?.[1],cjk=introductionsCJK.exec(text)?.[1];
-    const info={text,words,name:name&&term(name),cjk};
+    // Let online scenes remember the same explicit introductions as the
+    // offline vocabulary, even after a switch to an honorific or a particle.
+    const lang=row.lang?.split("-")[0];
+    const introduced=lang&&FerryDialogue.introduced?.(text,lang);
+    const name=introduced||nameIntro.exec(text)?.[1];
+    const cjk=introduced&&["ko","zh","ja"].includes(lang)?introduced:introductionsCJK.exec(text)?.[1];
+    const info={text,lang:row.lang,words,name:name&&term(name),cjk};
     memoryTerms.set(row,info);
     return info;
   }
@@ -543,7 +548,11 @@ const FerryFlow=(()=>{
             titleDone=true;doc.translatedTitle=doc.translatedTitle||doc.title;break;
           }
           const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
-          const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-(contextAI?16:6)),first),lookup),
+          // A subjectless conditional can resume the previous first-person
+          // narrator after several art-only panels. Bound the extended local
+          // lookback to this construction instead of enlarging every scene.
+          const resumeNarrator=!contextAI&&subset.items.some(item=>item.regions?.some(row=>/라면|기꺼이/u.test(row.text)));
+          const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-(contextAI?16:resumeNarrator?12:6)),first),lookup),
             effects:effectHistory(doc.items.slice(Math.max(0,first-5),first)),
             after:contextRows(lookahead,lookup)};
           // Keep the title and relevant introductions in the cloud budget,

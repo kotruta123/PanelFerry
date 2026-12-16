@@ -115,6 +115,28 @@ for(const text of ["광광","콩콩","쿵콩","쾅광","톡딱","砰咚","等等
   assert.equal(dialogue.isEffect({text,confidence:.76,cropped:true}),false);
 }
 assert.equal(sound("TAP","es"),"Toc","An actual drawn effect can use an ambiguous verb.");
+for(const [effect,expected] of [["끼이이익..","Скрип…"],["쓰으윽","Шурх"],["쓰윽","Шурх"],["쿨-","Хр-р…"],
+  ["드르렁-","Хр-р…"],["뻐억","Бах!"],["뻐어억!","Бах!"],["철컹","Лязг!"],["으윽, 으으윽…!","Ух-ух…!"]]){
+  assert.ok(effects.isSound(effect),effect);
+  assert.equal(sound(effect,"ru"),expected);
+  for(const lang of targetTags)assert.ok(sound(effect,lang),effect+" → "+lang);
+}
+assert.ok(Object.isFrozen(effects.hangulWords()));
+assert.equal(dialogue.isEffect({text:"움움웁!",cropped:true,confidence:.69}),true);
+assert.equal(dialogue.isEffect({text:"움움웁!",confidence:.69}),false);
+for(const word of ["쿨","꾸","턱"]){
+  assert.ok(!effects.hangulWords().includes(word));
+  assert.ok(effects.hangulWords(true).includes(word));
+  assert.equal(effects.isSound(word),false);
+}
+for(const [input,ru] of [["쿠울","Хр-р…"],["읍!?","М-мф!?"],["으읍!?","М-мф!?"],["커억!!","Кх!!"],
+  ["움움웁!","М-мф!"],["MMPH!","М-мф!"],["¡Mmmf!","М-мф!"],["むぐっ！","М-мф!"],["唔唔！","М-мф!"]]){
+  assert.ok(effects.isSound(input),input);
+  assert.equal(sound(input,"ru"),ru);
+  for(const lang of targetTags)assert.ok(sound(input,lang),input+" → "+lang);
+}
+for(const text of ["읍","욱","읍 사무소","으읍 그래","Mmph, okay","으윽, 무슨 일이야?","쿨하게","철컹 소리","끼이이익?","쓰윽 웃었다","그걸로 내 죄를","합격♥"])
+  assert.ok(!effects.isSound(text),text);
 
 // A mixed-language scanlation: the site's hint is not necessarily the
 // language of the sound. All models should skip requests for known effects.
