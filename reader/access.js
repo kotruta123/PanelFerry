@@ -194,7 +194,7 @@ const FerryAccess=(()=>{
     }finally{if(checking===task)checking=null;}
   }
   window.panelPlayChanged=()=>{nextRestore=0;restore(true).catch(()=>{});};
-  return {claim,offline,request,sessionChanged,refresh,restore,purchase,android,
+  return {claim,offline,request,sessionChanged,refresh,restore,purchase,android,chapterKey,digest,
     plan:()=>current,subscribe:fn=>watchers.add(fn),
     async product(){
       if(restoring)await restoring.catch(()=>{});

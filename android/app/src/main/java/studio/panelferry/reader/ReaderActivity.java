@@ -145,8 +145,9 @@ public final class ReaderActivity extends Activity {
         });
         root.addView(reader);
         try {
-            capture = new String(bytes(getAssets().open("capture.js"), 160000), StandardCharsets.UTF_8);
-            publisherCleaner = new String(bytes(getAssets().open("publisher-policy.js"), 16000), StandardCharsets.UTF_8) +
+            String publisherPolicy = new String(bytes(getAssets().open("publisher-policy.js"), 32000), StandardCharsets.UTF_8);
+            capture = publisherPolicy + "\n" + new String(bytes(getAssets().open("capture.js"), 160000), StandardCharsets.UTF_8);
+            publisherCleaner = publisherPolicy +
                 "\n" + new String(bytes(getAssets().open("publisher-clean.js"), 25000), StandardCharsets.UTF_8);
             layoutScript = new String(bytes(getAssets().open("publisher-layout.js"), 25000), StandardCharsets.UTF_8);
             JSONArray ads = new JSONArray(new String(bytes(getAssets().open("publisher-blocklist.json"), 16000), StandardCharsets.UTF_8));
@@ -334,8 +335,12 @@ public final class ReaderActivity extends Activity {
     void openPublisher(String url,String id,boolean behind,boolean blockAds) {
         if (!behind) ads.hide();
         closePublisher();
-        assets.clearArtwork();
-        if (!behind) website.discardRetained();
+        // A preload does not replace the visible chapter. Keep its bounded,
+        // page-keyed cache and let OCR and the visible reader share downloads.
+        if (!behind) {
+            assets.clearArtwork();
+            website.discardRetained();
+        }
         background=behind;
         sourceAds=blockAds;
         token = id;

@@ -198,6 +198,13 @@ const FerryExport=(()=>{
         const result=await panel(pdf,record,index,options,signal);
         preview||=result.preview;
         unplaced||=result.unplaced;
+        // Labels without reliable coordinates belong after the artwork, not
+        // on top of it. The text export also retains their original order.
+        for(const row of item.regions||[]){
+          if(!row.unplaced)continue;
+          const label=translation(row,doc.target);
+          if(label){text.push(label);preview||=label;}
+        }
       }else{
         const paragraph=translation(item,doc.target);
         if(paragraph)text.push(paragraph);

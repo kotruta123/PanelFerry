@@ -11,15 +11,14 @@ async function open(){
   const alphabet=["",...dictionary.trimEnd().split(/\r?\n/)," "];
   return {detector,reader,alphabet};
 }
-const ready=open();
+let ready;
 async function run(model,tensor){
   const output=await model.run({[model.inputNames[0]]:tensor});
   return output[model.outputNames[0]];
 }
 // Drop only the interior of white gutters. Each block starts on the
 // detector's stride so the remaining text keeps its original pixel alignment.
-async function detectText(detector,ctx,width,height,fullPage){
-  const pixels=ctx.getImageData(0,0,width,height).data;
+async function detectText(detector,pixels,width,height,fullPage){
   if(fullPage)return run(detector,tensor(pixels,width,height,true));
   const stride=32,block=width*stride*4;
   const blank=[];
@@ -409,14 +408,16 @@ function glowingLine(data,width,[x,y,w,h]){
   return dark>w*h*.1&&white>w*h*.012&&edge>white*.16;
 }
 async function recognize(image,detail,allowGlow,artwork,fullPage=false){
-    const {detector,reader,alphabet}=await ready;
     const {width,height}=image;
     const scale=Math.min(1.6,(detail?1728:1472)/Math.max(width,height));
     const size=n=>Math.max(32,Math.round(n*scale/32)*32);
     const canvas=new OffscreenCanvas(size(width),size(height));
     const ctx=canvas.getContext("2d",{willReadFrequently:true});
     ctx.drawImage(image,0,0,canvas.width,canvas.height);
-    const map=await detectText(detector,ctx,canvas.width,canvas.height,fullPage);
+    const scaled=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    if(!FerryPanels.hasContent(scaled,canvas.width,canvas.height))return [];
+    const {detector,reader,alphabet}=await (ready??=open());
+    const map=await detectText(detector,scaled,canvas.width,canvas.height,fullPage);
     const detected=map?baselines(boxes(map,width,height)):[],rows=[];
     canvas.width=width;canvas.height=height;
     ctx.drawImage(image,0,0);
@@ -565,6 +566,23 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
         if(wide.confidence>=.85&&wide.confidence>reading.confidence&&wide.text!==reading.text&&/^[가-힣]{2}$/u.test(wide.text)){
           const second=await readLine(x,y,w,h,1.9);
           if(second.text===wide.text&&second.confidence>=.8)reading=wide;
+        }
+      }
+      // Tiny Hangul circles can collapse into digits at the detector's
+      // original pitch. Give the reader blank space to distinguish them,
+      // and require agreement with the actual upright stroke silhouette.
+      if(w>=h*.72&&w<=h*1.35&&h>=12&&h<=80&&(reading.confidence<.9||reading.text==="광")){
+        const [l,t,a,b]=line,pad=Math.ceil(b*.30);
+        let guess=reading;
+        if(b<28&&reading.confidence<.65&&/^[oO08.·]{1,3}$/u.test(reading.text)&&
+           l>pad&&t>pad&&l+a+pad<width&&t+b+pad<height){
+          guess=await readLine(l-pad,t-pad,a+pad*2,b+pad*2);
+        }
+        if(/^[가-힣]$/u.test(guess.text)){
+          const hit=FerryTilt.compactPrint(pixels,width,line,"ko",guess.text);
+          if(hit&&(guess.text===hit.text||guess.text==="광"&&hit.text==="쾅"&&hit.confidence>=.94)){
+            reading={...guess,text:hit.text,confidence:Math.max(guess.confidence,hit.confidence)};
+          }
         }
       }
       reading.text=restorePauses(restoreSpacing(reading.text,print),print);

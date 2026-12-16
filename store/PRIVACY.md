@@ -24,6 +24,12 @@ The AI service checks your sign-in and chapter access. It keeps daily request co
 
 ## Account and sync
 
+**Cloud first** sends text for online AI translation before trying local fallback. It is an opt-in for a verified account on this device. It does not enable artwork sharing or chapter backup.
+
+**Enable chapter sync** automatically backs up new translations, prepared chapters and subsequent corrections from this account and device, including chapters translated offline. Pending saves retry after reconnection, sign-in or manual sync. **Save translation to cloud** backs up just one edition. The chapter cloud service stores the title, language, chapter and artwork fingerprints, original text, text positions, final translations (including applied phrases), corrections and revision times under an account-specific identifier. No image files, publisher links, private dictionary or chapter notes are included as separate fields. Text in a chapter or title can itself be personal. Copies are compressed, not end-to-end encrypted.
+
+Cloud copies expire 90 days after the last save. The shelf allows 50 editions or 5 MiB of encoded chapter data per account. Turning off sync stops automatic backups; deleting a local chapter does not remove its cloud copy. Use **Shelf → Cloud chapters → Remove** to delete it. Account deletion in this reader also clears chapter backups and leaves a closed marker to prevent stale writes. Use the updated reader to delete your account; older versions may leave backups until expiry.
+
 The account service supplied by Google processes your email address and password for sign-in, verification and recovery. Once verified, your account can sync reading settings, followed built-in titles, positions and bookmarks for catalog chapters. Cloud storage in Belgium stores this data under your user ID until account deletion. The membership service identifies the administrator using the verified email in the sign-in token and an account ID hash. It keeps the owner’s hash until the service operator changes the designated owner.
 
 Panel Ferry sends account requests over HTTPS. The mobile app protects the sign-in token with device storage. The web reader uses browser storage for its session, artwork, offline files and reading data. Sign out before giving someone else access to your device.

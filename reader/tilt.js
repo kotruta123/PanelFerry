@@ -136,41 +136,61 @@ const FerryTilt=(()=>{
     }
     return {grid,aspect:w/h,h};
   }
-  function referenceImpacts(language){
-    if(impactFonts.has(language))return impactFonts.get(language);
-    const jp=language==="ja";
-    const fonts=jp?'"Noto Sans CJK JP","Hiragino Sans","Yu Gothic",sans-serif':
+  function referenceImpacts(language,size=64){
+    const key=language+":"+size;
+    if(impactFonts.has(key))return impactFonts.get(key);
+    const jp=language==="ja",ko=language==="ko";
+    const fonts=jp?'"Noto Sans CJK JP","Hiragino Sans","Yu Gothic",sans-serif':ko?
+      '"Noto Sans CJK KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif':
       '"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif';
-    const words=jp?["ドン","トン","バン","ガン","ボン","ドカ","ゴゴ"]:Array.from("咚砰啪轰轟嘭嗖咔咣哐");
-    const crop=document.createElement("canvas");
-    crop.width=192;crop.height=104;
+    const words=jp?["ドン","トン","バン","ガン","ボン","ドカ","ゴゴ","ドキ","ピク","ゴン","ポン","ドサ","スッ","ハッ","ピッ","カチ"]:
+      ko?Array.from("쾅광쿵콩퍽톡툭탁휙헉악앗꾹응음네예왜어아"):
+      [..."咚砰啪轰轟嘭嗖咔咣哐啵唰", "咔哒","哗啦","嘩啦","轰隆","轟隆","咚咚","砰砰","嗡嗡","吱呀"];
+    const crop=typeof document==="undefined"?new OffscreenCanvas(1,1):document.createElement("canvas");
+    crop.width=size*3;crop.height=size*2;
     const ctx=crop.getContext("2d",{willReadFrequently:true}),refs=[];
-    for(const style of ["bold","italic 900"]){
-      ctx.font=style+" 64px "+fonts;
+    const styles=["bold "+size+"px "+fonts];
+    if(size===64)styles.push("italic 900 64px "+fonts);
+    if(!jp&&!ko)styles.push('bold '+size+'px "SimSun",serif');
+    for(const style of styles){
+      ctx.font=style;
       ctx.textBaseline="middle";
+      ctx.textAlign="center";
       for(const text of words){
-        ctx.clearRect(0,0,crop.width,crop.height);ctx.fillText(text,20,52);
+        ctx.clearRect(0,0,crop.width,crop.height);ctx.fillText(text,Math.floor(crop.width/2),size);
         const pixels=ctx.getImageData(0,0,crop.width,crop.height).data,points=[];
         for(let i=0;i<pixels.length/4;i++)if(pixels[i*4+3]>127)points.push([i%crop.width,Math.floor(i/crop.width)]);
         if(points.length)refs.push({text,...strokeMap(points,0)});
       }
     }
-    impactFonts.set(language,refs);
+    if(impactFonts.size>=16)impactFonts.delete(impactFonts.keys().next().value);
+    impactFonts.set(key,refs);
     return refs;
   }
-  function readImpact(data,width,row,language){
+  function readImpact(data,width,row,language,plain=false,guess){
     const [l,t,r,b]=row.rect,points=[];
+    let left=r,top=b,right=l,bottom=t;
     for(let y=t;y<b;y++)for(let x=l;x<r;x++){
       const i=4*(y*width+x);
-      if(redInk(data[i],data[i+1],data[i+2]))points.push([x,y]);
+      if(plain?data[i+1]<130:redInk(data[i],data[i+1],data[i+2])){
+        points.push([x,y]);
+        left=Math.min(x,left);top=Math.min(y,top);right=Math.max(x+1,right);bottom=Math.max(y+1,bottom);
+      }
     }
-    const refs=referenceImpacts(language),scores=new Map();
-    for(let n=-10;n<=10;n++){
+    if(points.length<24||points.length>(r-l)*(b-t)*.65)return;
+    const height=bottom-top;
+    if(plain&&(height<9||height>64||right-left>height*2.7))return;
+    // At thumbnail sizes font hinting moves a whole stroke by a pixel.
+    // Compare the candidate at neighboring em sizes, keeping a bounded cache.
+    const refs=plain?[1,2,3,4].flatMap(d=>referenceImpacts(language,Math.min(64,height+d))):referenceImpacts(language);
+    const scores=new Map();
+    const turns=plain?0:10;
+    for(let n=-turns;n<=turns;n++){
       const angle=n*.05,shape=strokeMap(points,angle);
       for(const ref of refs){
         // ド has two detached voicing strokes. Their small area can
         // otherwise let ト win even when the rest of the line is clear.
-        if(ref.text==="ドン"&&row.parts<5||ref.text==="トン"&&row.parts!==3)continue;
+        if(!plain&&(ref.text==="ドン"&&row.parts<5||ref.text==="トン"&&row.parts!==3))continue;
         if(Math.abs(shape.aspect/ref.aspect-1)>.20)continue;
         let error=0;
         for(let i=0;i<shape.grid.length;i++)error+=Math.abs(shape.grid[i]-ref.grid[i]);
@@ -181,7 +201,21 @@ const FerryTilt=(()=>{
       }
     }
     const [best,second]=[...scores.values()].sort((a,b)=>b.confidence-a.confidence);
-    if(best?.confidence>=.81&&(!second||best.confidence>second.confidence+.05))return best;
+    const margin=guess===best?.text&&best?.confidence>.94?.015:.05;
+    if(best?.confidence>=.81&&(!second||best.confidence>second.confidence+margin)){
+      return {...best,box:[left,top,right-left,height]};
+    }
+  }
+
+  // A single, square ideograph can be rejected by the line recognizer.
+  // Match only the small onomatopoeia vocabulary on clear paper. Replies
+  // never come from the shape alone: the neural OCR must agree as well.
+  function compactPrint(data,width,rect,language,guess){
+    const [x,y,w,h]=rect;
+    if(w>155||h<10||h>96||w<h*.5||w>h*4)return;
+    const hit=readImpact(data,width,{rect:[x,y,x+w,y+h]},language,true,guess);
+    if(!hit||hit.confidence<.85)return;
+    if(hit.text===guess||typeof FerryEffects!=="undefined"&&FerryEffects.isSound?.(hit.text))return hit;
   }
 
   function checkPrint(row,data,width){
@@ -224,14 +258,14 @@ const FerryTilt=(()=>{
 
   async function readPrint(canvas,data,language,read){
     const {width,height}=canvas,found=[];
-    const cjk=language==="ja"||language==="zh"||language==="zh-Hant";
+    const cjk=language==="ja"||language==="zh"||language==="zh-Hant"||language==="ko";
     for(const row of coloredRows(data,width,height,cjk).slice(0,14)){
       const {kind,x,y,w,h,rect:[l,t,r,b]}=row;
       const slope=checkPrint(row,data,width);
       if(slope===null)continue;
       if(cjk){
         const hit=readImpact(data,width,row,language);
-        if(hit){
+        if(hit&&(language!=="ko"||FerryEffects.isSound?.(hit.text))){
           const box=[l/width,t/height,w/width,h/height];
           const graphic={print:kind,slope:hit.slope,center:.5,depth:hit.depth/h};
           found.push({text:hit.text,confidence:hit.confidence,lang:language,box,ink:[box],cropped:true,graphic,effect:"tilted"});
@@ -259,7 +293,11 @@ const FerryTilt=(()=>{
         pixels[i]=pixels[i+1]=pixels[i+2]=shade;
       }
       ctx.putImageData(image,0,0);
-      const {text,confidence}=await read(crop,kind===RED?"13":"7");
+      let {text,confidence}=await read(crop,kind===RED?"13":"7");
+      if(kind===RED&&confidence>=50&&confidence<78&&typeof FerryEffects!=="undefined"&&FerryEffects.isSound?.(text)){
+        const second=await read(crop,"7");
+        if(second.text.trim()===text.trim())confidence=Math.max(confidence,second.confidence);
+      }
       crop.width=crop.height=1;
       let value=text.trim();
       if(kind===RED){
@@ -340,11 +378,46 @@ const FerryTilt=(()=>{
     }
   }
 
+  // Measure the outline of a red impact on all four sides. The previous
+  // fixed feather left dark corners on wide rims or spread the rim color
+  // back into the lettering. Grow only along confirmed connected dark ink.
+  function traceRim(data,w,h,mask,radius){
+    const widths=[],limit=Math.ceil(radius*1.6),neighbors=[-1,1,-w,w];
+    const dark=i=>data[4*i]<110&&data[4*i+1]<90&&data[4*i+2]<85;
+    for(let i=w+1;i<mask.length-w-1;i++){
+      if(mask[i]!==0)continue;
+      for(const step of neighbors){
+        if(!dark(i+step))continue;
+        const x=i%w,y=Math.floor(i/w);
+        const reach=step===1?w-1-x:step===-1?x:step===w?h-1-y:y;
+        let n=1;
+        while(n<reach&&n<=limit&&dark(i+n*step))n++;
+        if(n>1&&n<=reach&&n<=limit+1&&!dark(i+n*step)&&mask[i+n*step])widths.push(n-1);
+      }
+    }
+    if(widths.length<Math.max(14,w*.20))return radius;
+    const rim=widths.sort((a,b)=>a-b)[Math.floor(widths.length*.5)];
+    if(rim<2)return radius;
+    const queue=new Int32Array(mask.length);
+    let read=0,total=0;
+    for(let i=0;i<mask.length;i++)if(mask[i]===0)queue[total++]=i;
+    for(let depth=0;depth<rim;depth++){
+      const end=total;
+      while(read<end){
+        const p=queue[read++],x=p%w;
+        if(!x||x===w-1||p<w||p>=mask.length-w)continue;
+        for(let y=p-w;y<=p+w;y+=w)for(let i=y-1;i<=y+1;i++){
+          if(mask[i]&&dark(i)){mask[i]=0;queue[total++]=i;}
+        }
+      }
+    }
+    return Math.max(2,radius-rim+1);
+  }
   function printedLayer(data,w,h,graphic,box,restorePaper,spread){
     const [x,y,length,rows]=box,{print,slope}=graphic;
     const center=y+rows*graphic.center,depth=rows*graphic.depth;
     const mask=new Uint8Array(w*h).fill(254);
-    const radius=Math.max(2,Math.round(depth*(print===RED?.14:.087)));
+    let radius=Math.max(2,Math.round(depth*(print===RED?.14:.087)));
     let count=0,r=0,g=0,b=0;
     for(let i=0;i<mask.length;i++){
       const xx=i%w,yy=Math.floor(i/w),p=4*i;
@@ -356,6 +429,7 @@ const FerryTilt=(()=>{
       mask[i]=0;count++;r+=a;g+=green;b+=blue;
     }
     if(count<length*depth*.08)return null;
+    if(print===RED)radius=traceRim(data,w,h,mask,radius);
     spread(mask,w);
     const background=Array.from({length:h},(_,j)=>data.subarray(j*w*4,j*w*4+3));
     const rgba=restorePaper(data,w,h,mask,radius,background,true,true);
@@ -492,8 +566,8 @@ const FerryTilt=(()=>{
     return mask;
   }
   async function detect(pixels,width,height,lines,readLine){
-    if(!lines.some(([, ,w,h])=>h>width*.18&&w>width*.2))return [];
-    const result=[];
+    const result=await readPrint({width,height},pixels,"ko");
+    if(!lines.some(([, ,w,h])=>h>width*.18&&w>width*.2))return result;
     for(const p of proposals(pixels,width,height).slice(0,4)){
       const {x,y,lineW:w,lineH:h,angle,kind,rect}=p;
       const [left,top,right,bottom]=rect;
@@ -594,5 +668,5 @@ const FerryTilt=(()=>{
     ctx.shadowBlur=0;ctx.fillStyle=fill;ctx.fillText(text,0,0);
     return canvas;
   }
-  return {detect,layer,paint,readPrint,separate,foilLayer};
+  return {detect,layer,paint,readPrint,compactPrint,separate,foilLayer};
 })();

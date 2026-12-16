@@ -209,6 +209,26 @@ for(const paper of [0,255]){
 }
 assert.equal(dialog.clean("私 の 妹 は どこ に いる の","ja"),"私の妹はどこにいるの");
 assert.equal(dialog.clean("我 的 妹妹 在 哪里 呢","zh"),"我的妹妹在哪里呢");
+for(const text of ["I","a","y","o"]){
+  assert.ok(dialog.sensible(text,.96,true),"Keep a clear, cropped one-letter word: "+text);
+  assert.equal(dialog.sensible(text,.94,true),false,"Reject uncertain single-letter OCR: "+text);
+}
+for(const text of ["in","it","is","of","to","es","de","un"]){
+  assert.ok(dialog.sensible(text,.92,true),"Keep a clear short function word: "+text);
+}
+for(const [text,confidence] of [["啊",.97],["え",.97],["오",.97],["응",.92],["你好",.92],["いや",.92]]){
+  assert.ok(dialog.sensible(text,confidence,true),"Keep a short reaction or reply: "+text);
+}
+assert.equal(dialog.sensible("啊",.95,true),false,"Single-glyph reactions need strong OCR confidence.");
+const briefCjk=new Uint8ClampedArray(180*80*4).fill(255);
+for(let i=3;i<briefCjk.length;i+=4)briefCjk[i]=255;
+for(const left of [54,79])for(let y=31;y<47;y++)for(let x=left;x<left+12;x++){
+  const i=(y*180+x)*4;
+  briefCjk.fill(0,i,i+3);
+}
+const briefCrops=panels.cjkSpots(briefCjk,180,80);
+assert.equal(briefCrops.length,1,"The CJK detector proposes a crop for a short two-character reply.");
+assert.equal(briefCrops[0].letters,2);
 // The holes of repeated black glyphs span the width of the line but only
 // the top third of its height. Both OCR and repair must use the full ink.
 function counterRow(coreHeight){
@@ -324,6 +344,14 @@ assert.equal(dialog.promotionHeader([
 assert.equal(dialog.promotionHeader([
   {text:"What are you looking at?",box:[.12,.04,.76,.06]}
 ],930,1600),0,"Ordinary chapter dialogue does not trigger promotional trimming.");
+const stacked=[
+  {text:"EXAMPLE.CLUB",box:[.42,.049,.32,.011]},
+  {text:"VISÍTANOS",box:[.18,.14,.18,.009]},
+  {text:"New chapters",box:[.16,.216,.27,.007]},
+  {text:"I remember that day…",box:[.2,.316,.27,.012]}
+];
+assert.ok(Math.abs(dialog.promotionHeader(stacked,1080,4167)-.223)<1e-6);
+assert.equal(dialog.promotionHeader(stacked.slice(1),1080,4167),0,"An invitation without an earlier domain is not a double banner.");
 
 // Draw the layout of the reported balloon using generated glyph blocks.
 const width=930,height=600;
@@ -409,6 +437,35 @@ assert.equal(art.inspect(img,korean[0],korean),null,"Changing the decoded image 
 // and below it would copy the surrounding artwork over the two shorter lines.
 const ovalLines=[[263,192,74,28],[210,226,180,28],[263,260,74,28]];
 const relative=([x,y,w,h])=>[x/width,y/height,w/width,h/height];
+// Light narration over coloured paper and dark type on a shaded balloon:
+// only the ink should change, with the original grain under the new line.
+for(const light of [true,false]){
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const grain=(x*23+y*19)%31-15;
+    const paper=light?[165,138,113]:[232,232,232];
+    artwork.set([...paper.map(c=>c+grain),255],(y*width+x)*4);
+  }
+  for(let x=260;x<570;x+=28)for(let y=150;y<214;y++){
+    const start=(y*width+x)*4;
+    artwork.fill(light?255:5,start,start+4*10);
+    for(let i=0;i<10;i++)artwork[start+i*4+3]=255;
+  }
+  const box=relative([258,148,322,68]);
+  const row={text:"MÁS ALLÁ…",lang:"es",box,ink:[box],confidence:.95,cropped:true,glowing:light,paddle:!light};
+  const layer=art.inspect(img,row,[row]);
+  assert.ok(layer,"Textured paper should accept a confident line.");
+  const left=Math.round(layer.box[0]*width),top=Math.round(layer.box[1]*height);
+  const values=[];
+  for(let y=158;y<201;y++){
+    const at=((y-top)*layer.w+263-left)*4;
+    assert.equal(layer.rgba[at+3],255);
+    values.push(layer.rgba[at+1]);
+  }
+  assert.ok(Math.max(...values)-Math.min(...values)>12,"Avoid a flat stripe across paper with visible grain.");
+  assert.equal(layer.rgba[3],0);
+  assert.equal(layer.flat,false);
+  artwork.fill(255);
+}
 // The detector clips the last narrow stem and punctuation of a tinted
 // caption at the start of a new strip. Check the original ink, including y=0.
 {
@@ -429,6 +486,19 @@ const relative=([x,y,w,h])=>[x/width,y/height,w/width,h/height];
     assert.deepEqual([...layer.rgba.slice(at,at+4)],[255,255,255,255]);
   }
   assert.equal(layer.foreground,"#8d5824");
+  artwork.fill(255);
+}
+// The detector ends before a detached dash on white paper. A tall stem
+// at the same distance is not punctuation and must stay outside the mask.
+for(const dash of [true,false]){
+  for(let x=208;x<344;x+=19)mark(x,120,7,54);
+  mark(375,dash?145:120,15,dash?5:54);
+  const box=relative([207,118,143,58]);
+  const region={text:"Bueno…",lang:"es",box,ink:[box],confidence:.95,cropped:true};
+  const layer=art.inspect(img,region,[region]);
+  assert.ok(layer);
+  const x=380-Math.round(layer.box[0]*width),y=147-Math.round(layer.box[1]*height);
+  assert.equal(x<layer.w&&layer.rgba[4*(y*layer.w+x)+3]===255,dash);
   artwork.fill(255);
 }
 // The bottom of the last row and its full stop lie below the OCR box.
@@ -1034,6 +1104,77 @@ if(chrome){
     assert.deepEqual(print.words,["¡PUM!"]);
     assert.ok(print.slope<-.1);
     assert.equal(print.painted,true);
+    // Measure the mask itself, not just whether a replacement canvas exists.
+    // A colored decoration lies between the last stem and the OCR box edge.
+    const cleanup=await browser.evaluate(`(async()=>{
+      const balloons=[],impacts=[];
+      for(const [lang,text] of Object.entries({en:"Why?",es:"¿Por qué?",ja:"なんで？",ko:"왜?",zh:"为什么？"})){
+        const panel=document.createElement("canvas");
+        panel.width=panel.naturalWidth=720;panel.height=panel.naturalHeight=460;panel.complete=true;
+        const ctx=panel.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,720,460);
+        ctx.strokeStyle="#131313";ctx.lineWidth=3;ctx.strokeRect(126,156,312,110);
+        ctx.fillStyle="#111";for(let x=162;x<382;x+=25)ctx.fillRect(x,187,7,48);
+        ctx.fillStyle="#ed3264";ctx.fillRect(377,206,16,12);
+        const box=[161/720,183/460,234/720,56/460];
+        const row={text,lang,box,ink:[box],confidence:.99,cropped:true,paddle:lang==="ko",
+          translated:"Мне показалось, что ты уже давно забыл моё имя. Неужели я ошибаюсь?"};
+        const rows=[row],layer=FerryLettering.inspect(panel,row,rows);
+        const left=Math.round(layer.box[0]*720),top=Math.round(layer.box[1]*460);
+        let residue=0,painted=0;
+        for(let y=187;y<235;y++)for(let x=162;x<394;x++){
+          const i=4*((y-top)*layer.w+x-left);
+          if(x>=377&&x<393&&y>=206&&y<218&&layer.rgba[i+3])painted++;
+          if((x-162)%25<7&&x<370&&layer.rgba[i+3]<255)residue++;
+        }
+        const original=CanvasRenderingContext2D.prototype.measureText;
+        const fonts=new Set();
+        CanvasRenderingContext2D.prototype.measureText=function(t){fonts.add(this.font);return original.call(this,t);};
+        let output;
+        try{output=FerryLettering.artwork(panel,row,rows);}
+        finally{CanvasRenderingContext2D.prototype.measureText=original;}
+        const px=output.canvas.getContext("2d").getImageData(377-Math.round(output.box[0]*720),
+          206-Math.round(output.box[1]*460),16,12).data;
+        const overlap=px.some((value,i)=>i%4===3&&value);
+        // A later pass can discover text at the same position, or correct
+        // a neighboring box in place. Never reuse the previous erasure then.
+        rows.push({box:[.80,.43,.075,.05]});
+        const clear=!!FerryLettering.inspect(panel,row,rows);
+        rows[1].box[0]=.33;
+        const blocked=!FerryLettering.inspect(panel,row,rows);
+        balloons.push({lang,painted,residue,overlap,sizes:fonts.size,clear,blocked});
+      }
+      for(const rim of [3,5,7]){
+        const panel=document.createElement("canvas");
+        panel.width=panel.naturalWidth=400;panel.height=panel.naturalHeight=220;panel.complete=true;
+        const ctx=panel.getContext("2d");ctx.fillStyle="#a6c4d2";ctx.fillRect(0,0,400,220);
+        for(let i=0;i<5;i++){
+          ctx.fillStyle="#391b21";ctx.fillRect(100+34*i-rim,96-5*i-rim,19+rim*2,35+rim*2);
+          ctx.fillStyle="#ff5458";ctx.fillRect(100+34*i,96-5*i,19,35);
+        }
+        const pixels=ctx.getImageData(0,0,400,220).data;
+        const rows=await FerryTilt.readPrint(panel,pixels,"es",async()=>({text:"¡PUM!",confidence:95}));
+        const layer=FerryLettering.inspect(panel,rows[0],rows);
+        const left=Math.round(layer.box[0]*400),top=Math.round(layer.box[1]*220);
+        let residue=0;
+        for(let y=0;y<220;y++)for(let x=0;x<400;x++){
+          const j=4*(y*400+x);
+          if(pixels[j+1]>=190)continue;
+          const i=4*((y-top)*layer.w+x-left),alpha=(layer.rgba[i+3]||0)/255;
+          const restored=(layer.rgba[i+1]||0)*alpha+(1-alpha)*pixels[j+1];
+          if(Math.abs(restored-196)>=15)residue++;
+        }
+        impacts.push({rim,residue});
+      }
+      return {balloons,impacts};
+    })()`);
+    for(const result of cleanup.balloons){
+      assert.equal(result.painted+result.residue,0,result.lang+" repair changes only the lettering.");
+      assert.equal(result.overlap,false,"Keep translated text off the decoration.");
+      assert.ok(result.sizes>0&&result.sizes<=8,"Canvas lettering uses a bounded search.");
+      assert.ok(result.clear&&result.blocked,"A refined box invalidates nearby cached repairs.");
+    }
+    for(const {rim,residue} of cleanup.impacts)assert.equal(residue,0,"Remove all "+rim+"px outline corners.");
+    console.log("Five balloon scripts preserve decoration and revalidate geometry; all three impact rims clear completely.");
   }finally{
     await browser?.close();
     await new Promise(resolve=>server.close(resolve));

@@ -1,6 +1,6 @@
 /* Account controls share the existing sign-in dialog. Only the server can
    grant access or issue a complimentary code. */
-function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialog}){
+function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialog,cloudFirst}){
   const access=FerryAccess;
   const byId=id=>document.getElementById(id);
   const ios=!!window.webkit?.messageHandlers?.panel;
@@ -122,12 +122,28 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
   }
   async function permit(doc,options,background=false){
     const origin=screen();
+    const automatic=options?.engine==="device"&&options.contextAI===true&&FerryAccount.profile()?.verified===true;
+    // On-device fallback never carries a stale chapter reservation or permits
+    // an image upload, even for an interrupted chapter or background queue.
+    const local=cloudFallback=>({contextAI:false,cloudVision:false,chapterKey:undefined,cloudFallback});
     try{
       if(access.offline(options))return {};
       if(access.plan()?.blocked)throw Object.assign(Error("BLOCKED"),{code:"BLOCKED"});
-      return {chapterKey:await access.claim(doc)};
+      if(automatic){
+        if(cloudFirst?.()===false)return local("");
+        if(globalThis.navigator?.onLine===false||globalThis.FerryDevice?.contextReady?.()===false)
+          return local("Cloud AI is unavailable.");
+      }
+      const chapterKey=await access.claim(doc);
+      if(automatic&&cloudFirst?.()===false)return local("");
+      return {chapterKey};
     }catch(e){
       if(screen()!==origin)return null;
+      if(automatic&&!access.plan()?.blocked&&FerryAccount.profile()?.verified===true){
+        if(e.code==="DAILY_LIMIT")return local("The daily Cloud AI allowance has been reached.");
+        if(["UNAVAILABLE","OFFLINE","LIMIT"].includes(e.code)||e.status===429||e.status>=500)
+          return local("Cloud AI is unavailable.");
+      }
       if(background){toast(message(e.code));return null;}
       if(e.code==="SIGN_IN")authDialog("signIn");
       else if(byId("modal").firstChild)toast(message(e.code));

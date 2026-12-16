@@ -1,6 +1,116 @@
 // Pictorial sound effects can be wider than speech, sharply sloped,
 // surrounded by a glow, or printed as gradient-filled outlines.
 const FerryEffects=(()=>{
+  // Share one lookup between the detector and all translation engines.
+  // First column: distinctive, standalone lettering. Second: also words,
+  // names or instructions, so require visual evidence of a drawn effect.
+  // Remaining columns: en, ru, es, ja, ko, zh-Hans, ro, optional zh-Hant.
+  const targets=new Map(["en","ru","es","ja","ko","zh","ro","zh-Hant"].map((lang,i)=>[lang,i]));
+  targets.set("zh-Hans",targets.get("zh"));
+  const sounds=new Map();
+  for(const [distinct,drawn,...words] of [
+    ["PUM BAM ドン ドーン 砰 쾅 쿵 БАХ","BANG BUM 咚","BANG!","БАХ!","¡PUM!","ドン！","쾅","砰！","Bum!"],
+    ["バン","","Bang!","Бах!","¡PUM!","バン！","탕","砰！","Bum!"],
+    ["BOOM 轰 轟 쿠궁 БУМ","ボン","Boom!","Бум!","¡BUM!","ドーン！","쿠궁","轰！","Bum!","轟！"],
+    ["WHAM ドカ ドカッ 퍽 퍼억 빠악","ZAS","Wham!","Бах!","¡ZAS!","ドカッ","퍽","砰！","Poc!"],
+    ["CRASH ガシャン ガシャーン 哐 콰앙","ГРОХОТ","Crash!","Грохот!","¡CRASH!","ガシャーン","콰앙","哐！","Bum!"],
+    ["CLANG ガシャ 咣","ガン","Clang!","Лязг!","¡CLANG!","ガン！","쨍","咣！","Zăng!"],
+    ["ゴン BONK","","Bonk!","Тук!","¡PON!","ゴン","콩","咚！","Poc!"],
+    ["THUD ドサ ドサッ 털썩 쿵덕","БУХ","Thud","Бух","Pum","ドサッ","털썩","咚","Buf"],
+    ["嘭 ポン","POP","Pop!","Хлоп!","¡POP!","ポン！","뻥","嘭！","Poc!"],
+    ["啪 パシッ 찰싹","SMACK","Smack!","Хлоп!","¡PLAS!","パシッ","찰싹","啪！","Pleosc!"],
+    ["툭 탁 톡","TAP TOC トン ТУК","Tap","Тук","Toc","トン","툭","嗒","Toc"],
+    ["コンコン 똑똑 KNOCKKNOCK","","Knock knock","Тук-тук","Toc-toc","コンコン","똑똑","咚咚","Cioc-cioc"],
+    ["カチッ 咔 咔哒 咔噠 딸깍 찰칵 ЩЁЛК","CLICK CLIC CLAC カチ","Click","Щёлк","Clic","カチッ","딸깍","咔哒","Clic","咔噠"],
+    ["SPLASH CHOF バシャ バシャッ 哗啦 嘩啦 풍덩 첨벙 철썩 철벅 철퍽 찰박 찰빡 첨벅 파샥 촤악 ПЛЕСК","CHAPOTEO CHAPOTEÓ","Splash!","Плеск!","¡CHOF!","バシャッ","첨벙","哗啦！","Pleosc!","嘩啦！"],
+    ["WHOOSH SWOOSH ビュン ヒュッ 嗖 휙 휘익 훅 ВЖУХ","FIU","Whoosh","Вжух","Fiu","ヒュッ","휙","嗖","Vâj"],
+    ["SWISH シュッ スッ 唰 슥 스윽","","Swish","Шурх","Fiu","シュッ","스윽","唰","Fâș"],
+    ["ドキ ドキッ 두근","THUMP","Thump","Тук","Toc","ドキッ","두근","扑通","Tup","撲通"],
+    ["ドキドキ ドクドク 扑通扑通 撲通撲通 咚咚 두근두근","THUMPTHUMP","Thump thump","Тук-тук","Toc-toc","ドキドキ","두근두근","扑通扑通","Tup-tup","撲通撲通"],
+    ["ズキッ ズキン 지끈","THROB","Throb","Тук","Pum","ズキッ","지끈","怦","Tup"],
+    ["カサカサ ガサガサ 沙沙 사각사각 부스럭 ШУРХ","RUSTLE RASRAS","Rustle","Шурх","Ras-ras","カサカサ","부스럭","沙沙","Fâș"],
+    ["滴答 ポタッ 뚝 주르륵","DRIP PLOC КАП","Drip","Кап-кап","Ploc","ポタッ","뚝","滴答","Pic"],
+    ["ザア ザー ザーッ 쏴아","SHHH ШШШ","SHHH","ШШШ","Shhh","ザーッ","쏴아","哗哗","Șșș","嘩嘩"],
+    ["ゴゴ ゴゴゴ ゴゴゴゴ 轰隆 轟隆 쿠우우","RUMBLE","Rumble","Гул","Brrrum","ゴゴゴ","쿠우우","轰隆","Brrrum","轟隆"],
+    ["BZZ BZZZ ブーン 嗡嗡 우우웅","BUZZ","Bzzz","Вж-ж","Bzzz","ブーン","우우웅","嗡嗡","Bzzz"],
+    ["ギシッ 吱呀 끼익","CREAK СКРИП","Creak","Скрип","Ñic","ギシッ","끼익","吱呀","Scârț"],
+    ["DINGDONG ピンポン 叮咚 딩동","","Ding-dong","Динь-дон","Din don","ピンポン","딩동","叮咚","Ding-dong"],
+    ["ピッ 삐삐","BEEP BIP","Beep","Пип","Bip","ピッ","삐","哔","Bip","嗶"],
+    ["ギュッ ぎゅっ 꾸욱 꾹 꽈악 攥紧 攥緊","CLENCH","Clench","Сжать","Aprieta","ギュッ","꾹","攥紧","Strânge","攥緊"],
+    ["ピクッ ピク 씰룩","TWITCH","Twitch","Дёрг","Tic","ピクッ","씰룩","抽动","Tic","抽動"],
+    ["ビクッ 움찔 一颤 一顫","FLINCH","Flinch","Вздрог","Respingo","ビクッ","움찔","一颤","Tresare","一顫"],
+    ["UGH ハァッ 으윽 윽","","Ugh","Ух","Uf","うっ","윽","呃","Uf"],
+    ["하아 ハァ はぁ","SIGH SUSPIRO","Sigh","Эх","Uf","はぁ","하아","唉","Of"],
+    ["ハッ 헉 허억","GASP","Gasp","Ах","Ah","ハッ","헉","嘶","Ah"],
+    ["GULP GLUP ゴクッ 咕咚 꿀꺽 ГЛОТЬ","","Gulp","Глоть","Glup","ゴクッ","꿀꺽","咕咚","Glup"],
+    ["GLUG ゴク 꼴깍 咕噜 咕嚕","GLU","Glug","Буль","Glu","ゴク","꼴깍","咕噜","Glu","咕嚕"],
+    ["BLUB BLUP ブク 뽀글 咕嘟 БУЛЬ","","Blub","Буль","Blup","ブク","뽀글","咕嘟","Bulbuc"],
+    ["PLOP PLOF ポチャン ぽちゃん 퐁당 噗通 ПЛЮХ","","Plop","Плюх","Plof","ポチャン","퐁당","噗通","Pleosc"],
+    ["SPLOP ベチャッ 啪叽 啪嘰 ШЛЁП","","Sssplop","Шлёп","Chof","ベチャッ","철퍽","啪叽","Pleosc","啪嘰"],
+    ["BLERGH BLEARGH BLEGH PUAJ PUAG オエッ 우웩 БУЭ","呕 嘔","Blergh","Буэ","Puaj","オエッ","우웩","呕","Bleah","嘔"],
+    ["MMM МММ","","Mmm","М-м-м","Mmm","んー","음","嗯","Mmm"],
+    ["SNIFF クンクン 킁","ШМЫГ","Sniff","Шмыг","Snif","クンクン","킁","吸吸","Smârc"],
+    ["チュッ 啵 츄 츕 ЧМОК","MWAH MUAC CHUP","Mwah","Чмок","Muac","チュッ","츄","啵","Pup"],
+    ["저벅 터벅 뚜벅 コツッ","STEP ТОП","Step","Топ","Toc","コツッ","저벅","嗒","Toc"],
+    ["부르르 덜덜 ブルブル","SHIVER BRRR","Shiver","Бр-р","Brrr","ブルブル","부르르","哆嗦","Brrr"]
+  ]){
+    for(const key of distinct.split(" "))sounds.set(key,{words,distinct:true});
+    if(drawn)for(const key of drawn.split(" "))sounds.set(key,{words,distinct:false});
+  }
+  function soundMatch(text,drawn){
+    if(typeof text!=="string"||!text||text.length>48)return;
+    // Keep the original OCR for review. Only fold width, spacing, and
+    // lengthened forms on the allowlist; never match inside a sentence.
+    const raw=text.normalize("NFKC").trim();
+    const ending=raw.match(/[.!~。]+$/u)?.[0]||"";
+    const stem=raw.slice(0,raw.length-ending.length).replace(/^¡+/u,"").trim();
+    // Keep an elongated hum separate from spaced beats. Do not assign
+    // Chinese 嗯嗯 or Korean 음 to this row: they can be spoken replies.
+    if(/^[mм]{3,8}(?:[\s.!,·‐‑–—-]+[mм]{3,8}){0,3}$/iu.test(stem))
+      return {words:sounds.get("MMM").words,beats:stem.match(/[mм]+/giu).length,ending};
+    if(!stem||!drawn&&/\p{Script=Latin}\s+\p{Script=Latin}/u.test(stem)&&
+       !/^(?:ding\s+dong|(\p{L}+)(?:[\s.!¡,・·‐‑–—-]+\1){1,5})$/iu.test(stem))return;
+    let key=stem.toUpperCase().replace(/[\s・·‐‑–—-]+/gu,"")
+      .replace(/^ドー+ン$/u,"ドーン").replace(/^콰아+앙$/u,"콰앙").replace(/^촤아+악$/u,"촤악")
+      .replace(/^쏴아+$/u,"쏴아").replace(/^WHOO+SH$/u,"WHOOSH").replace(/^BOO+M$/u,"BOOM")
+      .replace(/^S+PLOP$/u,"SPLOP").replace(/^BLE+R+GH+$/u,"BLERGH").replace(/^PUA+J$/u,"PUAJ");
+    let hit=sounds.get(key),beats=1;
+    if(!hit){
+      // Repeated beats must be the same complete word, not just similar OCR.
+      const repeated=key.match(/^(\p{L}{1,10}?)(?:[.!¡,、]*\1){1,5}$/u);
+      if(!repeated)return;
+      beats=key.replace(/[.!¡,、]/gu,"").length/repeated[1].length;
+      key=repeated[1];
+      hit=sounds.get(key);
+    }
+    // A standalone action label in capitals is common on fan-lettered art.
+    // Do not steal commands like "Tap!" or "Click!" from the dialogue model.
+    // Lowercase "toc" and "glu" are common Spanish sounds. Bare TOC and
+    // GLU can be abbreviations, so require a beat, punctuation or drawn ink.
+    if((key==="TOC"||key==="GLU")&&beats===1&&/\s/u.test(stem))return;
+    const tiny=/^(?:toc|glu)$/iu.test(stem)&&(stem!==key||ending.includes("!"));
+    if(!hit||!drawn&&!hit.distinct&&beats===1&&!tiny&&!/^(?:THROB|CLENCH|TWITCH|FLINCH|BANG)$/u.test(stem))return;
+    return {words:hit.words,beats,ending};
+  }
+  const isSound=text=>!!soundMatch(text,false);
+  function soundEffect(text,to){
+    const index=targets.get(to);
+    if(index===undefined)return;
+    const match=soundMatch(text,true);
+    if(!match)return;
+    if(to==="ja"&&/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)||
+       to==="ko"&&/\p{Script=Hangul}/u.test(text)||to==="ru"&&/\p{Script=Cyrillic}/u.test(text))return text;
+    const {words,beats,ending}=match,word=words[index]??words[targets.get("zh")];
+    if(beats===1&&!ending)return word;
+    const east=to==="ja"||to==="ko"||to.startsWith("zh");
+    const base=beats>1&&word==="ゴクッ"?"ゴク":word.replace(/^¡|[!！]$/gu,"");
+    const repeated=base.toUpperCase()===base?base:base.toLowerCase();
+    const join=east?"":to==="en"?" ":"-";
+    const suffix=ending.replace(/\.{2,}/gu,"…").replace(/!{3,}/gu,"!!")||word.match(/[!！]$/u)?.[0]||"";
+    const mark=east&&to!=="ko"?suffix.replace(/!/gu,"！"):suffix;
+    return (to==="es"&&mark.includes("!")?"¡":"")+base+(join+repeated).repeat(beats-1)+mark;
+  }
+
   // Identify stroke cores. Fine contour lines are too narrow to support
   // a bright stroke on at least three sides at normal panel scale.
   function cores(data,w,h,kind,scale){
@@ -108,6 +218,8 @@ const FerryEffects=(()=>{
   // Normalized 16 x 10 stroke densities handle heavily stretched lettering
   // where isolated syllables are unreadable to the horizontal decoder.
   const shapes=[
+    ["움찔…!","mist",.32,.70,"0233331000000000332003300000000033000330000000002332331000000000012210000000000000001233203310000023333001121002033213330012100100000221300100000000002320000000"],
+    ["하아…","mist",.45,.84,"0000210000000000000230000130000000031000132000001233332033000000312333013011100002311303332220000322313200222212011001200300221000000000132222100000000000010000"],
     ["쫑알","repeat",0,1.11,"0000000000100300123331001213031111213210300303100232211031210200110210000111222000022220011122001222210001221000002222100220122101200210002221000022210000000000"],
     ["쫑알","repeat",0,1.26,"0122222000000000001213100022001002322320121212100102200030120322000210001220120022322210111111000132100001113100210030003232100012221001200000000000000022321000"],
     ["빙글","rim",-0.11,0.88,"0000000000001132300001110123323121000213031102202200031200000300131232210000120003211230000122000312322002233200022113302222310000002120012320000000310000231000"],
@@ -222,14 +334,21 @@ const FerryEffects=(()=>{
     ["터","ink",-0.3,.63,"0000000000001220000000000000202100000000000210020001112222122002111111221132110231120121122103210001212231230132000033112330003300001333310000130000023100000003"],
     ["빠악","edge",0.54,.58,"0000000121000000100001022000000022122023211100003221223320000110311000333000212111111001221133100000000212133212000000002222232100000000021133100000000000003332"]
   ];
+  // The same signatures are used for every crop and panel in a chapter.
+  // Decode them once, not twice per cell for every candidate stroke group.
+  const signatures=new Map();
+  for(const [text,kind,angle,ratio,digits] of shapes){
+    if(!signatures.has(kind))signatures.set(kind,[]);
+    signatures.get(kind).push({text,angle,ratio,template:Uint8Array.from(digits,Number)});
+  }
   function classify({aspect,vector},kind){
     let best;
-    for(const [text,ink,angle,ratio,template] of shapes){
-      if(kind!==ink||Math.abs(aspect/ratio-1)>.18)continue;
+    for(const {text,angle,ratio,template} of signatures.get(kind)||[]){
+      if(Math.abs(aspect/ratio-1)>.18)continue;
       let error=0,sum=0;
       for(let i=0;i<vector.length;i++){
-        error+=Math.abs(vector[i]-Number(template[i]));
-        sum+=vector[i]+Number(template[i]);
+        error+=Math.abs(vector[i]-template[i]);
+        sum+=vector[i]+template[i];
       }
       const score=1-error/sum;
       if(score>=.72&&(!best||score>best.confidence))best={text,angle,confidence:score};
@@ -268,9 +387,11 @@ const FerryEffects=(()=>{
     ctx.putImageData(image,0,0);
     const pitch=region.rim&&width<height*1.4?1.35:1;
     const first=await readLine(0,0,width,height,pitch,0,source);
-    if(first.confidence<.91||!/^[가-힣]{2,5}[.!…]*$/u.test(first.text))return;
+    if(first.confidence<.91||!/^[가-힣]{2,5}[.!…]*$/u.test(first.text)&&!isSound(first.text))return;
+    const single=(first.text.match(/\p{L}/gu)||[]).length===1;
+    if(single&&first.confidence<.95)return;
     const second=await readLine(0,0,width,height,pitch*1.3,0,source);
-    if(second.confidence>.85&&first.text===second.text)return {...first,angle:0};
+    if(second.confidence>=(single?.94:.86)&&first.text===second.text)return {...first,angle:0};
   }
 
   function nearInk(kind,red,green,blue){
@@ -398,12 +519,15 @@ const FerryEffects=(()=>{
       g.light>g.edge*.75&&g.dark<g.edge*.20&&g.r-g.l<w*.58&&g.b-g.t<w*.52);
     const isolated=groups.filter(g=>g.parts.length>=2&&g.parts.length<=6&&g.dark<g.edge*.02&&g.light>g.edge*.93&&
       g.b-g.t>w*.075&&g.b-g.t<w*.20&&g.r-g.l>(g.b-g.t)*.72&&g.r-g.l<(g.b-g.t)*1.12);
-    return {map,bounds,repeated,isolated,groups:groups.filter(g=>{
+    const small=[];
+    return {map,bounds,repeated,isolated,small,groups:groups.filter(g=>{
       const a=g.r-g.l+1,c=g.b-g.t+1;
       const large=c>w*.26&&a>c*.75&&a<c*1.24&&g.parts.length<=6;
-      return g.parts.length>=2&&g.parts.length<=18&&a>w*.085&&c>w*.07&&
-        a<w*.68&&c<w*.5&&a>c*.62&&a<c*3.1&&g.dark>g.edge*(c>w*.24?.055:.16)&&
-        g.dark<g.edge*(large?.85:.56)&&g.light>g.edge*.79;
+      if(g.parts.length<2||g.parts.length>18||a>=w*.68||c>=w*.5||a<=c*.62||
+         g.dark<=g.edge*(c>w*.24?.055:.16)||g.dark>=g.edge*(large?.85:.56)||g.light<=g.edge*.79)return false;
+      if(a>w*.085&&c>w*.07&&a<c*3.1)return true;
+      if(a>w*.045&&c>w*.035&&c<w*.14&&a<c*6)small.push(g);
+      return false;
     })};
   }
 
@@ -482,7 +606,8 @@ const FerryEffects=(()=>{
       const height=Math.round(small?c*.93:c-Math.abs(rotation)*a*.6);
       const reading=await readLine((a-width)/2,(c-height)/2,width,height,stretch,rotation,crop);
       const text=brushText(reading.text,ellipsis);
-      if(!/^[가-힣]{1,5}[!?…]*$/u.test(text)||reading.confidence<.64)continue;
+      const hangul=/^[가-힣]{1,5}[!?…]*$/u.test(text);
+      if(reading.confidence<(hangul?.64:.91)||!hangul&&!isSound(text))continue;
       const prior=votes.get(text);
       if(prior&&Math.max(prior,reading.confidence)>=.74){
         // The clipped double consonant on the left of 빠 is often decoded
@@ -545,8 +670,8 @@ const FerryEffects=(()=>{
     return {...one,isolated:true,onPaper:true,box:[l/w,t/h,a/w,c/h]};
   }
 
-  async function outlinedWords(data,w,h,queue,readLine){
-    const {map,bounds,groups,repeated,isolated}=brushGroups(data,w,h,queue);
+  async function outlinedWords(data,w,h,queue,readLine,lines){
+    const {map,bounds,groups,small,repeated,isolated}=brushGroups(data,w,h,queue);
     const found=[];
     let attempts=0;
     for(const group of groups){
@@ -561,6 +686,25 @@ const FerryEffects=(()=>{
       const reading=await decodeBrush(map,w,word,readLine);
       if(!reading)continue;
       found.push({...word,...reading});
+    }
+    // At small scales outlined artwork can look almost identical to a
+    // word. Require the page detector and the isolated ink to agree, with
+    // the same geometry. Budget at most two such verifications per panel.
+    const guides=small.length?lines.filter(row=>!row.effect&&row.confidence>=.88&&isSound(row.text)):[];
+    let checks=0;
+    for(const group of small){
+      if(!guides.length||checks>=2)break;
+      const a=group.r-group.l+1,c=group.b-group.t+1;
+      const guide=guides.find(({box:[x,y,width,height]})=>
+        Math.abs((x+width/2)*w-group.l-a/2)<a*.14&&Math.abs((y+height/2)*h-group.t-c/2)<c*.14&&
+        Math.abs(width*w-a)<a*.27&&Math.abs(height*h-c)<c*.27);
+      if(!guide)continue;
+      const word=brushWord(group,map,w,bounds);
+      if(!word)continue;
+      checks++;
+      const reading=await decode(map,w,word,readLine);
+      if(!reading||reading.text!==guide.text)continue;
+      found.push({...word,text:reading.text,confidence:Math.min(guide.confidence,reading.confidence),single:reading.text.length===1});
     }
     const rows=repeated.map(group=>repeatedSound(group,map,bounds,w,h)).filter(Boolean);
     for(const group of isolated.slice(0,4)){
@@ -607,7 +751,10 @@ const FerryEffects=(()=>{
     for(let i=0;i<map.length;i++){
       const p=i*4,r=data[p],g=data[p+1],b=data[p+2];
       const bright=Math.min(r,g,b);
-      if(kind==="shine"?bright>235:kind==="chalk"?bright>180:g<115&&(r-g>30||b-g>26||Math.max(r,g,b)<90))map[i]=1;
+      if(kind==="shadow"||kind==="mist"){
+        const max=Math.max(r,g,b);
+        if(kind==="shadow"?max<144&&max-bright<42:bright>143&&(max-bright<46||g>169&&r-g<39&&g-b<30))map[i]=1;
+      }else if(kind==="shine"?bright>235:kind==="chalk"?bright>180:g<115&&(r-g>30||b-g>26||Math.max(r,g,b)<90))map[i]=1;
     }
     for(let i=0;i<map.length;i+=w)map[i]=map[i+w-1]=0;
     return map;
@@ -633,17 +780,19 @@ const FerryEffects=(()=>{
   }
 
   function paintGroups(data,w,h,kind,queue){
-    const map=paintMask(data,w,h,kind),parts=[],groups=[],seeds=[],counts=[];
+    const map=paintMask(data,w,h,kind),parts=[],groups=[],seeds=[],counts=[],tops=[];
     const rims=[];
-    const fine=kind==="shine";
-    const area=w*w*(fine?.000024:.00009),thin=w*(fine?.004:.01),short=w*(fine?.004:.012);
-    const gap=Math.round(w*.01);
+    const accent=kind==="shadow"||kind==="mist";
+    const fine=kind==="shine"||accent;
+    const area=w*w*(kind==="mist"?.000012:fine?.000024:.00009),thin=w*(fine?.004:.01),short=w*(fine?.004:.012);
+    const gap=Math.round(w*(kind==="shadow"?.015:accent?.024:.01));
     let label=2;
     const steps=[-1,1,-w,w];
     for(let start=0;start<map.length;start++){
       if(map[start]!==1)continue;
       let {l,t,r,b,count}=mark(map,w,queue,start,label);
-      if(count<area||count>w*w*.18||r-l<thin||b-t<short||r-l>w*.72||b-t>w*.82){
+      if(count<area||count>w*w*.18||r-l<thin||b-t<short||r-l>w*.72||b-t>w*.82||
+          accent&&(l<=1||r>=w-2||t===0||b===h-1||count>w*w*.07||count<.06*(r-l)*(b-t))){
         for(let i=0;i<count;i++)map[queue[i]]=0;
         continue;
       }
@@ -659,7 +808,7 @@ const FerryEffects=(()=>{
           edges++;
           if(testRim&&Math.min(data[(i+s)*4+1],data[(i+2*s)*4+1],data[(i+3*s)*4+1])<120)dark++;
           const p=4*(i+d*s);
-          if(kind!=="dye"?data[p+1]<174||data[p]<166||data[p+2]<166:data[p+1]>166)contrast++;
+          if(kind!=="dye"&&kind!=="shadow"?data[p+1]<174||data[p]<166||data[p+2]<166:data[p+1]>166)contrast++;
         }
       }
       const rim=testRim&&dark>=edges*.79&&white>=count*.72;
@@ -668,6 +817,14 @@ const FerryEffects=(()=>{
         continue;
       }
       seeds[label]=start;
+      if(accent){
+        tops[label]=t;
+        // A seed at the edge can vanish when OCR ran on a resized tile.
+        // Save an interior stroke pixel for the original-resolution repair.
+        for(let j=count>>1;j<count;j++){
+          if(steps.every(s=>map[queue[j]+s]===label)){seeds[label]=queue[j];break;}
+        }
+      }
       counts[label]=count;
       parts.push({l,t,r,b,parts:[label]});
       if(rim)groupRims(rims,parts,parts.at(-1),w*.0165);
@@ -685,6 +842,7 @@ const FerryEffects=(()=>{
     }
     const words=rims.filter(g=>g.parts.length<=12&&g.b-g.t<=w*.55&&g.r-g.l<=w*.60);
     words.push(...groups.filter(g=>g.parts.length>1&&g.parts.length<=18));
+    if(accent)return {map,counts,seeds,tops,words:words.filter(g=>g.r-g.l>w*.075&&g.b-g.t>w*.034)};
     // Nearby speed lines can join the bounding boxes of otherwise separate
     // sounds. Look for tight clusters of strokes of comparable size as well.
     for(const piece of parts){
@@ -714,6 +872,142 @@ const FerryEffects=(()=>{
     }
     words.push(...parts);
     return {map,counts,seeds,words:words.filter(g=>g.r-g.l>w*.075&&g.b-g.t>w*(fine?.029:.055))};
+  }
+
+  // Lettered translations may leave Korean effects on the same panel as
+  // Latin action labels, sometimes slanted by more than 45°. Estimate the
+  // baseline from the ink covariance, not the surrounding burst balloon.
+  function displayInk(map,w,{l,t,r,b,parts}){
+    const width=r-l+1,height=b-t+1;
+    let count=0,sx=0,sy=0,xx=0,yy=0,xy=0;
+    const points=[];
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      if(!parts.includes(map[(t+y)*w+l+x]))continue;
+      count++;sx+=x;sy+=y;xx+=x*x;yy+=y*y;xy+=x*y;
+      points.push(y*width+x);
+    }
+    if(!count)return;
+    xx-=sx*sx/count;yy-=sy*sy/count;xy-=sx*sy/count;
+    if(Math.hypot(xx-yy,2*xy)<.53*(xx+yy))return;
+    const angle=Math.atan2(2*xy,xx-yy)/2;
+    if(Math.abs(angle)>1.24||Math.abs(angle)<.18&&height>w*.065)return;
+    const source=document.createElement("canvas");
+    source.width=width;source.height=height;
+    const ctx=source.getContext("2d"),image=ctx.createImageData(width,height);
+    for(const i of points)image.data[4*i+3]=255;
+    ctx.putImageData(image,0,0);
+    return {angle,source,points};
+  }
+  function alignedCrop({source,points},angle,pitch){
+    const cos=Math.cos(angle),sin=Math.sin(angle);
+    let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+    for(const i of points){
+      const x=i%source.width,y=Math.floor(i/source.width);
+      const a=x*cos+y*sin,d=y*cos-x*sin;
+      l=Math.min(l,a);r=Math.max(r,a);t=Math.min(t,d);b=Math.max(b,d);
+    }
+    const crop=document.createElement("canvas");
+    crop.width=Math.floor((r-l)*pitch+26);crop.height=Math.floor(b-t+26);
+    const pen=crop.getContext("2d");
+    pen.fillStyle="#fff";pen.fillRect(0,0,crop.width,crop.height);
+    pen.translate(13-pitch*l,13-t);pen.scale(pitch,1);pen.rotate(-angle);pen.drawImage(source,0,0);
+    return crop;
+  }
+  async function displayReading(ink,read){
+    const {angle}=ink,flat=Math.abs(angle)<.18;
+    const trials=flat?[[angle,1.1],[0,1.5],[angle,1.75]]:
+      [[angle,1.65],[angle-.135,1.65],[angle,1.25],[angle-.135,1.25]];
+    const votes=new Map();
+    for(const [slope,pitch] of trials){
+      const crop=alignedCrop(ink,slope,pitch);
+      const result=await read(crop,flat||pitch===1.25?"7":"13");
+      crop.width=crop.height=1;
+      // The leading inverted exclamation often decodes as a lowercase i.
+      const text=result.text.trim().replace(/^[ij](?=[A-Z]{3,}\.{2,}!$)/u,"¡")
+        .replace(/^(¡[A-Z]{3,}\.{2,}):$/u,"$1!").replace(/\.{2,}/gu,"…");
+      if(result.confidence>=40&&isSound(text)){
+        const prev=votes.get(text),confidence=result.confidence/100;
+        if(prev&&Math.max(confidence,prev)>=.75){
+          return {text,angle,confidence:Math.max(confidence,prev)};
+        }
+        votes.set(text,confidence);
+      }
+      if(!votes.size&&(flat||slope!==angle))break;
+    }
+  }
+  // Only allocate full-size masks for polarities that have contrasting
+  // strokes. A large letter can straddle the overlap between OCR tiles;
+  // extend its leading edge without re-running dialogue recognition.
+  function displayHints(data,w,h){
+    const gap=Math.max(6,Math.round(w*.025)),stride=Math.max(3,Math.round(w/140));
+    let shadow=0,mist=0,cut=false;
+    for(let y=0;y<h;y+=stride){
+      for(let x=gap;x<w-gap;x+=3){
+        const i=4*(y*w+x)+1,g=data[i];
+        if(Math.abs(g-data[i+4])>30||Math.abs(g-data[i-4])>30)continue;
+        const a=data[i-4*gap],b=data[i+4*gap];
+        if(g<135&&a>g+73&&b>g+73)shadow++;
+        if(g>152&&a<g-42&&b<g-42)mist++;
+      }
+      if(!y)cut=shadow+mist>=4;
+      if(shadow>=14&&mist>=14)break;
+    }
+    return {shadow:shadow>=14,mist:mist>=14,cut};
+  }
+  async function readPrint(data,w,h,read,tile){
+    if(w<240||h<w*.12)return [];
+    const hints=displayHints(data,w,h);
+    if(!hints.shadow&&!hints.mist)return [];
+    let extra=0;
+    const original=h;
+    if(hints.cut&&tile?.y>0){
+      const {img,y}=tile,depth=Math.min(y,Math.ceil(img.naturalWidth*.18));
+      extra=Math.round(depth*h/tile.h);
+      const strip=document.createElement("canvas");strip.width=w;strip.height=extra;
+      const ctx=strip.getContext("2d");
+      ctx.drawImage(img,0,y-depth,img.naturalWidth,depth,0,0,w,extra);
+      const extended=new Uint8ClampedArray((h+extra)*w*4);
+      extended.set(ctx.getImageData(0,0,w,extra).data);extended.set(data,extra*w*4);
+      strip.width=strip.height=1;
+      data=extended;h+=extra;
+    }
+    const seen=extra+(tile?.y?Math.floor(tile.overlap*original/tile.h)-2:0);
+    const queue=new Int32Array(w*h),results=[];
+    let attempts=0;
+    for(const kind of ["shadow","mist"]){
+      if(!hints[kind])continue;
+      const {map,counts,seeds,tops,words}=paintGroups(data,w,h,kind,queue);
+      for(const group of words){
+        if(group.b<seen)continue;
+        if(kind==="mist"){
+          // A detached logo above a word can touch its loose bounding box.
+          // Drop small outliers above the first substantial letter stroke.
+          const first=Math.min(...group.parts.filter(id=>counts[id]>w*w*.0004).map(id=>tops[id]));
+          if(!Number.isFinite(first))continue;
+          group.parts=group.parts.filter(id=>tops[id]>first-w*.018);
+          group.t=Math.min(...group.parts.map(id=>tops[id]));
+        }
+        const {l,t,r,b,parts}=group,width=r-l+1,height=b-t+1;
+        const count=parts.reduce((sum,id)=>sum+counts[id],0);
+        if(parts.length<3||count<w*w*.001||count<.12*width*height||count>.46*width*height||
+           Math.max(...parts.map(id=>counts[id]))>count*.65)continue;
+        let reading=kind==="mist"&&classify(descriptor(map,w,group),kind);
+        if(!reading||reading.confidence<.84){
+          if(attempts>=2||parts.length<4||width<height*.72)continue;
+          const ink=displayInk(map,w,group);
+          if(!ink)continue;
+          attempts++;
+          reading=await displayReading(ink,read);
+          ink.source.width=ink.source.height=1;
+          if(!reading)continue;
+        }
+        const box=[l/w,(t-extra)/original,width/w,height/original];
+        const offsets=parts.map(id=>[seeds[id]%w-l,Math.floor(seeds[id]/w)-t]);
+        const graphic={kind,angle:reading.angle,width:w,seeds:offsets,count,span:[width,height]};
+        results.push({text:reading.text,confidence:reading.confidence,box,ink:[box],cropped:true,graphic,effect:"illustrated"});
+      }
+    }
+    return results;
   }
 
   // Four diagonal clearances are enough to test a corner shared with a
@@ -813,13 +1107,16 @@ const FerryEffects=(()=>{
   function seededContour(data,w,h,graphic,box){
     const queue=new Int32Array(w*h);
     const map=graphic.kind==="brush"?darkInk(data,w,h):paintMask(data,w,h,graphic.kind);
+    const sx=graphic.span?box[2]/graphic.span[0]:1,sy=graphic.span?box[3]/graphic.span[1]:1;
     let count=0;
     for(const [x,y] of graphic.seeds){
-      const start=Math.round(box[1]+y)*w+Math.round(box[0]+x);
+      const start=Math.floor(box[1]+(y+.5)*sy)*w+Math.floor(box[0]+(x+.5)*sx);
+      if(graphic.span&&map[start]===2)continue;
       if(map[start]!==1)return null;
       count+=mark(map,w,queue,start,2).count;
     }
-    if(Math.abs(count-graphic.count)>graphic.count*.12)return null;
+    const expected=graphic.count*sx*sy;
+    if(Math.abs(count-expected)>expected*.12)return null;
     for(let i=0;i<map.length;i++)map[i]=map[i]===2?1:0;
     // A colored gradient may lighten well before a brush tip. Continue
     // through saturated blue inside the white rim, stopping at highlights
@@ -866,7 +1163,7 @@ const FerryEffects=(()=>{
     if(dark>24)kinds.push("dark");
     if(!kinds.length&&!readLine&&black<60)return [];
     const queue=new Int32Array(w*h);
-    const out=readLine?await outlinedWords(data,w,h,queue,readLine):[];
+    const out=readLine?await outlinedWords(data,w,h,queue,readLine,unreadable):[];
     const colored=warm>40||cool>50||dark>24;
     if(colored)out.push(...await paintedWords(data,w,h,"dye",queue,readLine,unreadable));
     if(colored||black>=60)out.push(...await paintedWords(data,w,h,"chalk",queue,readLine,unreadable));
@@ -1054,16 +1351,107 @@ const FerryEffects=(()=>{
     }
   }
 
-  function layer(data,w,h,graphic,box,restorePaper,spread,joined,bridgeEdges){
+  // The white rim around marker lettering can be wider than the ink.
+  // Sample only paper within the label: interpolating across the sharp
+  // outer border would draw dark shadows through an otherwise white fill.
+  function displayPaper(data,w,h,mask,box,radius){
+    const [x,y,a,b]=box,samples=[];
+    for(let row=Math.ceil(y);row<y+b;row+=2)for(let col=Math.ceil(x);col<x+a;col+=2){
+      const i=row*w+col;
+      if(mask[i]<radius*2)continue;
+      const p=4*i,r=data[p],g=data[p+1],blue=data[p+2],low=Math.min(r,g,blue);
+      if(low>185&&Math.max(r,g,blue)-low<39)samples.push(p);
+    }
+    if(samples.length<48)return null;
+    const rgba=new Uint8ClampedArray(data.length);
+    let state=31;
+    for(let i=0;i<mask.length;i++){
+      if(mask[i]>=2*radius)continue;
+      const p=4*i;
+      if(mask[i]>1&&Math.min(data[p],data[p+1],data[p+2])<180)continue;
+      state=(Math.imul(state,1664525)+1013904223)>>>0;
+      const donor=samples[state%samples.length];
+      for(let c=0;c<3;c++)rgba[p+c]=data[donor+c];
+      rgba[p+3]=255*(radius*2-mask[i])/radius;
+    }
+    return rgba;
+  }
+
+  // Pale strokes can merge with the antialiasing of a separate, colored
+  // title strip at the top of a panel. Only protect a continuous band if
+  // its saturated lettering spans the crop and stops before the main word.
+  function displayBand(data,w,h){
+    const depth=Math.floor(h*.24);
+    if(depth<12)return 0;
+    let rows=0,last=0;
+    for(let y=0;y<depth;y++){
+      let n=0,left=0,right=0;
+      for(let x=0;x<w;x+=2){
+        const i=4*(y*w+x),r=data[i],g=data[i+1],b=data[i+2];
+        if(Math.max(r,g,b)-Math.min(r,g,b)<90||Math.min(r,g,b)>110)continue;
+        if(x<w*.22)left++;
+        if(x>w*.78)right++;
+        n++;
+      }
+      if(left>=3&&right>=3&&n>w*.13){last=y;rows++;}
+      if(y===4&&!rows)return 0;
+    }
+    return rows>depth*.20&&last<depth-4?last+3:0;
+  }
+
+  // An outlined word may cross the rule immediately below a colored
+  // heading. Reconstruct only rows where both visible sides agree that a
+  // continuous dark line runs above a much lighter panel.
+  function displayRule(data,w,h,mask,limit,rgba,band){
+    const gap=Math.max(2,Math.round(w*.014));
+    for(let y=band;y<Math.min(h-gap,Math.ceil(h*.29));y++){
+      let n=0,r=0,g=0,b=0,left=0,right=0;
+      for(let x=0;x<w;x++){
+        const i=y*w+x,p=4*i;
+        if(mask[i]<limit||mask[i+gap*w]<limit||data[p+1]>55||data[p+4*gap*w+1]<data[p+1]+42)continue;
+        n++;r+=data[p];g+=data[p+1];b+=data[p+2];
+        if(x<w*.20)left++;
+        if(x>w*.80)right++;
+      }
+      if(n<w*.52||left<w*.08||right<w*.08)continue;
+      for(let i=y*w;i<(y+1)*w;i++){
+        if(mask[i]>=limit)continue;
+        rgba[i*4]=r/n;rgba[i*4+1]=g/n;rgba[i*4+2]=b/n;
+      }
+    }
+  }
+
+  function layer(data,w,h,graphic,box,restorePaper,spread,joined,bridgeEdges,paperGrain){
     const strokes=joined||contour(data,w,h,graphic,box,spread);
     if(!strokes||strokes.length!==w*h)return null;
     const {kind,angle,width}=graphic;
     const mask=Uint8Array.from(strokes,value=>value?0:254);
     spread(mask,w);
+    if(kind==="shadow"){
+      const rgba=displayPaper(data,w,h,mask,box,Math.max(3,Math.round(width*.005)));
+      return rgba&&{rgba,angle,kind,bounds:box,accent:"#151319"};
+    }
     const repair=graphic.stacked?.004:graphic.corners?.007:graphic.single?.009:
-      ({chalk:.010,dye:.009,brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012);
+      ({mist:.003,chalk:.010,dye:.009,brush:.011,neon:.014,ruby:.011,ink:.009,edge:.008}[kind]||.012);
     const radius=Math.max(3,Math.round(width*repair));
     const rows=Array.from({length:h},(_,y)=>data.slice(y*w*4,y*w*4+3));
+    if(kind==="mist"){
+      // Faint colored pixels at a brush tip can lie just outside the strong
+      // neutral cores. Recover them only over clearly dark neighboring art.
+      let changed=false;
+      for(let y=0;y<h;y++){
+        const background=Math.max(rows[y][1],data[((y+1)*w-1)*4+1]);
+        if(background>132)continue;
+        for(let i=y*w;i<(y+1)*w;i++){
+          if(!mask[i]||mask[i]>radius*3)continue;
+          const p=i*4;
+          if(data[p+1]>Math.max(150,background+62)&&Math.min(data[p],data[p+2])>118){
+            mask[i]=0;changed=true;
+          }
+        }
+      }
+      if(changed)spread(mask,w);
+    }
     // On dark panels the red glow can extend well beyond the outline.
     if(kind==="ink"&&rows.reduce((sum,c)=>sum+c[1],0)<h*72){
       for(let y=2*radius;y<h-2*radius;y++)for(let x=2*radius;x<w-2*radius;x++){
@@ -1075,12 +1463,14 @@ const FerryEffects=(()=>{
       spread(mask,w);
     }
     const edge=(kind==="brush"||graphic.corners)&&paperEdge(data,w,h,mask,radius,false,!!graphic.corners||!!graphic.single);
-    const start=edge?edge.length:0;
+    const band=kind==="mist"&&!joined?displayBand(data,w,h):0;
+    const start=edge?edge.length:band;
     let rgba;
-    if(edge){
+    if(start){
       rgba=new Uint8ClampedArray(data.length);
       rgba.set(restorePaper(data.subarray(start*w*4),w,h-start,mask.subarray(start*w),radius,rows.slice(start),true,true),start*w*4);
-      for(let y=0;y<start;y++)for(let x=0;x<w;x++){
+      if(band)mask.fill(255,0,band*w);
+      else for(let y=0;y<start;y++)for(let x=0;x<w;x++){
         const i=y*w+x;
         if(mask[i]<radius*2)rgba.fill(edge[y],i*4,i*4+3);
       }
@@ -1108,13 +1498,15 @@ const FerryEffects=(()=>{
         count++;
       }
     }
+    if(kind==="mist"&&!paperGrain?.(data,w,h,rgba,rows,start))grain(data,w,h,mask,2*radius,rgba,start);
+    if(band)displayRule(data,w,h,mask,2*radius,rgba,band);
     const rgb=colors.map(c=>Math.round(c/Math.max(1,count)));
     const accent=graphic.corners?"#201a20":kind==="ruby"?"#d80941":"rgb("+rgb.join(",")+")";
     if(kind==="brush"){
       const ink=graphic.ink.map(([x,y,a,b,slope])=>[x+box[0],y+box[1],a,b,slope]);
       return {rgba,kind,ink,stacked:graphic.stacked,single:graphic.single,foreground:"#060606"};
     }
-    const bounds=graphic.corners&&!joined?box:null;
+    const bounds=(graphic.corners||graphic.span)&&!joined?box:null;
     return {rgba,angle,kind,accent,bounds,foreground:"#fff"};
   }
 
@@ -1191,10 +1583,10 @@ const FerryEffects=(()=>{
     const y=(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2;
     const rim=kind==="edge",glow=kind==="neon"||kind==="ruby"||kind==="chalk"||kind==="shine";
     ctx.shadowColor=glow?layer.accent:kind==="ink"?"#f40052":"#fff";
-    ctx.shadowBlur=Math.max(3,size*scale*(glow&&!bounds?.18:.08));
+    ctx.shadowBlur=kind==="mist"||kind==="shadow"?0:Math.max(3,size*scale*(glow&&!bounds?.18:.08));
     ctx.lineJoin="round";
-    ctx.lineWidth=size*(rim?.045:.07);
-    ctx.strokeStyle=glow?layer.accent:kind==="ink"?"#dc0343":"#fff";
+    ctx.lineWidth=size*(kind==="mist"?.035:rim?.045:.07);
+    ctx.strokeStyle=kind==="mist"?"rgba(45,28,34,.78)":glow?layer.accent:kind==="ink"?"#dc0343":"#fff";
     ctx.strokeText(text,x,y);
     ctx.shadowBlur=0;
     if(glow)ctx.fillStyle="#fff9ff";
@@ -1208,5 +1600,5 @@ const FerryEffects=(()=>{
     ctx.fillText(text,x,y);
     return canvas;
   }
-  return {detect,crossesBrush,contour,layer,paint};
+  return {detect,crossesBrush,contour,layer,paint,isSound,soundEffect,readPrint};
 })();

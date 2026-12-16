@@ -8,35 +8,44 @@ const FerryCloudAI=(()=>{
   }
   const configured=()=>!!origin();
   const available=()=>configured()&&FerryAccount.profile()?.verified===true;
-  let quota;
-  async function request(input,signal,chapterKey){
+  let quota,translation;
+  const limited=()=>quota?.until>Date.now()&&!quota.session.aborted;
+  async function request(input,signal,chapterKey,automatic=false){
     if(!available())return {status:401,error:"Sign in to a verified account to use Context AI."};
-    if(quota?.until>Date.now())return quota.result;
+    if(globalThis.navigator?.onLine===false)return {status:0,error:"Context AI could not be reached."};
+    if(limited())return quota.result;
     const controller=new AbortController(),abort=()=>controller.abort();
+    // Vision and parallel drafts already have a caller-owned signal.
+    if(!signal&&!input.image)translation=controller;
     signal?.addEventListener("abort",abort,{once:true});
     let timer,session;
     try{
       session=await FerryAccount.aiSession();
-      if(session.aborted||signal?.aborted)return {status:0};
+      if(session.aborted||signal?.aborted||controller.signal.aborted)return {status:0};
       session.addEventListener("abort",abort,{once:true});
       const token=await FerryAccount.relayToken();
       if(controller.signal.aborted)return {status:0};
       if(!token)return {status:401,error:"Sign in again to use Context AI."};
-      timer=setTimeout(()=>controller.abort(),35000);
+      // Automatic mode has an on-device fallback. A stalled request there
+      // should not hold the first readable panel for the full cloud timeout.
+      timer=setTimeout(()=>controller.abort(),automatic?15000:35000);
       const response=await fetch(origin()+"/v1/translate",{method:"POST",redirect:"error",signal:controller.signal,
         headers:{"content-type":"application/json",authorization:"Bearer "+token,...(chapterKey?{"X-Panel-Chapter":chapterKey}:{})},
         body:JSON.stringify(input)});
       const result=await response.json().catch(()=>null);
       if(response.ok)return {status:response.status,result};
       const failure={status:response.status,error:result?.error||"Context AI is unavailable."};
-      if(failure.status===429)quota={until:Date.now()+5*60000,result:failure};
+      if(failure.status===429)quota={until:Date.now()+5*60000,result:failure,session};
       return failure;
     }catch{
       return {status:0,error:"Context AI could not be reached."};
-    }finally{clearTimeout(timer);signal?.removeEventListener("abort",abort);session?.removeEventListener("abort",abort);}
+    }finally{
+      if(translation===controller)translation=null;
+      clearTimeout(timer);signal?.removeEventListener("abort",abort);session?.removeEventListener("abort",abort);
+    }
   }
-  async function translate({from,to,texts,context,dialogue,chapterKey},signal){
-    const {result,...reply}=await request({from,to,texts,context,dialogue,partial:true},signal,chapterKey);
+  async function translate({from,to,texts,context,dialogue,chapterKey,positions,automatic},signal){
+    const {result,...reply}=await request({from,to,texts,context,dialogue,positions,partial:true},signal,chapterKey,automatic);
     if(reply.error)return reply;
     if(!Array.isArray(result?.texts)||result.texts.length!==texts.length||result.texts.some(value=>value!==null&&typeof value!=="string"))
       return {status:422,error:"Context AI returned an incomplete translation."};
@@ -127,19 +136,39 @@ const FerryCloudAI=(()=>{
     for(const row of found){
       const text=FerryDialogue.normalize(row.text),lang=FerryLanguage.detect(text,row.lang);
       const translated=row.translated.trim();
-      if(row.confidence<.45||!FerryDialogue.sensible(text,.95,true)||!FerryDevice.usableDialogue(translated,text,lang,to))continue;
+      const short=(text.match(/\p{L}/gu)||[]).length<4;
+      if(row.confidence<.45||!FerryDialogue.sensible(text,short?row.confidence:.95,true)||!FerryDevice.usableDialogue(translated,text,lang,to))continue;
       if(FerryLanguage.base(lang)!==FerryLanguage.base(to)&&FerryDialogue.equivalent(text,translated))continue;
       const matches=regions.filter(prior=>validBox(prior.box)&&FerryDialogue.coverage(prior.box,row.box)>=.65&&
         Math.min(area(prior.box),area(row.box))/Math.max(area(prior.box),area(row.box))>=.4);
       if(matches.some(prior=>prior.edited||prior.seam||prior.visionTarget===to))continue;
       const exact=matches.filter(prior=>FerryDialogue.equivalent(prior.text,text));
       if(matches.length>1&&exact.length!==1)continue;
+      if(!exact.length){
+        const unplaced=regions.findIndex(r=>r.unplaced&&r.visionTarget!==to&&FerryDialogue.equivalent(r.text,text));
+        if(unplaced>=0){
+          const entry=regions[unplaced];
+          if(!entry.edited){
+            // A rough model rectangle on a bottle or sign cannot safely erase
+            // painted details. Retain the transcript line and its own order.
+            regions[unplaced]={...entry,translated,visionTarget:to,translationProvider:imageProvider};
+            added++;
+          }
+          continue;
+        }
+      }
       const prior=exact[0]||matches[0];
+      if(prior?.publisherLine!==undefined&&!exact.length)continue;
       const stable=prior&&!prior.incomplete&&prior.confidence>=.59&&prior.ink?.length;
       const region={text,lang,translated,box:stable?prior.box:row.box,cropped:true,
         confidence:stable?prior.confidence:row.confidence,uncertainBox:!stable,visionTarget:to,translationProvider:imageProvider};
+      if(prior?.publisherLine!==undefined){
+        region.text=prior.text;region.publisherLine=prior.publisherLine;region.effect=prior.effect;
+      }
       if(stable){
         region.ink=prior.ink;
+        if(exact.length&&prior.graphic){region.graphic=prior.graphic;region.effect=prior.effect;}
+        if(prior.display)region.display=true;
         if(prior.paddle)region.paddle=true;
         if(prior.outlined)region.outlined=true;
         if(prior.glowing)region.glowing=true;
@@ -148,8 +177,9 @@ const FerryCloudAI=(()=>{
       else regions.push(region);
       added++;
     }
-    return added?{added,regions:regions.sort((a,b)=>(a.box?.[1]??1)-(b.box?.[1]??1)||(a.box?.[0]??1)-(b.box?.[0]??1))}:
+    return added?{added,regions:regions.sort((a,b)=>(a.publisherLine??Infinity)-(b.publisherLine??Infinity)||
+      (a.box?.[1]??1)-(b.box?.[1]??1)||(a.box?.[0]??1)-(b.box?.[0]??1))}:
       {added,regions:previous};
   }
-  return {configured,available,translate,recover,mergePanel};
+  return {configured,available,limited,translate,recover,mergePanel,cancel:()=>translation?.abort()};
 })();

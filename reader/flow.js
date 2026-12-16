@@ -1,10 +1,16 @@
 /* One OCR lane and one translation lane. Each finished section is published and saved independently. */
 const FerryFlow=(()=>{
   function preserveCorrections(regions,previous){
-    const edits=previous.filter(r=>r.edited&&Array.isArray(r.box));
+    const edits=previous.filter(r=>r.edited&&(Array.isArray(r.box)||r.unplaced&&Number.isInteger(r.publisherLine)));
     if(!edits.length)return regions;
     const updated=[...regions];
     for(const edit of edits){
+      if(edit.unplaced){
+        const index=updated.findIndex(r=>r.publisherLine===edit.publisherLine);
+        if(index>=0&&!updated[index].edited)updated[index]={...updated[index],text:edit.text,lang:edit.lang,
+          translated:edit.translated,edited:true,incomplete:false,translationIssue:""};
+        continue;
+      }
       const area=edit.box[2]*edit.box[3];
       const matches=updated.map((region,index)=>{
         if(!Array.isArray(region.box))return {index,overlap:0};
@@ -33,30 +39,43 @@ const FerryFlow=(()=>{
     if(item.regions?.some(r=>!r.incomplete&&r.translationIssue))return true;
     return !item.detailedRetry&&needsReview(item);
   }
-  const knownSound=region=>typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(region.text,"en",!!region.effect,region.graphic);
+  const knownSound=region=>typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(region.text,"en",FerryDialogue.isEffect(region),region.graphic);
+  const personal=row=>row.edited||row.manual||row.translationProvider==="Saved translation"||row.translationProvider==="Manual correction";
   function contextRows(items){
     return items.flatMap(it=>{
       const lettering=it.type==="image";
-      return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete&&r.text?.trim()&&!knownSound(r)).map(r=>({lang:r.lang,text:r.text,lettering}));
+      return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete&&!personal(r)&&r.text?.trim()&&!knownSound(r))
+        .map(r=>({lang:r.lang,text:r.text,lettering,caption:lettering&&FerryDialogue.caption(r)}));
     });
   }
   function effectHistory(items){
-    return items.flatMap(item=>item.regions||[]).filter(r=>r.effect&&!r.incomplete).map(r=>r.text).slice(-5);
+    return items.flatMap(item=>item.regions||[]).filter(r=>FerryDialogue.isEffect(r)&&!r.incomplete).map(r=>r.text).slice(-5);
   }
-  function chapterContext(doc,first,target,scene){
+  function chapterContext(doc,first,target,scene,limit=1050){
     const title=(doc.title||"").slice(0,160);
     const heading=doc.translatedTitle&&doc.translatedTitle!==doc.title?
       title+" → "+doc.translatedTitle.slice(0,160):title;
-    const previous=doc.items.slice(0,first).filter(it=>it.outputTarget===target).flatMap(it=>it.regions||[])
-      .filter(r=>r.translated&&!r.translationIssue&&!r.incomplete&&!r.edited&&r.text!==r.translated&&!r.effect);
+    // Keep website paragraphs in the same voice, without mixing publisher
+    // navigation into a comic's dialogue or vice versa.
+    const prose=!doc.comic&&scene.every(it=>it.type==="text");
+    const previous=doc.items.slice(0,first).filter(it=>it.outputTarget===target)
+      .flatMap(it=>prose?(it.type==="text"?[it]:[]):it.regions||[])
+      .filter(r=>r.text&&r.translated&&!r.translationIssue&&!r.incomplete&&!personal(r)&&r.text!==r.translated&&
+        (!FerryDialogue.isEffect(r)||r.graphic?.print&&!knownSound(r)));
     // Keep an earlier translation of a recurring name or term even when it
     // last appeared many panels ago. Korean particles vary with a name's role.
     const dialogue=contextRows(scene);
+    const term=word=>word.replace(/^([가-힣]{2,5})(?:에게|한테|이|가|을|를|의|아|야|은|는|도|만|와|과|잖아)$/u,"$1").toLowerCase();
     const terms=new Set(dialogue.flatMap(row=>row.text.match(/\p{L}{2,}/gu)||[])
-      .map(word=>word.replace(/^([가-힣]{2,5})(?:에게|한테|이|가|을|를|의|아|야|은|는|도|만|와|과|잖아)$/u,"$1"))
-      .filter(word=>/^[가-힣]{2,5}$|^\p{Lu}\p{Ll}{2,}$/u.test(word)));
+      .filter(word=>/^[가-힣]{2,8}$|^\p{Lu}\p{L}{2,}$/u.test(word)).map(term));
     const references=previous.slice(0,-10).filter(r=>(r.text.match(/\p{L}{2,}/gu)||[])
-      .some(word=>terms.has(word)||terms.has(word.slice(0,-1))));
+      .some(word=>terms.has(term(word))));
+    // Lettering is often all caps. Recover an earlier self-introduction
+    // even if the current speaker spells the name in a different case.
+    const named=references.filter(row=>{
+      const name=row.text.match(/(?:^|\s)(?:me llamo|mi nombre es|soy|my name is|call me|i am|i['’]m)\s+(\p{L}{3,})(?!\p{L})/iu)?.[1];
+      return name&&terms.has(term(name));
+    });
     // A one-syllable noun with a particle or an unspaced possessive
     // can recur after a long scene change. Prefer its earlier complete usage.
     const shortNouns=text=>Array.from(text.matchAll(/(?:^|\s|의)([가-힣])[을를만](?![가-힣])/gu),m=>m[1]);
@@ -122,8 +141,8 @@ const FerryFlow=(()=>{
       }
     }
     const history=new Map();
-    let remaining=1050-heading.length;
-    for(const row of [...previous.slice(-4).reverse(),...introductions.slice(0,3),...namedReferences.values(),...recurring,...previous.slice(-10,-4).reverse(),
+    let remaining=limit-heading.length;
+    for(const row of [...previous.slice(-2).reverse(),...named.slice(-2).reverse(),...introductions.slice(0,3),...namedReferences.values(),...recurring,...previous.slice(-10,-2).reverse(),
       ...earlier,...references.slice(-5).reverse(),...previous.slice(0,2).reverse()]){
       const pair=row.text+" → "+row.translated;
       if(history.has(pair)||pair.length+1>remaining)continue;
@@ -132,6 +151,13 @@ const FerryFlow=(()=>{
     }
     // Choose by relevance but always replay previous turns in reading order.
     const timeline=previous.filter(row=>history.get(row.text+" → "+row.translated)===row);
+    if(prose&&!timeline.length&&previous.length){
+      // If even one full paragraph exceeds the budget, keep its final
+      // translated sentence as a style cue, never a guessed alignment.
+      const ending=previous.at(-1).translated.slice(-(remaining+1)).match(/[^。！？.!?\n]+[。！？.!?]+[”’»」』"']*\s*$/u)?.[0].trim();
+      const cue="Prior style (reference only): "+ending;
+      if(ending&&cue.length+1<=remaining)return [heading,cue].filter(Boolean).join("\n");
+    }
     return [heading,...timeline.map(row=>row.text+" → "+row.translated)].filter(Boolean).join("\n");
   }
   function lineContext(doc,index,region){
@@ -158,7 +184,7 @@ const FerryFlow=(()=>{
     let target=saved?.target||"",options=saved?.options||{},override=saved?.override||"",priority=saved?.priority??0;
     let running=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",phase="",complete=false,bytes=0;
     let firstArtwork=false,visionAbort,visionIssue="",visionPausedUntil=0,scanPhase="";
-    let writes=Promise.resolve(),timer=null,revision=0,disposed=false;
+    let writes=Promise.resolve(),timer=null,revision=0,disposed=false,sceneWait;
     if(saved){
       doc.translationNotes=options.translationNotes;
       const rows=await FerryData.read("session",keys);
@@ -182,7 +208,7 @@ const FerryFlow=(()=>{
     const needsVision=i=>{
       const item=doc.items[i];
       return artworkEdition&&!!target&&options.cloudVision===true&&item.type==="image"&&!item.promotion&&item.ocr!=="pending"&&
-        (item.ocr==="failed"||item.ocrReview||item.regions?.some(region=>region.incomplete))&&
+        (item.ocr==="failed"||item.ocrReview||item.regions?.some(region=>region.incomplete||region.unplaced&&!region.edited))&&
         !visionAttempts.has(i)&&Date.now()>=visionPausedUntil&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
     };
     const state=i=>{
@@ -194,7 +220,7 @@ const FerryFlow=(()=>{
       return needsReview(it)?"partial":"ready";
     };
     function getStatus(){
-      let ready=0,scanned=0,failed=0,partial=0,panels=0,skipped=0,issue="",scanIssue="",aiIssue="";
+      let ready=0,scanned=0,failed=0,partial=0,panels=0,skipped=0,issue="",scanIssue="",aiIssue=options.cloudFallback||"";
       doc.items.forEach((it,i)=>{
         const status=state(i);
         if(status==="ready")ready++;
@@ -281,7 +307,7 @@ const FerryFlow=(()=>{
       if(!target||!item.regions?.length||typeof FerryHorde==="undefined")return;
       const recent=effectHistory(doc.items.slice(Math.max(0,i-5),i));
       for(const row of item.regions){
-        if(row.incomplete||row.edited||!row.effect)continue;
+        if(row.incomplete||row.edited||!FerryDialogue.isEffect(row))continue;
         const text=FerryHorde.soundEffect(row.text,target,true,row.graphic,recent);
         recent.push(row.text);
         if(text)row.translated=text;
@@ -290,7 +316,13 @@ const FerryFlow=(()=>{
     function header(){return {stage:"live",token,snapshot,scanOptions,recognition:doc.recognition,target,options,override,priority,titleDone,translatedTitle:doc.translatedTitle||"",sourceRevision:doc.sourceRevision||"",engines:[...engines],
       pendingEdits:retryEdits.size?[...retryEdits]:undefined};}
     const valid=stamp=>!disposed&&running&&pass===stamp;
-    function saveBlob(i,blob){if(blob.size>12*1048576)return;if(images.has(i)){bytes-=images.get(i).size;images.delete(i);}images.set(i,blob);bytes+=blob.size;while(bytes>18*1048576||images.size>6){const k=images.keys().next().value;bytes-=images.get(k).size;images.delete(k);}}
+    function saveBlob(i,blob){
+      events.blob?.(i,blob);
+      if(blob.size>12*1048576)return;
+      if(images.has(i)){bytes-=images.get(i).size;images.delete(i);}
+      images.set(i,blob);bytes+=blob.size;
+      while(bytes>18*1048576||images.size>6){const k=images.keys().next().value;bytes-=images.get(k).size;images.delete(k);}
+    }
     async function recognize(stamp){
       if(recognizing||!valid(stamp))return;recognizing=true;
       let scanning="";
@@ -315,7 +347,25 @@ const FerryFlow=(()=>{
       }catch(e){if(valid(stamp)){error=e.message;pause();}}
       finally{if(pass===stamp){recognizing=false;scanCancel=null;scanPhase="";events.status?.();pump(stamp);}}
     }
-    function ordered(){return doc.items.map((_,i)=>i).sort((a,b)=>(a<priority)-(b<priority)||a-b);}
+    function ordered(){return doc.items.map((_,i)=>(i+priority)%doc.items.length);}
+    function clearSceneWait(){
+      if(sceneWait)clearTimeout(sceneWait.timer);
+      sceneWait=null;
+    }
+    // Wait briefly for the next turn, not for the entire next scan. Keep
+    // the same deadline when intervening empty panels finish or OCR stalls.
+    function waitForScene(first,stamp){
+      if(sceneWait?.first===first)return !sceneWait.expired;
+      clearSceneWait();
+      const wait={first,expired:false};
+      sceneWait=wait;
+      wait.timer=setTimeout(()=>{
+        if(!valid(stamp)||sceneWait!==wait)return;
+        wait.expired=true;
+        pump(stamp);
+      },firstArtwork?2400:750);
+      return true;
+    }
     async function enhance(i,stamp){
       const item=doc.items[i],controller=new AbortController();
       visionAttempts.add(i);visionAbort={controller,i};
@@ -371,8 +421,13 @@ const FerryFlow=(()=>{
           const intro=horde&&recognizing&&doc.comic&&!firstArtwork&&!titleDone&&!priority&&
             doc.title&&fallback&&fallback!=="und";
           if(!intro&&!ids.length&&recognizing)break;
-          const contextAI=options.engine==="horde"||options.engine==="ai"||options.contextAI;
-          const imageAI=ids.find(needsVision);
+          const contextAI=options.engine==="horde"||options.engine==="ai"||
+            options.contextAI&&FerryDevice.contextReady?.()!==false;
+          // A later image retry can involve several slow network crops.
+          // Publish the readable part of the current scene before starting it.
+          const vision=ids.findIndex(needsVision);
+          const hasDialogue=vision>0&&ids.slice(0,vision).some(i=>doc.items[i].regions?.some(r=>!r.incomplete&&r.text));
+          const imageAI=vision>=0&&!hasDialogue?ids[vision]:undefined;
           const openingPanel=doc.comic&&!firstArtwork?ids.find(i=>doc.items[i].type==="image"&&doc.items[i].regions?.length):undefined;
           if(!intro&&doc.comic&&!firstArtwork&&recognizing&&openingPanel===undefined&&imageAI===undefined)break;
           const cloudDraft=options.hordeMode==="all"&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
@@ -383,8 +438,13 @@ const FerryFlow=(()=>{
             const firstImage=doc.items.findIndex(it=>it.type==="image");
             selected=ids.slice(0,limit-1).filter(i=>i<firstImage);
           }else if(openingPanel!==undefined&&!contextAI)selected=[openingPanel];
-          else selected=ids.slice(0,contextAI||titleDone?limit:2).filter(i=>i>=priority||ids[0]<priority);
-          if(options.engine==="horde"){
+          else{
+            const heading=contextAI&&!horde&&!doc.comic&&!titleDone&&doc.title&&fallback&&fallback!=="und"&&
+              fallback!==target&&doc.items[ids[0]]?.type==="text";
+            const available=contextAI||titleDone?limit-Number(!!heading):2;
+            selected=ids.slice(0,hasDialogue?Math.min(vision,available):available).filter(i=>i>=priority||ids[0]<priority);
+          }
+          if(contextAI){
             // A footer or a later retry can sit beyond unscanned panels or
             // a finished scene. Neither should shorten the current exchange.
             const gap=selected.findIndex((i,n)=>{
@@ -426,21 +486,30 @@ const FerryFlow=(()=>{
           }
           const first=selected[0]??0,last=selected.at(-1)??0;
           const lookahead=doc.items.slice(last+1,last+5);
+          if(imageAI===undefined){
+            const blanks=selected.filter(i=>doc.items[i].type==="image"&&!doc.items[i].regions.length);
+            if(blanks.length){
+              blanks.forEach(i=>{doc.items[i].outputTarget=target;changed(i);});
+              continue;
+            }
+          }
           if(!contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
             selected.some(i=>doc.items[i].regions?.some(r=>/^끊지\s*마(?:세요)?[.!…]*$/u.test(r.text)))&&
             ![...selected.map(i=>doc.items[i]),...lookahead].some(it=>it.regions?.some(r=>r.text==="말")))break;
           // Use spare capacity when scanning is ahead, but never hold a
           // full eight-line scene waiting for extra panels.
-          if(!intro&&!heldFragment&&imageAI===undefined&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
-            contextRows(selected.map(i=>doc.items[i])).length<(firstArtwork?8:4))break;
+          if(!intro&&!heldFragment&&vision<0&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
+            contextRows(selected.map(i=>doc.items[i])).length<(firstArtwork?8:4)&&waitForScene(first,stamp))break;
+          clearSceneWait();
           const includeTitle=imageAI===undefined&&(openingPanel===undefined||contextAI)&&!titleDone&&!!fallback&&fallback!=="und";
           if(imageAI!==undefined){
             await enhance(imageAI,stamp);
             if(!valid(stamp))return;
             if(state(imageAI)==="failed"){changed(imageAI);continue;}
           }
-          const emptyImages=selected.filter(i=>doc.items[i].type==="image"&&!doc.items[i].regions.length);
-          if(emptyImages.length){emptyImages.forEach(i=>{doc.items[i].outputTarget=target;changed(i);});continue;}
+          if(imageAI!==undefined&&!doc.items[imageAI].regions?.length){
+            doc.items[imageAI].outputTarget=target;changed(imageAI);continue;
+          }
           if(!selected.length&&(!includeTitle||!fallback||fallback==="und")){
             if(recognizing||doc.items.some(it=>it.ocr==="pending"))break;
             titleDone=true;doc.translatedTitle=doc.translatedTitle||doc.title;break;
@@ -449,12 +518,14 @@ const FerryFlow=(()=>{
           const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-(contextAI?16:6)),first)),
             effects:effectHistory(doc.items.slice(Math.max(0,first-5),first)),
             after:contextRows(lookahead)};
-          const chapter=contextAI?chapterContext(doc,first,target,subset.items):"";
+          // Keep the title and relevant introductions in the cloud budget,
+          // instead of letting the transport trim away older turns blindly.
+          const chapter=contextAI?chapterContext(doc,first,target,subset.items,horde?1050:550):"";
           const retrying=subset.items.some(it=>it.translationIssue||it.detailedRetry);
           phase="Translating text and dialogue";events.status?.();
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{
             if(valid(stamp)){phase=t&&d?p+" · "+d+" / "+t:p;events.status?.();}
-          },events.packs,()=>valid(stamp),{...options,neighbors,chapter,retrying,preview:items=>{
+          },events.packs,()=>valid(stamp),{...options,neighbors,chapter,prose:!doc.comic,retrying,preview:items=>{
             if(valid(stamp))selected.forEach((i,j)=>showDraft(i,items[j].regions));
           }});
           if(!valid(stamp))return;
@@ -498,11 +569,15 @@ const FerryFlow=(()=>{
     }
     function pause(){
       running=false;pass++;recognizing=false;translating=false;phase="";scanPhase="";
+      clearSceneWait();
       stopWork();
       scanCancel?.();scanCancel=null;
       if(visionAbort){visionAttempts.delete(visionAbort.i);visionAbort.controller.abort();visionAbort=null;}
       FerryDevice.cancel();flush();events.status?.();
     }
+    // Resuming with an updated reservation, or with a local-only permit,
+    // must keep already translated panels and manual corrections intact.
+    function applyPermit(permit){options={...options,...permit};}
     function select(to,source,settings){
       // Attaching a reservation to an older draft must preserve its completed panels.
       const {chapterKey,...previous}=options;
@@ -524,7 +599,7 @@ const FerryFlow=(()=>{
       target=to;doc.target=to;doc.sourceOverride=source;options=settings;override=source;complete=false;
       doc.translationNotes=settings.translationNotes;
       doc.items.forEach((item,i)=>{
-        if(item.ocr==="ready"&&!item.outputTarget&&item.regions?.some(r=>r.effect)){showSounds(i);events.item?.(i);}
+        if(item.ocr==="ready"&&!item.outputTarget&&item.regions?.some(FerryDialogue.isEffect)){showSounds(i);events.item?.(i);}
       });
       start();
     }
@@ -575,7 +650,7 @@ const FerryFlow=(()=>{
       complete=false;start();
     }
     function advance(i){if(Number.isInteger(i)&&i>=0&&i<doc.items.length){priority=i;events.status?.();pump(pass);}}
-    return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,start,pause,retry,retryRemaining,advance,flush,restoreEdits,saveItem,getBlob:i=>images.get(i),
+    return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,applyPermit,start,pause,retry,retryRemaining,advance,flush,restoreEdits,saveItem,getBlob:i=>images.get(i),
       dispose(){pause();disposed=true;images.clear();}, async forget(){await flush();await FerryData.write("session",[...keys,token+"/position"].map(k=>[k,null]));}};
   }
   return {create,preserveCorrections,statusLabel,needsReview,lineContext};

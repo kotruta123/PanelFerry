@@ -33,11 +33,18 @@ const env=vm.createContext({URL,URLSearchParams,Date,TextEncoder,AbortController
  FerryData:{read:async(_,keys)=>keys.map(k=>memory.get(k)),write:async(_,rows)=>rows.forEach(([k,v])=>v==null?memory.delete(k):memory.set(k,JSON.parse(JSON.stringify(v))))}});
 const account=vm.runInContext(source+"\nFerryAccount",env);
 let rendered=[];
-let protect=true;
+let protect=true,failClose=true,chapterPurge=false;
 account.connect({protectDeletion:(token,uid)=>{
   assert.equal(token,"jwt");assert.equal(uid,"reader-a");
   if(protect)throw Error("ADMIN_PROTECTED");
-},removeMembership:token=>{assert.equal(token,"jwt");removed=true;},collect:()=>[["prefs",{target:"en",theme:"paper"}]],apply:entries=>rendered=entries,changed:()=>{}});
+},closeChapters:token=>{
+  assert.equal(token,"jwt");assert.equal(protect,false);
+  if(failClose)throw Error("CLOUD_UNAVAILABLE");
+  chapterPurge=true;
+},removeMembership:token=>{
+  assert.ok(chapterPurge&&closed);
+  assert.equal(token,"jwt");removed=true;
+},collect:()=>[["prefs",{target:"en",theme:"paper"}]],apply:entries=>rendered=entries,changed:()=>{}});
 await assert.rejects(account.aiSession(),/Sign in/);
 await account.enter("fixture@example.invalid","test fixture");
 const lifetime=await account.aiSession();
@@ -57,7 +64,11 @@ assert.ok(headers.filter(h=>h.host==="firestore.googleapis.com").every(h=>h.bear
 await assert.rejects(account.removeAccount("test fixture"),/ADMIN_PROTECTED/);
 assert.ok(!closed&&!removed&&!deleted&&account.profile());
 protect=false;
+await assert.rejects(account.removeAccount("test fixture"),/CLOUD_UNAVAILABLE/);
+assert.ok(!closed&&!removed&&!deleted&&account.profile());
+failClose=false;
 await account.removeAccount("test fixture");assert.ok(deleted);assert.equal(account.profile(),null);assert.equal(saved,null);
+assert.equal(account.localNamespace(),"");
 assert.equal(lifetime.aborted,true);
 await assert.rejects(account.aiSession(),/Sign in/);
 assert.equal(memory.get("remote").fields.data.stringValue,"");

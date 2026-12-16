@@ -43,6 +43,7 @@ for(const f of ["model-data.js","pieces.js","model-store.js","marian.js"])vm.run
 vm.runInContext('transaction=async(mode,fn)=>fn({get:k=>({result:store.get(k)}),put:(v,k)=>({result:store.set(k,v)}),delete:([a,b])=>{for(const k of store.keys())if(k>=a&&k<=b)store.delete(k);return {}}}).result;',context);
 const out=await vm.runInContext('(async()=>{const m=await downloadPack("ja-en",()=>{}),net=new Marian();await net.load("ja-en",m);const ids=net.encoder.encode("Boat Test");const cross=net.encode([...ids,0]);return {ids,logits:[...net.next(7,0,[],cross).logits],text:net.translate("Boat Test")};})()',context);
 assert.deepEqual([...out.ids],[2,3]);assert.equal(out.text,"Boat");
+assert.equal(await vm.runInContext('(async()=>{const net=new Marian();await net.load("ja-en",store.get(prefix("ja-en")+"ready"));return net.translate("Boat Test",{quality:"quick"});})()',context),out.text);
 assert.ok(out.logits.every(Number.isFinite));
 if(process.argv.includes("--fixture"))console.log(JSON.stringify({weights:Object.fromEntries([...weights].map(([k,x])=>[k,{shape:x.shape,v:[...x.data]}])),ids:[2,3,0],logits:out.logits}));
 else console.log("Safetensors → quantized cache → SentencePiece → one-layer encoder/decoder → beam search passed.");

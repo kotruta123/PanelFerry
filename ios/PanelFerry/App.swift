@@ -405,7 +405,9 @@ private final class ReaderController:UIViewController,WKNavigationDelegate,WKScr
         prepareResume(cfg.userContentController)
         NotificationCenter.default.addObserver(self, selector: #selector(extendTranslation(_:)), name: UIApplication.didBecomeActiveNotification, object: nil)
         shell=WKWebView(frame:.zero,configuration:cfg);shell.navigationDelegate=self;shell.scrollView.contentInsetAdjustmentBehavior = .never;pin(shell)
-        capture=(try? String(contentsOf:assets.appendingPathComponent("capture.js"),encoding:.utf8)) ?? ""
+        capture=["publisher-policy.js","capture.js"].compactMap {
+            try? String(contentsOf:assets.appendingPathComponent($0),encoding:.utf8)
+        }.joined(separator:"\n")
         publisherCleaner=["publisher-policy.js","publisher-clean.js"].compactMap {
             try? String(contentsOf:assets.appendingPathComponent($0),encoding:.utf8)
         }.joined(separator:"\n")

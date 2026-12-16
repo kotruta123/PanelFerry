@@ -15,7 +15,7 @@ const FerryWeb=(()=>{
   };
   const storySelector=policy.story;
   const block=new Set("ADDRESS ARTICLE ASIDE BLOCKQUOTE CAPTION DD DIV DL DT FIGCAPTION FIGURE FOOTER H1 H2 H3 H4 H5 H6 HEADER LI MAIN NAV OL P PRE SECTION TABLE TD TH TR UL BR".split(" "));
-  const chapterNext=/^(?:next|next chapter|next page|следующая глава|следующая страница|次の話|次のページ|次へ|다음 화|다음화|다음 페이지|下一話|下一话|下一章)$/iu;
+  const chapterNext=/^(?:next|next chapter|next page|next episode|siguiente(?: cap[ií]tulo)?|cap[ií]tulo siguiente|página siguiente|следующая глава|следующая страница|次の話|次のページ|次へ|次話|次のエピソード|다음 화|다음화|다음 페이지|다음 회차|다음편|下一話|下一话|下一章|下一页|下一頁)$/iu;
 
   function targetURL(raw,base){
     if(typeof raw!=="string"||!raw.trim()||raw.length>3000)return null;
@@ -249,9 +249,10 @@ const FerryWeb=(()=>{
     flush();
     if(!items.length)throw Error("No readable content was available without running the publisher’s scripts. Try importing the images or CBZ.");
     const base=new URL(url),warnings=[];
+    policy.transcripts(content,base,rootLang,items);
     function nextLink(link){
       const candidate=targetURL(link.getAttribute("href"),url);
-      if(!candidate||!policy.samePublisher(candidate,base)||blocks?.(candidate))return "";
+      if(!candidate||candidate.href===base.href.split("#")[0]||!policy.samePublisher(candidate,base)||blocks?.(candidate))return "";
       return candidate.href;
     }
     let next="";
@@ -261,7 +262,7 @@ const FerryWeb=(()=>{
     }
     if(!next)for(const link of content.querySelectorAll("a[href]")){
       const label=link.getAttribute("aria-label")||link.getAttribute("title")||link.textContent;
-      if(!chapterNext.test(label.trim().replace(/[›»→]+$/u,"").trim()))continue;
+      if(!chapterNext.test(label.trim().replace(/^[ ›»→➜]+|[ ›»→➜]+$/gu,"")))continue;
       next=nextLink(link);
       if(next)break;
     }

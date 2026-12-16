@@ -85,7 +85,11 @@ jobs:
           mv PanelFerry-iOS-unsigned.ipa "PanelFerry-$version-iOS-unsigned.ipa"
           for file in *.apk *.aab *.ipa PanelFerry-iOS-simulator.app.tar.gz; do test -s "$file"; done
           tar -xzf PanelFerry-iOS-simulator.app.tar.gz
-          for source in index.html interface.js access.js account.js membership.js membership.css welcome.js guide.css publisher-policy.js assets/ferry-hero.svg assets/harbor.webp assets/last-ferry.webp assets/icon-512.png assets/icon-192.png assets/rubik.ttf catalog.js library.js export.js effects.js tilt.js capture.js web-bridge.js app.js style.css device.js dialogue.js flow.js hangul.js handwriting.js lettering.js linguistics.js panels.js cloud-ai.js horde.js reader-tools.js paddle.js paddle-worker.js website-layout.js vendor/pp-det.onnx vendor/pp-ko.onnx vendor/pp-ko.dict vendor/ort.wasm.min.js vendor/ort-wasm-simd.wasm; do
+          # Check every tracked reader file so new models and modules cannot
+          # be missed by a hand-maintained list of mobile assets.
+          set -o pipefail
+          git -C .. ls-files -z -- reader | while IFS= read -r -d '' path; do
+            source="${path#reader/}"
             unzip -p *.apk "assets/$source" | cmp - "../reader/$source"
             unzip -p *.ipa "Payload/PanelFerry.app/reader/$source" | cmp - "../reader/$source"
             cmp "PanelFerry.app/reader/$source" "../reader/$source"

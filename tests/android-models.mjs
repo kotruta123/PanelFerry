@@ -1,0 +1,118 @@
+// Run against our debug APK on a test emulator, with the reader open.
+// Node 20: node --experimental-websocket tests/android-models.mjs emulator-5554
+// --translate additionally installs missing ML Kit packs on that emulator.
+import {execFileSync} from "node:child_process";
+import {join} from "node:path";
+import assert from "node:assert/strict";
+
+const serial=process.argv[2];
+assert.match(serial||"",/^emulator-\d+$/,"Specify an Android test emulator.");
+const adbPath=process.env.ANDROID_HOME?join(process.env.ANDROID_HOME,"platform-tools",process.platform==="win32"?"adb.exe":"adb"):"adb";
+const adb=(...args)=>execFileSync(adbPath,["-s",serial,...args],{encoding:"utf8",timeout:12000,windowsHide:true}).trim();
+const pid=adb("shell","pidof","studio.panelferry.reader");
+assert.match(pid,/^\d+$/,"Open the debug reader first.");
+const port=adb("forward","tcp:0","localabstract:webview_devtools_remote_"+pid);
+let socket,serialNo=0;
+const samples=[
+  ["ja","明日は晴れるかな","どうして？","ドキドキ"],
+  ["ko","오늘은 좋은 날이야","왜?","두근두근"],
+  ["zh","明天我们一起去吧","为什么？","砰砰"],
+  ["en","We can go tomorrow.","Why?","BOOM!"],
+  ["es","Podemos ir mañana.","¿Por qué?","¡PUM!"]
+];
+async function evaluate(fn,args,ms=60000){
+  const id=++serialNo;
+  const expression="("+fn.toString()+")(..."+JSON.stringify(args)+")";
+  const result=await new Promise((ok,no)=>{
+    const timer=setTimeout(()=>no(Error("Device timed out on "+fn.name)),ms);
+    socket.onmessage=event=>{
+      const response=JSON.parse(event.data);
+      if(response.id!==id)return;
+      clearTimeout(timer);
+      if(response.error)no(Error(response.error.message));else ok(response.result);
+    };
+    socket.send(JSON.stringify({id,method:"Runtime.evaluate",params:{expression,awaitPromise:true,returnByValue:true}}));
+  });
+  if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
+  return result.result.value;
+}
+async function scan(lang,sentence,question,sound,full){
+  const c=document.createElement("canvas");c.width=840;c.height=640;
+  const ctx=c.getContext("2d");ctx.textAlign="center";ctx.fillStyle="#ece7df";ctx.fillRect(0,0,840,640);
+  for(const [text,x,y,px,rx] of [[sentence,420,130,54,387],[question,258,358,32,176],[sound,592,528,45,193]]){
+    ctx.fillStyle="white";ctx.beginPath();ctx.ellipse(x,y,rx,86,0,0,2*Math.PI);ctx.fill();
+    ctx.strokeStyle="#151515";ctx.lineWidth=3;ctx.stroke();
+    ctx.fillStyle="#111";ctx.font="bold "+px+"px sans-serif";ctx.fillText(text,x,y+px*.35);
+  }
+  const start=performance.now();
+  const native=await FerryDevice.call("vision",{script:lang,image:c.toDataURL().split(",")[1]});
+  const blob=await new Promise(ok=>c.toBlob(ok));
+  const doc=await FerryLanguage.analyze({url:"https://fixture.invalid/chapter/"+lang,title:"Reading test "+Date.now(),comic:true,
+    lang,items:[{type:"image",src:"https://fixture.invalid/"+lang+".png"}]},()=>{},()=>true,FerryDevice,
+    {artLanguage:lang,ocrDetail:"standard"},{localBlob:()=>blob});
+  const rows=doc.items[0].regions;
+  const started=performance.now();
+  const short=await FerryDevice.translate({lang,items:[{type:"image",regions:[
+    {lang,text:question,confidence:.99},{lang,text:sound,effect:"illustrated",confidence:.99}]}]},"ru","",()=>{},()=>true,()=>true,
+    {engine:"device",fresh:true});
+  const result={lang,native:native.lines?.map(x=>x.text)||native.error,regions:rows.map(r=>r.text),
+    scanMs:Math.round(started-start),short:short.items[0].regions.map(r=>r.translated),shortMs:Math.round(performance.now()-started)};
+  if(full){
+    const before=performance.now();
+    const edition=await FerryDevice.translate({lang,items:doc.items},"ru","",()=>{},()=>true,()=>true,
+      {engine:"device",fresh:true});
+    const translated=edition.items[0].regions;
+    result.translationMs=Math.round(performance.now()-before);
+    result.output=translated.map(r=>r.translated);
+    result.engine=edition.engine;
+    const img=new Image();img.src=c.toDataURL();await img.decode();
+    result.paint=translated.map(row=>!!FerryLettering.artwork(img,row,translated));
+  }
+  return result;
+}
+try{
+  const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
+  const reader=tabs.find(tab=>tab.url==="https://appassets.androidplatform.net/index.html");
+  assert.ok(reader,"Debug reader WebView not ready.");
+  socket=new WebSocket(reader.webSocketDebuggerUrl);
+  await new Promise((ok,no)=>{socket.onopen=ok;socket.onerror=no;});
+  // A cold launch reports the WebView URL before the bundled reader scripts
+  // have been parsed. Wait for the app, not an arbitrary sleep after install.
+  await evaluate(async function ready(){
+    const deadline=performance.now()+30000;
+    while(!window.FerryLanguage||typeof FerryDevice==="undefined"||typeof FerryLettering==="undefined"||
+          typeof FerryChapters==="undefined"){
+      if(performance.now()>deadline)throw Error("Reader modules failed to initialize.");
+      await new Promise(ok=>setTimeout(ok,100));
+    }
+  },[]);
+  const errors=[];
+  const full=process.argv.includes("--translate");
+  const normalize=text=>text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+  for(const sample of samples){
+    const result=await evaluate(scan,[...sample,full],full?270000:120000);
+    console.log(JSON.stringify(result));
+    const recognized=normalize(result.regions.join(" "));
+    for(const text of sample.slice(1))if(!recognized.includes(normalize(text)))errors.push("Missing: "+text);
+    if(result.short.some(text=>!/[а-яё]/iu.test(text)))errors.push("Local line in "+sample[0]);
+    if(full){
+      if(!result.output.every(text=>/[а-яё]/iu.test(text)))errors.push("Translation: "+sample[0]);
+      if(!result.paint.every(Boolean))errors.push("Lettering: "+sample[0]);
+      if(sample[0]==="ja"&&!result.output[0]?.includes("солнечно"))errors.push("Lost the forecast.");
+    }
+  }
+  // Exercise the same downloaded packs in the opposite direction. A change of
+  // script alone is not a quality check: keep a concrete noun in each result.
+  if(full)for(const [to,word] of [["ja",/電車|列車/],["ko",/기차|열차/],["zh-Hans",/车/],["en",/train/i],["es",/tren/i]]){
+    const result=await evaluate(async to=>{
+      const doc={lang:"ru",items:[{type:"image",regions:[{lang:"ru",text:"Где мой поезд?",confidence:.97}]}]};
+      const edition=await FerryDevice.translate(doc,to,"",()=>{},()=>true,()=>true,{engine:"device",fresh:true});
+      return {to,output:edition.items[0].regions[0].translated,engine:edition.engine};
+    },[to],220000);
+    console.log(JSON.stringify(result));
+    if(!word.test(result.output)||!/[?？]/u.test(result.output))errors.push("Reverse translation: "+to);
+  }
+  assert.deepEqual(errors,[]);
+}finally{
+  socket?.close();adb("forward","--remove","tcp:"+port);
+}

@@ -15,7 +15,20 @@ Use `POST /v1/translate` with a verified Firebase bearer token. A text request c
 
 Gemma 4 translates recognized dialogue and reads opted-in artwork crops. The Worker uses JSON output and scales generation to the length of the input, with a ceiling of 2,048 tokens for text and 1,600 for artwork. Both modes share a daily pool of 120 requests per verified reader and up to 300 across the service. A separate service-wide ceiling of 9,000 estimated Neurons applies to that same pool. The estimate counts UTF-8 prompt bytes conservatively, adds allowances for the chat template and one JPEG, and reserves the full output ceiling at the published model rates. This can reduce the request count for large batches. Cloudflare enforces its account-wide Workers Free allocation of 10,000 Neurons per UTC day, which covers any other Workers AI activity on the account. Requests count once reserved, including later model errors. Automatic can fall back to on-device translation when Context AI misses a line or reaches its allowance.
 
+For repeated dialogue the reader can include a `positions` array parallel to `texts`. Each zero-based position refers to a numbered utterance in the supplied scene, even when a retry omits other lines. Returned IDs still correspond to the current request, not the larger scene.
+
 Package tests use mocked model responses to verify the protocol, conservative reservations and structured output validation.
+
+## Private chapter shelf
+
+The same deployment serves `POST /v1/chapters` to verified Firebase accounts. This is separate from the AI chapter reservation and from the Firestore settings document. A request never selects an owner: the verified subject determines a separate SQLite Durable Object named `chapters-v1:<hashed reader ID>` using the existing AI_QUOTA binding. The shared daily reservation object is not used for shelf traffic. Do not log request bodies, titles, user identifiers or tokens.
+
+- `list` returns up to 50 metadata rows without content; `get` reads one edition by ID. An ID is the digest of the target language and canonical chapter fingerprint.
+- `put` carries a title, target, ID, gzip/base64 content and `expected` revision (empty on first save). `remove` uses the last known revision. A stale revision yields HTTP 409. Clients check for a lost acknowledgement before reporting a conflict. They never silently replace a different cloud copy.
+- Clients allowlist fields, cap inflation at 4 MiB and never restore image locators from the cloud. Source text and image digests must match before the reader applies a translation. The server caps each encoded body at 768 KiB, combined content at 5 MiB, and successful writes at 150 per reader per UTC day. Each row expires 90 days after its last write. Reads filter expired rows; the object's alarm reclaims them.
+- Account removal calls `close` after reauthentication and the membership service's protected-account check. This purges the shelf and leaves an empty closed marker so a stale device cannot upload. Existing clients predating chapter sync cannot call this operation; direct users to the updated reader for account removal.
+
+Run the package tests with Node 22 or later (SQLite fixtures) and `node tests/cloud-chapters.mjs` from the repository root for the reader workflow. The per-reader data limits are not a capacity guarantee. Review actual aggregate storage, requests, model usage and latency before expanding the audience. No service-plan or AI budget increase is part of this deployment.
 
 [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 [Gemma 4 model reference](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/)

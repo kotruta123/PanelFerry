@@ -330,6 +330,7 @@ const fallbackChapter=await liveReader.create({}, {}, {image:async()=>new Blob([
 fallbackChapter.select("en","",{engine:"device",cloudVision:true});
 await ready;
 assert.equal(quotaRequests,1,"The other panels and remaining tiles proceed locally after a quota response.");
+assert.equal(env.FerryDevice.contextReady(),false,"Cloud first should not reserve a new chapter while the shared service is rate limited.");
 assert.equal(fallbackChapter.status().visionIssue,"Daily allowance reached.");
 assert.ok(fallbackChapter.doc.items.every(item=>item.regions[0].translated==="We can also read offline."));
 
@@ -419,7 +420,7 @@ const webContext=vm.createContext({
   }
 });
 webContext.window=webContext;
-for(const name of ["model-data","dialogue","horde","device"])
+for(const name of ["model-data","effects","dialogue","horde","device"])
   vm.runInContext(fs.readFileSync(new URL(name+".js",root),"utf8"),webContext);
 const soundEffect=vm.runInContext("FerryHorde.soundEffect",webContext);
 assert.equal(soundEffect("안","en",true),undefined,"Ordinary words must not become split sound fragments.");
@@ -433,6 +434,11 @@ assert.equal(soundEffect("쏴","en"),undefined);
 assert.equal(soundEffect("첨 벙!","en",true),"Splash!");
 assert.equal(soundEffect("バシャッ！","ru",true),"Плеск!");
 assert.equal(soundEffect("哗啦","en",true),"Splash!");
+assert.equal(soundEffect("哗啦","es",true),"¡CHOF!");
+assert.equal(soundEffect("¡PUM!","es",true),"¡PUM!");
+assert.equal(soundEffect("ドキドキ","es",true),"Toc-toc");
+assert.equal(soundEffect("쾅","en",true),"BAM!");
+assert.equal(soundEffect("TAP","es",true),"Toc");
 assert.equal(soundEffect("¡CHOF!","ru",true),"Плеск!");
 const offlineLines=async(to,lines,neighbors)=>{
   const regions=lines.map(row=>({lang:"ko",...row}));

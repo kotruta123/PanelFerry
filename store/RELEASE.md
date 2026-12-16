@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.13.2 (build 43) is a synchronized test release. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.13.3 (build 44) is a synchronized test release. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -27,6 +27,15 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
 [Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
 [Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+
+## 2.13.3 release notes
+
+- Web, Android, iPhone and iPad share the same reader and translation workflow. Cloud first is an opt-in for verified accounts: it translates with nearby dialogue and falls back locally when offline or out of allowance. Cloud image review is a separate choice. Guests can still translate offline.
+- Prepare Next queues up to five chapters, reports progress and retries failed imports. Prepared chapters can reuse scanned artwork for offline reading. Enable chapter sync under Settings → Account to save new editions and corrections for 90 days. The private shelf stores up to 50 editions or 5 MiB. It does not store image files.
+- The scanner reads small replies, vertical text, tinted balloons and tilted sounds. It reuses identical images and limits expensive retries. Lettering repairs protect colored details and remove more of the original outlines. Supported publisher transcripts provide labels and sounds when OCR cannot locate the letters safely.
+- English and Russian onboarding, reader controls, translation presets and saved phrases are included. Updates to settings and the public privacy pages explain which features send text or image crops online.
+
+The Android APK is for testing. The Android bundle and iPhone/iPad IPA are unsigned, and the simulator archive is for Xcode. Before installing over a previous APK, check the signing certificate and preserve local reading data.
 
 ## 2.13.2 release notes
 

@@ -1,6 +1,17 @@
 /* Find groups of glyphs surrounded by uniform light or dark backgrounds before asking OCR to read them. */
 const FerryPanels = (() => {
-  function spots(pixels, width, height, inverted=false, short=false, allowBrief=short, whitePaper=false, comic=false) {
+  // Long webtoons often include entire tiles of solid colour or a vertical
+  // gradient. Only skip an image when every complete row is constant; a
+  // sampled check could miss a tiny word or a narrow punctuation stroke.
+  function hasContent(pixels,width,height){
+    const data=new Uint32Array(pixels.buffer,pixels.byteOffset,width*height);
+    for(let i=0;i<data.length;i+=width){
+      const first=data[i];
+      for(let j=i+1;j<i+width;j++)if(data[j]!==first)return true;
+    }
+    return false;
+  }
+  function spots(pixels, width, height, inverted=false, short=false, allowBrief=short, whitePaper=false, comic=false, {glowing=false,isolated=false}={}) {
     if (width < 36 || height < 25) return [];
     const stride = width + 1;
     const paper = new Uint32Array(stride * (height + 1));
@@ -12,9 +23,10 @@ const FerryPanels = (() => {
         const i = j * 4, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
         const raw = (77*r+150*g+29*b)>>8;
         const light=inverted?255-raw:raw;
-        if(light<(short&&tinted?132:168)&&pixels[i+3]>=248&&(!whitePaper&&!comic||Math.max(r,g,b)-Math.min(r,g,b)<48))dark[j]=1;
+        if(glowing?raw>=224&&Math.min(r,g,b)>=201&&pixels[i+3]>=248:
+          light<(short&&tinted?132:comic?146:168)&&pixels[i+3]>=248&&(!whitePaper&&!comic||Math.max(r,g,b)-Math.min(r,g,b)<48))dark[j]=1;
         // A red glow around white letters is dark in luminance even when its red channel is bright.
-        const paperPixel=inverted?raw<=62:light>=226&&Math.min(r,g,b)>=(whitePaper?242:201);
+        const paperPixel=inverted?raw<=(glowing?210:62):light>=226&&Math.min(r,g,b)>=(whitePaper?242:201);
         if(paperPixel&&pixels[i+3]>=248)inRow++;
         const seen = (y + 1) * stride + x + 1;
         paper[seen] = paper[seen - stride] + inRow;
@@ -26,28 +38,33 @@ const FerryPanels = (() => {
     }
     const paperCount = (plane, l, t, r, b) => plane[b * stride + r] - plane[b * stride + l]
       - plane[t * stride + r] + plane[t * stride + l];
-    const glyphs = [], queue = new Int32Array(width * height);
+    // Flood horizontal runs, not individual pixels. Large regions of paper
+    // are a single component in the opposite polarity; a pixel queue used
+    // to reserve another four bytes per pixel on every scan and retry.
+    const glyphs = [], runs = [];
     const tallest = Math.min(115, width * (short ? .23 : .15), height * (short ? .52 : .39));
     const smallest = whitePaper?3:Math.max(5, Math.floor(width * .006));
     for (let i = 0; i < dark.length; i++) {
       if (!dark[i]) continue;
-      let l = width, r = -1, t = height, b = -1, read = 0, end = 1;
-      queue[0] = i;
-      dark[i] = 0;
-      while (read < end) {
-        const here = queue[read++], y = Math.floor(here / width), x = here - y * width;
-        if (x < l) l = x;
-        if (x > r) r = x;
-        if (y < t) t = y;
-        if (y > b) b = y;
-        for (let ny = Math.max(0, y - 1); ny <= Math.min(y + 1, height - 1); ny++) {
-          for (let nx = Math.max(0, x - 1); nx <= Math.min(x + 1, width - 1); nx++) {
-            const next = ny * width + nx;
-            if (dark[next]) { dark[next] = 0; queue[end++] = next; }
-          }
+      let l = width, r = 0, t = height, b = 0, end = 0;
+      const start = Math.floor(i / width), column = i - start * width;
+      runs.push(start, column, column + 1);
+      while (runs.length) {
+        const stop=runs.pop(), first=runs.pop(), y=runs.pop(), offset=y*width;
+        for(let x=first;x<stop;){
+          if(!dark[offset+x]){x++;continue;}
+          let left=x;
+          while(left>0&&dark[offset+left-1])left--;
+          while(x<width&&dark[offset+x])x++;
+          dark.fill(0,offset+left,offset+x);
+          end+=x-left;
+          l=Math.min(l,left);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y+1);
+          // Expand by one at both ends to retain diagonal connections.
+          const a=Math.max(0,left-1), d=Math.min(width,x+1);
+          if(y)runs.push(y-1,a,d);
+          if(y+1<height)runs.push(y+1,a,d);
         }
       }
-      r++; b++;
       const w = r - l, h = b - t, margin = Math.max(2, Math.min(6, Math.round(h * .16)));
       if (l < margin || t < margin || r + margin > width || b + margin > height ||
           h < smallest || h > tallest || w < 2 || w > 3.9 * h || end < w * h * .1) continue;
@@ -70,7 +87,7 @@ const FerryPanels = (() => {
       row.mid += (y - row.mid) / row.letters.length;
       row.unit += (g.h - row.unit) / row.letters.length;
     }
-    const lines = [];
+    const lines = [],singles=[];
     for (const row of rows) {
       let next;
       for (const g of row.letters.sort((a, b) => a.l - b.l)) {
@@ -88,17 +105,23 @@ const FerryPanels = (() => {
       if (next) add(next);
     }
     function add(line) {
-      if (line.letters >= (allowBrief?2:3) && line.r - line.l >= Math.max(18, line.unit * (allowBrief?1.15:1.65))) lines.push(line);
+      if (line.letters >= (allowBrief?2:3) && line.r - line.l >= Math.max(allowBrief?10:18, line.unit * (allowBrief?1.15:1.65))) lines.push(line);
+      else if(isolated&&!line.soft&&line.unit>=8&&line.r-line.l>=line.unit*.55)singles.push(line);
     }
     if (short||whitePaper||comic) {
       // Hangul syllables and trailing punctuation may occupy different component rows.
       // Include them in the crop when their ink lies beside a lettering baseline.
       for (const line of lines) {
-        if(whitePaper){
+        if(whitePaper||glowing){
           const height=line.b-line.t;
           const dots=glyphs.filter(g=>g.r<line.l&&line.l-g.l<height*2&&g.t>line.t+height*.55&&g.b<=line.b+1&&
             g.h<height*.26&&g.r-g.l<height*.3);
-          if(dots.length===3)line.l=Math.min(...dots.map(g=>g.l));
+          if(dots.length===3){
+            line.l=Math.min(...dots.map(g=>g.l));
+            if(glowing&&Math.max(...dots.map(g=>g.b))-Math.min(...dots.map(g=>g.b))<height*.09){
+              line.ellipsisEnd=Math.max(...dots.map(g=>g.r));
+            }
+          }
         }
         for (const g of glyphs) {
           if (g.h >= line.unit * .72 || g.t < line.t || g.b > line.b) continue;
@@ -129,11 +152,11 @@ const FerryPanels = (() => {
     }
     const outside = groups.filter(a => !groups.some(b => a !== b && b.letters > a.letters &&
       a.l >= b.l-2 && a.r <= b.r+2 && a.t >= b.t-2 && a.b <= b.b+b.unit*.2));
-    return outside
+    const found=outside
       // A line of solid dots is a silent pause. Keep it on the page
       // without sending a row of punctuation back through OCR on retry.
       .filter(g => !(g.lines.length===1 && g.dot && g.letters>=3 && g.b-g.t<=g.unit*1.25))
-      .filter(g => g.letters >= (allowBrief?2:4) && (g.lines.length > 1 || g.r - g.l >= g.unit * (allowBrief?1.3:2.4)))
+      .filter(g => g.letters >= (allowBrief?2:4) && (g.lines.length > 1 || g.r - g.l >= g.unit * (allowBrief?1.15:2.4)))
       .sort((a,b) => b.letters - a.letters).slice(0,14)
       .sort((a,b) => a.t-b.t || a.l-b.l).map(g => {
         const pad = Math.max(5, Math.round(g.unit*(g.soft?.55:.24)));
@@ -144,15 +167,69 @@ const FerryPanels = (() => {
         const surround=paperCount(surface,l,t,r,b)-paperCount(surface,g.l,g.t,g.r,g.b);
         const border=(r-l)*(b-t)-(g.r-g.l)*(g.b-g.t);
         return {rect:[l,t,r-l,b-t],rows:lines.length,lines,letters:g.letters,inverted,soft:g.soft,
+          ...(lines.length===1&&g.ellipsisEnd?{ellipsisLeft:g.l,ellipsisEnd:g.ellipsisEnd}:{}),
           clearMargin:surround>=border*.85};
       });
+    // A standalone hanzi or a very small reply can be only one connected
+    // component. Require clear paper on all four sides; a partial stroke or
+    // a fragment of a larger line never qualifies as a separate crop.
+    for(const {l,t,r,b} of singles){
+      if(found.length>=14)break;
+      const w=r-l,h=b-t,pad=Math.max(4,Math.round(h*.38));
+      if(l<pad||t<pad||r+pad>width||b+pad>height||w<7||w>h*1.65||h>96)continue;
+      const inside=paperCount(paper,l,t,r,b);
+      if(inside<w*h*.21||inside>w*h*.82)continue;
+      const around=paperCount(paper,l-pad,t-pad,r+pad,b+pad)-inside;
+      if(around<((w+pad*2)*(h+pad*2)-w*h)*.97)continue;
+      if(found.some(s=>s.lines.some(([x,y,a,d])=>l<x+a&&r>x&&t<y+d&&b>y)))continue;
+      found.push({rect:[l-pad,t-pad,w+2*pad,h+2*pad],lines:[[l,t,w,h]],rows:1,
+        letters:1,inverted,soft:false,clearMargin:true,isolated:true});
+    }
+    return found;
+  }
+
+  // A column detector may split at a single connected ideograph, or miss
+  // the flat stroke 一 altogether. Only extend a regular upright column
+  // when the next glyph fits its measured pitch with clear margins.
+  function extendColumn(cells,unit,pixels,width,inverted){
+    if(cells.length<2)return;
+    const first=cells[0],last=cells.at(-1),center=c=>(c.t+c.b)/2;
+    const pitch=(center(last)-center(first))/(cells.length-1);
+    if(pitch<unit*1.06||pitch>unit*1.8||
+      cells.some((c,i)=>Math.abs(center(c)-center(first)-pitch*i)>unit*.18))return;
+    const x=(first.r+first.l)/2,height=pixels.length/(width*4);
+    const left=Math.round(x-unit*.62),right=Math.round(x+unit*.62);
+    if(left<1||right>=width)return;
+    for(const direction of [1,-1]){
+      const start=center(direction===1?last:first);
+      const more=[];
+      for(let i=1;i<=8;i++){
+        const mid=start+direction*i*pitch,top=Math.round(mid-pitch/2),bottom=Math.round(mid+pitch/2);
+        if(top<0||bottom>height)break;
+        const cell={l:right,t:bottom,r:left,b:top};
+        for(let y=top;y<bottom;y++)for(let col=left;col<right;col++){
+          const p=(y*width+col)*4;
+          const light=(77*pixels[p]+150*pixels[p+1]+29*pixels[p+2])>>8;
+          if(inverted?light<125:light>150)continue;
+          cell.l=Math.min(cell.l,col);cell.r=Math.max(cell.r,col+1);
+          cell.t=Math.min(cell.t,y);cell.b=y+1;
+        }
+        const w=cell.r-cell.l,h=cell.b-cell.t;
+        if(cell.t===top||cell.b===bottom||cell.l===left||cell.r===right||
+          w<unit*.55||h>unit*1.25||Math.abs(center(cell)-mid)>unit*.17||
+          (h<unit*.55&&!(h<unit*.2&&w>unit*.7)))break;
+        more.push(cell);
+      }
+      while(more.length&&more.at(-1).b-more.at(-1).t<unit*.55)more.pop();
+      if(direction===1)cells.push(...more);else cells.unshift(...more.reverse());
+    }
   }
 
   // Vertical manga lettering uses upright glyphs. Reflow the columns in reading
   // order for the same horizontal recognizer, retaining one source ink box.
   function verticalSpot(pixels,width,spot){
     const [top,left,h,w]=spot.rect,unit=Math.max(...spot.lines.map(line=>line[3]));
-    if(!spot.clearMargin||spot.soft||h<w*1.35||h<unit*3.2)return;
+    if(!spot.clearMargin||spot.soft||h<w*1.35||h<unit*2)return;
     const cells=[];
     for(const [,x,,cw] of spot.lines.slice().reverse()){
       let cell;
@@ -176,14 +253,21 @@ const FerryPanels = (() => {
       }
     }
     const full=cells.filter(c=>c.b-c.t>unit*.46&&c.r-c.l>unit*.43);
-    if(full.length<3||full.length<cells.length*.65||cells.some(c=>c.b-c.t>unit*1.45))return;
+    // Two upright characters can be a whole reply. Two widely spaced
+    // strokes or a broken punctuation mark are not a second column.
+    const pair=cells.length===2&&full.length===2&&spot.lines.length===1&&
+      cells.every(c=>c.b-c.t>=unit*.68&&c.r-c.l>=unit*.64)&&
+      cells[1].t-cells[0].b<=unit*.75;
+    if(!pair&&(h<unit*3.2||full.length<3)||full.length<cells.length*.65||cells.some(c=>c.b-c.t>unit*1.45))return;
+    if(spot.lines.length===1)extendColumn(cells,unit,pixels,width,spot.inverted);
     const side=Math.max(...cells.map(c=>Math.max(c.r-c.l,c.b-c.t)))+3;
     const rowWidth=side*cells.length;
     if(rowWidth>2300)return;
     const row=new Uint8ClampedArray(rowWidth*side*4).fill(spot.inverted?0:255);
     for(const [index,c] of cells.entries()){
       const dx=index*side+Math.floor((side-c.r+c.l)/2);
-      const dy=c.b-c.t<side*.7?side-(c.b-c.t)-2:Math.floor((side-c.b+c.t)/2);
+      const thin=c.b-c.t<side*.2&&c.r-c.l>side*.65;
+      const dy=c.b-c.t<side*.7&&!thin?side-(c.b-c.t)-2:Math.floor((side-c.b+c.t)/2);
       for(let y=c.t;y<c.b;y++){
         const from=(y*width+c.l)*4;
         row.set(pixels.subarray(from,from+(c.r-c.l)*4),((dy+y-c.t)*rowWidth+dx)*4);
@@ -214,25 +298,170 @@ const FerryPanels = (() => {
     }
     return groups;
   }
+
+  function cjkBaselines(rows,pixels,width,height){
+    // Radicals can be large enough to look like shorter, independent
+    // words. Ignore fully enclosed fragments. Rejoin overlapping halves
+    // of the same line and bridge a single thin horizontal glyph (一)
+    // only when there is no intervening ink from another balloon.
+    const keep=rows.filter(s=>!rows.some(r=>r!==s&&(!s.clearMargin||r.inverted===s.inverted)&&r.clearMargin&&
+      r.rect[2]>s.rect[2]*1.65&&s.lines.every(a=>r.lines.some(b=>FerryDialogue.coverage(a,b)>.86))));
+    const result=[];
+    for(const s of keep.sort((a,b)=>a.rect[0]-b.rect[0])){
+      if(s.rows!==1){result.push(s);continue;}
+      const [x,y,w,h]=s.lines[0];
+      const prior=result.find(r=>{
+        if(r.inverted!==s.inverted||r.rows!==1||!r.clearMargin&&!s.clearMargin)return false;
+        const [l,t,a,b]=r.lines[0];
+        const overlap=Math.min(x+w,l+a)-Math.max(x,l),dy=Math.min(t+b,y+h)-Math.max(t,y);
+        if(overlap>Math.max(a,w)*.82&&dy>.2*Math.min(b,h)&&dy<.85*Math.min(b,h)){
+          return Math.max(w,a)>1.3*(h+b-dy);
+        }
+        const unit=Math.max(b,h),gap=x-l-a;
+        if(gap<unit*.75||gap>unit*1.6||Math.abs(y+h/2-t-b/2)>unit*.2||Math.min(b,h)<unit*.72)return false;
+        let hits=0,rows=0;
+        for(let cy=Math.min(t,y);cy<Math.max(t+b,y+h);cy++){
+          let ink=0;
+          for(let cx=l+a;cx<x;cx++){
+            const value=pixels[(cy*width+cx)*4+1];
+            if(s.inverted?value>130:value<130)ink++;
+          }
+          if(!ink)continue;
+          if(Math.abs(cy-t-b/2)>unit*.25)return false;
+          rows++;
+          hits=Math.max(hits,ink);
+        }
+        return hits>=gap*.58&&rows<=unit*.26;
+      });
+      if(!prior){result.push(s);continue;}
+      const [l,t,a,b]=prior.lines[0],left=Math.min(x,l),top=Math.min(y,t),right=Math.max(l+a,x+w),bottom=Math.max(t+b,y+h);
+      const pad=Math.max(5,Math.round((bottom-top)*.22)),sx=Math.max(0,left-pad),sy=Math.max(0,top-pad);
+      prior.lines=[[left,top,right-left,bottom-top]];
+      prior.rect=[sx,sy,Math.min(width,right+pad)-sx,Math.min(height,bottom+pad)-sy];
+      prior.letters+=s.letters;
+      prior.clearMargin||=s.clearMargin;
+    }
+    return result;
+  }
+
   function cjkSpots(pixels,width,height){
-    const horizontal=[...spots(pixels,width,height),...spots(pixels,width,height,true)];
+    // Two-character replies such as いや, 응, 不要 and 你好 are common
+    // dialogue. Let the later language-aware OCR confidence check decide
+    // whether these short crops are text.
+    const horizontal=[false,true].flatMap(inverted=>spots(pixels,width,height,inverted,false,true,false,false,{isolated:true}));
     const transposed=new Uint8ClampedArray(pixels.length);
     const source=new Uint32Array(pixels.buffer,pixels.byteOffset,width*height),target=new Uint32Array(transposed.buffer);
     for(let y=0;y<height;y++)for(let x=0;x<width;x++)target[x*height+y]=source[y*width+x];
-    const vertical=[...verticalColumns(transposed,height,width,false),...verticalColumns(transposed,height,width,true)]
-      .map(spot=>verticalSpot(pixels,width,spot)).filter(Boolean);
+    const proposals=[...verticalColumns(transposed,height,width,false),...verticalColumns(transposed,height,width,true)]
+      .map(spot=>verticalSpot(pixels,width,spot)).filter(v=>v&&(v.letters>2||
+        !horizontal.some(h=>h.rect[2]>v.rect[2]*2&&FerryDialogue.coverage(h.rect,v.rect)>.48)));
+    const vertical=[];
+    for(const v of proposals.sort((a,b)=>b.letters-a.letters)){
+      if(!vertical.some(prior=>FerryDialogue.coverage(prior.rect,v.rect)>.7))vertical.push(v);
+    }
     // A horizontal pass can read a few adjacent characters across columns.
-    const keep=horizontal.filter(h=>!vertical.some(v=>FerryDialogue.coverage(h.rect,v.rect)>.48));
-    return keep.concat(vertical).sort((a,b)=>a.rect[1]-b.rect[1]||b.rect[0]-a.rect[0]);
+    const keep=horizontal.filter(h=>!vertical.some(v=>FerryDialogue.coverage(h.rect,v.rect)>.48||
+      h.lines.every(line=>FerryDialogue.coverage(line,v.rect)>.85)));
+    const rows=cjkBaselines(keep,pixels,width,height).concat(vertical);
+    return tintedCaptions(pixels,width,height,rows,true).sort((a,b)=>a.rect[1]-b.rect[1]||b.rect[0]-a.rect[0]);
+  }
+
+  // Semi-transparent speech bubbles on colour art can have no patch of
+  // pure white. Look for dark strokes on pale coloured paper before a
+  // focused pass, and replace only small fragments inside a complete crop.
+  function tintedCaptions(pixels,width,height,existing,cjk=false){
+    const step=Math.max(2,Math.floor(width/300)),d=step*2;
+    const paper=i=>{
+      const lo=Math.min(pixels[i],pixels[i+1],pixels[i+2]),hi=Math.max(pixels[i],pixels[i+1],pixels[i+2]);
+      return lo>=123&&lo<220&&hi>=172&&hi-lo>=12;
+    };
+    let hits=0;
+    for(let y=d;y<height-d&&hits<8;y+=step)for(let x=d;x<width-d;x+=step){
+      const i=(y*width+x)*4;
+      if(pixels[i+1]<110&&paper(i-4*d)&&paper(i+4*d))hits++;
+    }
+    if(hits<8)return existing;
+    const extra=[];
+    for(const s of spots(pixels,width,height,false,!cjk,true,!cjk,cjk)){
+      if(!s.soft||!s.clearMargin||s.letters<4||s.rows>6||s.rows===1&&s.letters<5||
+        !s.lines.some(([,,w,h])=>h>=8&&w>=h*(s.rows===1?3:2)))continue;
+      if(existing.some(other=>(other.reflow||other.clearMargin&&other.letters>=s.letters*.8)&&
+        FerryDialogue.coverage(s.rect,other.rect)>.6))continue;
+      const [l,t,w,h]=s.rect,pad=Math.floor(Math.max(...s.lines.map(r=>r[3]))*.55);
+      const x=Math.max(0,l-pad),y=Math.max(0,t-pad);
+      extra.push({...s,rect:[x,y,Math.min(width,l+w+pad)-x,Math.min(height,t+h+pad)-y],cleanEdges:true,tintedSpeech:true});
+    }
+    return extra.length?existing.filter(s=>!extra.some(other=>FerryDialogue.coverage(s.rect,other.rect)>.5)).concat(extra):existing;
+  }
+
+  // White narration on textured midtones disappears in the normal
+  // inverted pass, which treats the background and letters as one shape.
+  // Require sampled white strokes with darker paper on both sides before
+  // doing a separate pass; empty gutters and flat balloons are common.
+  function paleCaptions(pixels,width,height,existing){
+    const step=Math.max(3,Math.floor(width/220)),distance=step*3;
+    let hits=0;
+    const mid=i=>pixels[i+1]>67&&pixels[i+1]<206;
+    for(let y=distance;y<height-distance&&hits<12;y+=step){
+      for(let x=distance;x<width-distance;x+=step){
+        const i=(y*width+x)*4;
+        if(pixels[i+1]<230||pixels[i]<210||pixels[i+2]<210)continue;
+        if(mid(i-distance*4)&&mid(i+distance*4)||mid(i-distance*width*4)&&mid(i+distance*width*4))hits++;
+      }
+    }
+    if(hits<12)return [];
+    return spots(pixels,width,height,true,true,true,false,false,{glowing:true})
+      .filter(s=>s.clearMargin&&s.letters>=3&&s.lines.some(([,,w,h])=>h>=9&&w>2.25*h)&&
+        !existing.some(other=>other.rect[2]>=s.rect[2]*.5&&FerryDialogue.coverage(s.rect,other.rect)>.5))
+      .map(s=>{
+        if(s.ellipsisEnd){
+          const [l,t,w,h]=s.rect;
+          s.rect=[s.ellipsisEnd+1,t,l+w-s.ellipsisEnd-1,h];
+        }
+        return {...s,glowing:true};
+      });
   }
 
   function latinSpots(pixels, width, height, whitePaper=false, comic=false) {
     // Keep the normal contrast threshold for dark ink, even for two-letter replies.
-    const candidates = [
-      ...spots(pixels, width, height, false, false, true,whitePaper,comic),
-      ...spots(pixels, width, height, true, true)
+    let candidates = [
+      ...spots(pixels, width, height, false, false, true,whitePaper,comic,{isolated:true}),
+      ...spots(pixels, width, height, true, true,true,false,false,{isolated:true})
     ].filter(s => s.clearMargin || !s.inverted && !s.soft && s.letters >= 4);
+    const pale=paleCaptions(pixels,width,height,candidates);
+    if(pale.length)candidates=candidates.filter(s=>!pale.some(other=>FerryDialogue.coverage(s.rect,other.rect)>.65)).concat(pale);
+    if(!comic)candidates=tintedCaptions(pixels,width,height,candidates);
     if(comic){
+      // Ellipses or a wide word space can split one printed baseline into
+      // two crops. Reunite aligned fragments of a multiline balloon when
+      // there is no intervening border; never bridge adjacent balloons.
+      for(const part of candidates){
+        if(part.inverted||part.soft||part.rows!==1||!part.clearMargin)continue;
+        const [l,t,w,h]=part.lines[0];
+        for(const block of candidates){
+          if(block.inverted||block.rows<2||!block.clearMargin)continue;
+          const row=block.lines.find(([x,y,a,b])=>Math.abs(t+h/2-y-b/2)<.22*b&&
+            Math.abs(h-b)<.35*b&&Math.max(x-l-w,l-x-a)>=0&&Math.max(x-l-w,l-x-a)<b*1.3);
+          if(!row)continue;
+          const [x,y,a,b]=row;
+          let border=false;
+          for(let col=Math.min(x+a,l+w);col<Math.max(x,l);col++){
+            let ink=0;
+            for(let j=y;j<y+b;j++)if(pixels[(j*width+col)*4+1]<145)ink++;
+            if(ink>b*.5){border=true;break;}
+          }
+          if(border)continue;
+          const left=Math.min(l,x),top=Math.min(t,y);
+          row.splice(0,4,left,top,Math.max(x+a,l+w)-left,Math.max(y+b,t+h)-top);
+          const [bx,by,bw,bh]=block.rect,[px,py,pw,ph]=part.rect;
+          const start=Math.min(bx,px),upper=Math.min(by,py);
+          block.rect=[start,upper,Math.max(bx+bw,px+pw)-start,Math.max(by+bh,py+ph)-upper];
+          block.letters+=part.letters;
+          part.merged=true;
+          break;
+        }
+      }
+      candidates=candidates.filter(s=>!s.merged);
       for(const spot of candidates){
         if(spot.inverted)continue;
         const [x,y,w,h]=spot.rect;
@@ -249,7 +478,7 @@ const FerryPanels = (() => {
     }
     if(whitePaper){
       for(const spot of candidates){
-        if(spot.inverted||spot.lines.length!==1)continue;
+        if(spot.inverted||spot.tintedSpeech||spot.lines.length!==1)continue;
         const [l,t,w,h]=spot.lines[0];
         for(const other of candidates){
           if(other===spot||other.inverted||other.merged)continue;
@@ -264,7 +493,7 @@ const FerryPanels = (() => {
         }
       }
       return candidates.filter(s=>!s.merged&&s.lines.some(line=>line[3]>=6)).map(spot=>{
-        if(spot.inverted)return spot;
+        if(spot.inverted||spot.tintedSpeech)return spot;
         const pad=Math.ceil(Math.max(...spot.lines.map(line=>line[3]))*.65);
         const l=Math.max(0,Math.min(...spot.lines.map(line=>line[0]))-pad);
         const t=Math.max(0,Math.min(...spot.lines.map(line=>line[1]))-pad);
@@ -274,7 +503,7 @@ const FerryPanels = (() => {
       });
     }
     for (const spot of candidates) {
-      if (!spot.clearMargin || spot.rows !== 1) continue;
+      if (!spot.clearMargin || spot.rows !== 1||spot.tintedSpeech) continue;
       const [x,y,w,h] = spot.lines[0];
       // The leading dots in “…¿” can form their own baseline. Keep them out of the word crop.
       const dots = candidates.find(s => {
@@ -366,13 +595,36 @@ const FerryPanels = (() => {
     }
   }
 
-  function sheet(pixels, width, height, regions, crop) {
+  // Upscale only undersized baselines in the retry sheet. Interpolate
+  // after de-skew and cleanup so the mask stays in original page pixels.
+  function magnify(bytes,stride,start,w,h,zoom){
+    const source=new Uint8Array(w*h);
+    for(let y=0;y<h;y++)source.set(bytes.subarray(start+y*stride,start+y*stride+w),y*w);
+    for(let y=0;y<h*zoom;y++){
+      const v=Math.max(0,(y+.5)/zoom-.5),top=Math.floor(v),dy=v-top;
+      const above=top*w,below=Math.min(h-1,top+1)*w;
+      for(let x=0;x<w*zoom;x++){
+        const u=Math.max(0,(x+.5)/zoom-.5),left=Math.floor(u),right=Math.min(w-1,left+1),dx=u-left;
+        const a=source[above+left]*(1-dx)+source[above+right]*dx;
+        const b=source[below+left]*(1-dx)+source[below+right]*dx;
+        bytes[start+y*stride+x]=Math.round(a*(1-dy)+b*dy);
+      }
+    }
+  }
+  function sheet(pixels, width, height, regions, crop, enlarge=false) {
     if (!regions.length || !crop) {
       return {width,height,bytes:FerryRaster.pack(pixels,width,height)?.bytes||null, mapping:null};
     }
-    const w = Math.max(...regions.map(s=>s.reflow?.width||s.rect[2])) + 24;
-    const heightWithGutters = regions.reduce((n,s)=>n+(s.reflow?.height||s.rect[3])+24,12);
+    const zooms=regions.map(s=>{
+      if(enlarge&&s.tintedSpeech&&s.rect[2]<=540&&Math.max(...s.lines.map(line=>line[3]))<=22)return 2;
+      if(!enlarge||!s.clearMargin||s.rows!==1||s.soft)return 1;
+      const h=s.reflow?.height||s.lines[0][3],w=s.reflow?.width||s.rect[2];
+      return h>=6&&h<=16&&w<=420?(h<=10?3:2):1;
+    });
+    const w = Math.max(...regions.map((s,i)=>(s.reflow?.width||s.rect[2])*zooms[i])) + 24;
+    const heightWithGutters = regions.reduce((n,s,i)=>n+(s.reflow?.height||s.rect[3])*zooms[i]+24,12);
     if (heightWithGutters > 3000 || w * heightWithGutters > 3800000) {
+      if(enlarge&&zooms.some(zoom=>zoom>1))return sheet(pixels,width,height,regions,crop);
       return {width,height,bytes:FerryRaster.pack(pixels,width,height)?.bytes||null,mapping:null};
     }
     const header = new TextEncoder().encode("P5\n"+w+" "+heightWithGutters+"\n255\n");
@@ -381,9 +633,10 @@ const FerryPanels = (() => {
     let cursor = 12;
     const positions = [];
     for (const [group,s] of regions.entries()) {
-      const [x,y,cw,ch]=s.reflow?[0,0,s.reflow.width,s.reflow.height]:s.rect, sx=Math.floor((w-cw)/2);
+      const zoom=zooms[group];
+      const [x,y,cw,ch]=s.reflow?[0,0,s.reflow.width,s.reflow.height]:s.rect, sx=Math.floor((w-cw*zoom)/2);
       const data=s.reflow?.pixels||pixels,stride=s.reflow?.width||width;
-      positions.push({x,y,sx,sy:cursor,cw,ch,group,region:s.rect,vertical:!!s.reflow});
+      positions.push({x,y,sx,sy:cursor,cw,ch,zoom,group,region:s.rect,vertical:!!s.reflow});
       for (let yy=0;yy<ch;yy++) {
         const shift=s.straighten?Math.round((yy-ch/2)*.16):0;
         for (let xx=0;xx<cw;xx++) {
@@ -392,7 +645,8 @@ const FerryPanels = (() => {
           const paper=s.inverted?255-((77*r+150*g+29*b)>>8):s.comic?Math.max(r,g,b):Math.min(r,g,b);
           // Preserve red lettering and strengthen its contrast against flat paper.
           if(xx+shift<0||xx+shift>=cw)continue;
-          bytes[header.length+(cursor+yy)*w+sx+xx+shift]=s.comic?Math.max(0,Math.min(255,2*(paper-65))):s.soft?
+          bytes[header.length+(cursor+yy)*w+sx+xx+shift]=s.glowing?Math.max(0,Math.min(255,6*(paper-13))):
+            s.comic?Math.max(0,Math.min(255,2*(paper-65))):s.soft?
             Math.max(0,Math.min(255,3*((77*r+150*g+29*b)/256-80))):
             paper<175?Math.max(0,paper-38):paper>220?255:paper;
         }
@@ -402,7 +656,8 @@ const FerryPanels = (() => {
         clearCorners(bytes,w,start,cw,ch,s.comic&&boldInk(bytes,w,start,s));
         if(s.comic)straightenRows(bytes,w,start,s);
       }
-      cursor+=ch+24;
+      if(zoom>1)magnify(bytes,w,header.length+cursor*w+sx,cw,ch,zoom);
+      cursor+=ch*zoom+24;
     }
     return {bytes,width:w,height:heightWithGutters,mapping:positions};
   }
@@ -410,15 +665,16 @@ const FerryPanels = (() => {
   function locate(box, mapping) {
     const [l,t,r,b] = box;
     if (!mapping) return {box};
-    const row = mapping.find(({sy,ch})=>(t+b)/2>=sy&&(t+b)/2<=sy+ch);
+    const row = mapping.find(({sy,ch,zoom=1})=>(t+b)/2>=sy&&(t+b)/2<=sy+ch*zoom);
     if(!row) return null;
-    const {x,y,sx,sy,cw,ch,group,region}=row;
+    const {x,y,sx,sy,cw,ch,group,region,zoom=1}=row;
     if(row.vertical){
       const [left,top,width,height]=region;
       return {box:[left,top,left+width,top+height],group,region};
     }
     const limit=(v,a,b)=>Math.max(a,Math.min(b,v));
-    return {box:[x+limit(l-sx,0,cw),y+limit(t-sy,0,ch),x+limit(r-sx,0,cw),y+limit(b-sy,0,ch)],group,region};
+    return {box:[x+limit(Math.floor((l-sx)/zoom),0,cw),y+limit(Math.floor((t-sy)/zoom),0,ch),
+      x+limit(Math.ceil((r-sx)/zoom),0,cw),y+limit(Math.ceil((b-sy)/zoom),0,ch)],group,region};
   }
 
   // Compare each visible baseline to the OCR bounds. A contained fragment is
@@ -483,5 +739,5 @@ const FerryPanels = (() => {
     if(strokes<2||right-left<width*.55||light.length<w*h*.02||light.length>w*h*.25)return null;
     return {light,mask,left,top,right,bottom};
   }
-  return {spots,latinSpots,cjkSpots,sheet,locate,missingLines,outlinedStrokes};
+  return {hasContent,spots,latinSpots,cjkSpots,sheet,locate,missingLines,outlinedStrokes};
 })();

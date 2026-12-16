@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
 
-let profile=null,plan=null,requests=0,signIns=0;
+let profile=null,plan=null,requests=0,signIns=0,cloudFirst=true;
 const nodes={modal:{firstChild:null},membership:null};
 const environment={
   console,URL,TextEncoder,setTimeout,clearTimeout,
@@ -21,7 +21,7 @@ const access=vm.runInContext("FerryAccess",context);
 const membership=vm.runInContext("FerryMembership",context)({
   dialog(){throw Error("Offline translation must not open a plan dialog.");},
   closeModal(){},action:()=>"",esc:value=>value,toast(){},screen:()=>"choose",go(){},
-  authDialog:()=>signIns++
+  authDialog:()=>signIns++,cloudFirst:()=>cloudFirst
 });
 
 for(const engine of ["device","portable"]){
@@ -62,3 +62,46 @@ for(const verified of [false,true]){
 }
 assert.equal(requests,1);
 console.log("Guest offline translation bypasses sign-in, chapter limits and network checks; all online AI options require sign-in.");
+
+profile={verified:true};
+plan={remaining:0};
+const automatic={engine:"device",contextAI:true,cloudVision:true,chapterKey:"old"};
+const local=permit=>{
+  assert.ok(permit);
+  const effective={...automatic,...permit};
+  assert.equal(access.offline(effective),true);
+  assert.equal(effective.chapterKey,undefined);
+  return effective;
+};
+assert.match(local(await membership.permit({},automatic)).cloudFallback,/daily/);
+assert.match(local(await membership.permit({},automatic,true)).cloudFallback,/daily/);
+for(const options of [{engine:"ai"},{engine:"horde"},{engine:"device",cloudVision:true}]){
+  assert.equal(await membership.permit({},options,true),null);
+}
+for(const code of ["UNAVAILABLE","LIMIT","OFFLINE","BLOCKED","VERIFY_EMAIL","SIGN_IN","FORBIDDEN"]){
+  access.claim=async()=>{throw Object.assign(Error(code),{code});};
+  const result=await membership.permit({},automatic,true);
+  if(["UNAVAILABLE","LIMIT","OFFLINE"].includes(code))assert.match(local(result).cloudFallback,/unavailable/);
+  else assert.equal(result,null);
+}
+requests=0;
+access.claim=async()=>{requests++;return "retried-chapter";};
+assert.equal((await membership.permit({},automatic)).chapterKey,"retried-chapter",
+  "An existing chapter can still be translated at zero remaining daily slots.");
+assert.equal(requests,1);
+plan={blocked:true};
+assert.equal(await membership.permit({},automatic,true),null);
+plan=null;
+environment.navigator={onLine:false};
+local(await membership.permit({},automatic));
+environment.navigator.onLine=true;
+environment.FerryDevice={contextReady:()=>false};
+local(await membership.permit({},automatic,true));
+environment.FerryDevice.contextReady=()=>true;
+cloudFirst=false;
+local(await membership.permit({},automatic,true));
+assert.equal(requests,1,"Do not reserve a chapter while blocked, offline, on cooldown or after opt-out.");
+cloudFirst=true;
+access.claim=async()=>{cloudFirst=false;return "no-longer-approved";};
+local(await membership.permit({},automatic));
+console.log("Cloud first falls back locally without stale permissions; explicit cloud-only choices and account blocks are enforced.");

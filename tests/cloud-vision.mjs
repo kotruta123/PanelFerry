@@ -43,9 +43,14 @@ try{
   await evaluate(`(()=>{
     const original="서둘러. 마지막 배가 곧 출발한대!";
     const box=[.214,.111,.572,.142];
-    window.visionTest={requests:[],fail:false,needsReview:false};
-    FerryAccount.profile=()=>({verified:true,email:"reader@example.com"});
-    FerryAccess.claim=async()=> "a".repeat(64);
+    window.visionTest={requests:[],fail:false,needsReview:false,owner:"reader-a",verified:true,claims:0};
+    FerryAccount.profile=()=>({verified:visionTest.verified,email:"reader@example.com"});
+    FerryAccount.localNamespace=()=>visionTest.owner;
+    FerryAccess.claim=async()=>{
+      visionTest.claims++;
+      if(visionTest.claimError)throw Object.assign(Error("Claim unavailable"),{code:visionTest.claimError});
+      return "a".repeat(64);
+    };
     FerryAccount.aiSession=async()=>new AbortController().signal;
     FerryAccount.relayToken=async()=>"fixture-token";
     FerryLanguage.analyze=async(_snapshot,_progress,_active,_device,_options,hooks)=>{
@@ -80,12 +85,13 @@ try{
     await until("!!document.querySelector("+JSON.stringify(selector)+")");
     await evaluate("document.querySelector("+JSON.stringify(selector)+").click()");
   }
-  async function read(id,translation){
+  async function read(id,translation,beforeSelect){
     await click(home);
     await until('!!document.querySelector("#openform")');
     await evaluate(`document.querySelector("#link").value=${JSON.stringify(base+"fixture.png?run="+id)};
       document.querySelector("#openform").requestSubmit()`);
     await until('document.querySelector("#dialogueCount")?.textContent==="1 dialogue line"');
+    await beforeSelect?.();
     if(id==="notes")await evaluate(`(()=>{
       const field=document.querySelector("#translationNotes");
       field.value="Mina is the narrator.";
@@ -101,8 +107,60 @@ try{
   const fallback="The last ferry will leave soon.";
   await read("local",fallback);
   assert.equal(await evaluate("visionTest.requests.length"),0,"default reading must never submit an image");
-
+  assert.equal(await evaluate("visionTest.claims"),0,"Sign-in alone never opts a reader into Cloud AI.");
   await click('[data-do="close"]');
+  await read("cloud-first",fallback,async()=>{
+    const control='.destination [data-do="contextOn"]';
+    assert.equal(await evaluate(`(()=>{const c=document.querySelector('${control}');
+      return !!c&&!c.closest("details")&&c.getBoundingClientRect().top<document.querySelector(".quick-langs").getBoundingClientRect().top;})()`),true);
+    assert.match(await evaluate('document.querySelector(".destination .pref").textContent'),/text, notes and nearby dialogue.*AI chapter allowance/);
+    await click('#uiLanguages [lang=ru]');
+    await until('document.querySelector(".destination .pref").textContent.includes("дневной лимит глав")');
+    await chromium.call("Emulation.setDeviceMetricsOverride",{width:320,height:780,deviceScaleFactor:2,mobile:true});
+    assert.equal(await evaluate("document.documentElement.scrollWidth>innerWidth"),false);
+    await click('#uiLanguages [lang=en]');
+    await chromium.call("Emulation.clearDeviceMetricsOverride");
+    await evaluate(`(()=>{const target=document.querySelector("#targetLanguage");
+      target.value="es";target.dispatchEvent(new Event("change",{bubbles:true}));})()`);
+    await click(control);
+    assert.equal(await evaluate('document.querySelector("#targetLanguage").value'),"es");
+    assert.equal(await evaluate('!!document.querySelector(".destination [data-do=contextOff]")'),true);
+    assert.equal(await evaluate('!!document.querySelector("[data-pref=engine][aria-pressed=true]")'),false);
+    assert.equal(await evaluate("visionTest.claims"),0,"Changing preferences must not consume a chapter.");
+    await evaluate(`(()=>{const notes=document.querySelector("#translationNotes");
+      notes.value="The narrator speaks informally.";notes.dispatchEvent(new Event("input",{bubbles:true}));})()`);
+  });
+  const consented=await evaluate("visionTest.latestOptions");
+  assert.equal(consented.engine,"device");
+  assert.equal(consented.contextAI,true);
+  assert.equal(consented.chapterKey,"a".repeat(64));
+  assert.equal(consented.translationNotes,"The narrator speaks informally.");
+  assert.ok(!consented.cloudVision);
+  await click('[data-do="close"]');
+  await evaluate('visionTest.claimError="DAILY_LIMIT"');
+  await read("cloud-first-limit",fallback);
+  assert.equal(await evaluate("FerryAccess.offline(visionTest.latestOptions)"),true);
+  assert.equal(await evaluate("!!visionTest.latestOptions.chapterKey"),false);
+  assert.match(await evaluate("visionTest.latestOptions.cloudFallback"),/daily/);
+  assert.equal(await evaluate("visionTest.claims"),2);
+  await click('[data-do="close"]');
+  await evaluate('visionTest.claimError="";visionTest.owner="reader-b"');
+  await read("another-reader",fallback);
+  assert.equal(await evaluate("FerryAccess.offline(visionTest.latestOptions)"),true);
+  assert.equal(await evaluate("visionTest.claims"),2,"A second account must not inherit Cloud first consent.");
+  await click('[data-do="close"]');
+  await evaluate('visionTest.owner="reader-a";visionTest.verified=false');
+  await click(settings);
+  assert.equal(await evaluate('!!document.querySelector("[data-do=cloudVisionOn],[data-do=contextOn],[data-do=contextOff]")'),false);
+  await evaluate('visionTest.verified=true');
+  await click(settings);
+  assert.equal(await evaluate('!!document.querySelector("[data-do=contextOff]")'),true);
+  await click('[data-pref="engine"][data-val="portable"]');
+  await click('[data-pref="engine"][data-val="device"]');
+  assert.equal(await evaluate('JSON.parse(localStorage.getItem("ferry-prefs")).contextAI'),false);
+  assert.equal(await evaluate('!!document.querySelector("[data-do=contextOn]")'),true);
+  console.log("Cloud first requires verified per-account opt-in, preserves language and notes, and falls back without uploading when the plan is exhausted.");
+
   await click(settings);
   assert.deepEqual(await evaluate(engines),["device","portable","horde","ai"]);
   await click('[data-pref="engine"][data-val="ai"]');

@@ -150,6 +150,12 @@ try{
   assert.match(await evaluate('document.querySelector("#exportWarning").textContent'),/placed safely/);
   await press("shareFile");
   assert.equal(await evaluate("shared.text()"),"Chapter / One\n\nPanel 1\nHelp me!");
+  await evaluate('exportTest([{...blocked,regions:[{text:"toc",translated:"Knock!",lang:"es",effect:"sound",publisherLine:0,unplaced:true}]}],blobs)');
+  assert.equal(await evaluate('document.querySelector("#exportFormat").value'),"pdf");
+  assert.equal(await evaluate('document.querySelector(".export-preview").textContent'),"Knock!");
+  await press("shareFile");
+  assert.equal(await evaluate('shared.text().then(text=>text.match(/\\/Type\\s*\\/Page\\b/g)?.length)'),2,
+    "Keep the art and put unlocated publisher labels on a separate page.");
   await evaluate(`exportTest([{type:"text",text:"Hola",translated:"Hello"},{...blocked,regions:blocked.regions.slice(1)}],blobs)`);
   assert.equal(await evaluate('document.querySelector("#exportFormat").value'),"txt",
     "A translated introduction alone must not qualify original artwork as a translated PDF.");

@@ -26,6 +26,8 @@
   const sample = window.FERRY_SAMPLE;
   const browser = typeof FerryWeb!=="undefined"&&FerryWeb.web;
   const contextReady = () => typeof FerryCloudAI!=="undefined"&&FerryCloudAI.configured();
+  const cloudReady=()=>typeof FerryChapters!=="undefined"&&FerryChapters.eligible();
+  const cloudOwner=()=>cloudReady()?FerryChapters.owner():"";
   let sourceOverride='';
   let draft=null,draftVersion=0,draftWrites=Promise.resolve();
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -52,6 +54,12 @@
   function selectedEngine(){
     return !FerryAccount.profile()&&["ai","horde"].includes(prefs.engine)?"device":prefs.engine;
   }
+  // Sharing is a local choice for one verified reader, not a synced reading
+  // preference. Neither a guest nor another account inherits an opt-in.
+  const canUseCloud=()=>FerryAccount.profile()?.verified===true&&contextReady()&&FerryCloudAI.available();
+  const localReader=()=>FerryAccount.localNamespace?.()||"";
+  const cloudFirst=()=>canUseCloud()&&selectedEngine()==="device"&&prefs.contextAI===true&&prefs.contextOwner===localReader();
+  const visionEnabled=()=>canUseCloud()&&prefs.cloudVision===true&&prefs.visionOwner===localReader();
   const prefs = Object.assign({theme : "system", size : 20, mode : "translated", target:"en",quality:"best",engine:"device",scope:"auto",artLanguage:"",ocrDetail:"standard",autoNext:"off",websiteLayout:"on",adBlock:"on",hidePromotions:"on"}, loadPrefs());
   const migratePrefs=prefs.engine!==translationEngine(prefs.engine)||["deepLDefault","lettering","letteringRevision"].some(key=>Object.hasOwn(prefs,key));
   prefs.notifyUpdates??="off";
@@ -84,7 +92,7 @@
   if (media.addEventListener)media.addEventListener("change", theme);
   let db = null, records = [], screen = "home", page = null, current = null, filter = "all", query = "", epoch = 0, notice = "", job = null, openToken = "", renderedMode = "", toastTimer, progressTimer, modalFocus = null;
   let rowWrites = Promise.resolve();
-  const membership=FerryMembership({dialog,closeModal,action,esc,toast,screen:()=>screen,go,authDialog});
+  const membership=FerryMembership({dialog,closeModal,action,esc,toast,screen:()=>screen,go,authDialog,cloudFirst});
   function toast(msg) {
     $("#toast").textContent = FerryUI.engine(msg);
     clearTimeout(toastTimer);
@@ -125,8 +133,21 @@
     return rowWrites.then(() => true);
   }
   function storeRecord(rec) {
-    records = [rec, ...records.filter(x => x.key !== rec.key)].sort((a, b) => b.time-a.time);
+    rememberRecord(rec);
     return put(rec);
+  }
+  function rememberRecord(rec){
+    records = [rec, ...records.filter(x => x.key !== rec.key)].sort((a, b) => b.time-a.time);
+  }
+  const saveReceipt=rec=>records.includes(rec)?put(rec):false;
+  function syncChapter(rec){
+    if(!rec?.cloud?.pending||rec.cloud.owner!==cloudOwner())return;
+    FerryChapters.upload(rec,saveReceipt).catch(e=>{
+      if(rec.cloud?.owner===cloudOwner())toast(e.message);
+    });
+  }
+  function retryChapters(){
+    if(cloudOwner())for(const rec of records)syncChapter(rec);
   }
   function nav() {
     const active = (["shelf","settings","library"].includes(screen)) ? screen : "home";
@@ -263,8 +284,11 @@
     return epoch;
   }
   function go(view) {
-    cancelPreload();
-    if(live&&!live.flow.status().complete){live.flow.pause();remember(live);}
+    const keepQueue=preparation&&["home","shelf"].includes(view);
+    if(!keepQueue){
+      cancelPreload();
+      if(live&&!live.flow.status().complete){live.flow.pause();remember(live);}
+    }
     change(view);
     notice = "";
     render();
@@ -350,7 +374,7 @@
   function home() {
     const latest = records[0],link=$("#link")?.value;
     const focused=document.activeElement?.id==="link";
-    const resume=draft?'<div class="resume-card"><div><strong>Unfinished translation</strong><p>'+
+    const resume=draft&&!live?.background&&!(preparation&&live?.flow.status().running)?'<div class="resume-card"><div><strong>Unfinished translation</strong><p>'+
       esc(draft.page?.title||draft.snapshot?.title||slimUrl(draft.url||""))+'</p></div>'+
       action("resumeDraft","Resume","arrow","btn primary")+action("forgetDraft","Dismiss","","linkbtn")+'</div>':"";
     const recent=latest||resume?'<section class="section"><div class="section-head"><h2>Continue reading</h2>'+
@@ -365,14 +389,14 @@
       (browser&&!FerryWeb.relayAvailable?'<p class="small">Open a site that allows browser imports, or bring your own images or CBZ.</p>':"")+
       '<p class="hero-access">Free offline translation. No account needed.</p>'+
       '<p class="hero-access">Sign in for AI translation that uses story context.</p>'+
-      action("sample","Try the sample chapter","book","linkbtn sample-link")+'</div></section>'+recent+releasesSection()+
+      action("sample","Try the sample chapter","book","linkbtn sample-link")+'</div></section><aside id="nextStatus" class="next-card" hidden></aside>'+recent+releasesSection()+
       '<footer class="home-actions">'+action("replayTour","Quick guide","book","linkbtn")+
       (browser?action("testWebChapter","Open Korean test chapter","scan","linkbtn"):"")+
       action("terms","Terms of use","","linkbtn")+action("privacy","Privacy policy","","linkbtn")+'</footer>';
     FerryWelcome.home(main,{prefs,ic,optionPref});
     if(link)$("#link").value=link;
     if(focused)$("#link").focus({preventScroll:true});
-    drawReleases();if(!releaseTried)refreshReleases();
+    showNext();drawReleases();if(!releaseTried)refreshReleases();
   }
   function shelfMatch(record) {
     if (filter === "saved") return record.bookmark;
@@ -396,18 +420,19 @@
   }
   function shelf() {
     const tabs = [["all","Recent"],["reading","In progress"],["saved","Bookmarks"],["offline","Offline"]];
-    main.innerHTML = '<section class="single"><h1>Your shelf</h1><div class="inputwrap">' + ic("search") +
+    main.innerHTML = '<section class="single"><div class="spread"><h1>Your shelf</h1>'+
+      (cloudReady()?action("cloudShelf","Cloud chapters","archive"):"")+'</div><div class="inputwrap">' + ic("search") +
       '<input type="search" id="search" aria-label="Search your shelf" placeholder="Search titles or websites" value="' +
       esc(query) + '"></div><div class="tabs shelf-tabs" aria-label="Shelf filter">' + tabs.map(([v,label]) =>
         '<button data-do="filter" data-val="' + v + '" aria-pressed="' + (v === filter) + '">' + label + '</button>'
-      ).join("") + '</div><div id="shelfrows"></div></section>';
-    shelfRows();
+      ).join("") + '</div><aside id="nextStatus" class="next-card" hidden></aside><div id="shelfrows"></div></section>';
+    shelfRows();showNext();
   }
   function pref(title, desc, ctrl) {
     return '<div class="pref"><div class="pref-info"><strong>' + title + '</strong><p>' + desc + '</p></div>' + ctrl + '</div>';
   }
   function picker(p, options) {
-    const selected=p==="engine"?selectedEngine():prefs[p];
+    const selected=p==="engine"?(cloudFirst()?"auto":selectedEngine()):prefs[p];
     return '<div class="tabs">' + options.map(([k, v]) => '<button data-do="pref" data-pref="' + p + '" data-val="' + k + '" aria-pressed="' +
     (String(selected) === String(k)) + '">' + v + '</button>').join("") + '</div>';
   }
@@ -491,11 +516,10 @@
       pref("Text size","Applies to the reading text.",picker("size",[[17,"Small"],[20,"Medium"],[24,"Large"]]))+
       '</div></details>'+group("translationPreferences","globe","Translation")+
       pref("Preferred language","Used when opening a chapter.",optionPref("target",Object.entries(FerryTargets).map(([k,v])=>[k,v.native])))+
+      cloudFirstControls()+
       pref("Translation engine",FerryAccount.profile()?"Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.":"Offline translation is free and needs no account. Download the language packs once while online.",engineControls())+
-      (FerryAccount.profile()&&contextReady()?pref("AI assistance for on-device translation","Use online AI when available. If it is unavailable, translation continues on this device. This option uses your AI chapter allowance.",
-        action(prefs.contextAI?"contextOff":"contextOn",prefs.contextAI?"Turn off":"Enable AI assistance"))+
-      pref("Cloud image recognition","Use Cloud AI to recheck panels that the local scan could not read.",
-        action(prefs.cloudVision?"cloudVisionOff":"cloudVisionOn",prefs.cloudVision?"Turn off":"Enable image recognition")):"")+
+      (canUseCloud()?pref("Cloud image recognition","Use Cloud AI to recheck panels that the local scan could not read.",
+        action(visionEnabled()?"cloudVisionOff":"cloudVisionOn",visionEnabled()?"Turn off":"Enable image recognition")):"")+
       (prefs.engine==="portable"?pref("Offline translation quality","Choose the best available offline result or a faster response.",picker("quality",[["best","Best"],["quick","Quick"]])):"")+
       pref("Page content","Main content skips menus and sidebars when the website marks its main text.",optionPref("scope",[["auto","Automatic"],["all","Whole page"],["story","Main content"]]))+
       pref("Recognition detail","Detailed uses larger lettering models for the identified script. Its first scan may take longer.",picker("ocrDetail",[["standard","Standard"],["detailed","Detailed"]]))+
@@ -549,6 +573,13 @@
   function optionPref(key,values){
     return '<select aria-label="'+esc({artLanguage:"Artwork language",scope:"Page content",target:"Preferred reading language"}[key]||key)+'" data-setting="'+key+'">'+values.map(([code,name])=>'<option value="'+esc(code)+'" '+(prefs[key]===code?"selected":"")+'>'+esc(name)+'</option>').join("")+'</select>';
   }
+  function cloudFirstControls(){
+    if(!canUseCloud())return "";
+    const active=cloudFirst();
+    return pref(active?"Cloud first is on":"Cloud first",
+      "Share titles, text, notes and nearby dialogue with Cloud AI for this and future chapters on this device. Operators can read requests. Uses your AI chapter allowance. If offline or out of allowance, translation continues on this device.",
+      active?action("contextOff","Use on-device instead","check"):action("contextOn","Enable Cloud first","globe","btn primary"));
+  }
   function engineControls(){
     const engines=[["device","On-device"],["portable","Offline language packs"],["horde","AI translation"]];
     if(contextReady())engines.push(["ai","Cloud AI"]);
@@ -556,7 +587,7 @@
     if(!FerryAccount.profile())return tabs+'<p class="small muted">AI can improve dialogue using story context. Sign in and connect to the internet to use it.</p>';
     if(selectedEngine()==="ai")return tabs+'<p class="small muted">The cloud service receives recognized text and nearby dialogue. If the daily allowance runs out, you can retry the remaining passages later.</p>';
     const sharing='<p class="small muted">Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.</p>';
-    if(selectedEngine()!=="horde")return tabs+(screen==="choose"&&FerryAccount.profile()?sharing:"");
+    if(selectedEngine()!=="horde")return tabs+(screen==="choose"&&!canUseCloud()?sharing:"");
     const help={
       standard:"Uses the preferred available translator with chapter context.",
       fast:"Sends one request to the first available compatible model. Queue times vary.",
@@ -575,7 +606,7 @@
   function chooseView(keepOptions=false){
     const counts=page.items.reduce((n,x)=>{x.type==="image"?n.images++:n.text++;n.lines+=x.regions?.length||0;return n;},{images:0,text:0,lines:0});
     const progressive=live&&page===live.flow.doc;const readable=counts.text||counts.lines||progressive&&counts.images;
-    const notes=counts.images&&["ai","horde"].includes(selectedEngine())?
+    const notes=cloudFirst()||["ai","horde"].includes(selectedEngine())?
       '<label class="field" for="translationNotes">Chapter context (optional)</label>'+
       '<textarea id="translationNotes" rows="2" maxlength="320" aria-describedby="translationNotesHelp">'+esc(chapterNotes(page))+'</textarea>'+
       '<p class="small muted" id="translationNotesHelp">Add names, relationships or the narrator’s perspective. The selected AI receives these notes for this chapter.</p>':"";
@@ -583,7 +614,8 @@
     const artLanguage=progressive&&counts.images?'<label class="field" for="chapterArtworkLanguage">Artwork language</label><select id="chapterArtworkLanguage"><option value="">Detect automatically</option>'+
       Object.keys(languageNames).filter(c=>c!=="und").map(c=>'<option value="'+c+'" '+(live.flow.header().scanOptions.artLanguage===c?"selected":"")+'>'+esc(lang(c))+'</option>').join("")+'</select>':"";
     const details='<details class="scan-details"><summary>Page details & source language</summary><div class="chips">'+chips(page)+'</div>'+(page.artLanguages?.length?'<p class="small">Artwork: '+esc(page.artLanguages.map(lang).join(", "))+'</p>':"")+(page.id===sample.id?"":'<label class="field" for="sourceLanguage">Source language override</label><select id="sourceLanguage"><option value="">Detect each text block</option>'+Object.keys(languageNames).filter(c=>c!=="und").map(c=>'<option value="'+c+'" '+(sourceOverride===c?"selected":"")+'>'+esc(lang(c))+'</option>').join("")+'</select>')+artLanguage+(progressive?'<button id="liveReview" class="linkbtn" data-do="reviewPage" '+(counts.lines?"":"hidden")+'>Review detected dialogue</button>':counts.lines&&page.id!==sample.id?action("reviewPage","Review detected dialogue","","linkbtn"):"")+warnings(page)+'</details>' ;
-    main.innerHTML='<section class="single setup">'+back("home","Reader")+'<div class="paper scan"><div class="eyebrow">'+ic("scan")+' Page opened</div><h2>'+esc(page.title)+'</h2>'+info+(progressive&&counts.images?'<small id="scanningCount">Recognizing artwork while you choose</small>':"")+details+'</div>'+(readable?'<div class="paper destination"><h2>Read this in…</h2><label class="field" for="targetLanguage">Translation language</label><select id="targetLanguage">'+targetOptions(prefs.target)+'</select><div class="quick-langs" aria-label="Choose and translate immediately"><button data-do="target" data-val="en">English</button><button data-do="target" data-val="ru">Русский</button><button data-do="target" data-val="ro">Română</button></div>'+(page.id===sample.id?"":'<details class="scan-details" '+(keepOptions?"open":"")+'><summary>Translation options</summary><p class="field">Engine</p>'+engineControls()+notes+(prefs.engine==="portable"?'<p class="small muted">The larger portable models use more storage and are prepared automatically.</p>':"")+'</details>')+action("translateNow","Translate to "+lang(prefs.target),"arrow","btn primary full")+'</div>':action("artwork","View original artwork","image"))+msg(notice)+'</section>';
+    main.innerHTML='<section class="single setup">'+back("home","Reader")+'<div class="paper scan"><div class="eyebrow">'+ic("scan")+' Page opened</div><h2>'+esc(page.title)+'</h2>'+info+(progressive&&counts.images?'<small id="scanningCount">Recognizing artwork while you choose</small>':"")+details+'</div>'+(readable?'<div class="paper destination"><h2>Read this in…</h2>'+(page.id===sample.id?"":cloudFirstControls())+'<label class="field" for="targetLanguage">Translation language</label><select id="targetLanguage">'+targetOptions(prefs.target)+'</select><div class="quick-langs" aria-label="Choose and translate immediately"><button data-do="target" data-val="en">English</button><button data-do="target" data-val="ru">Русский</button><button data-do="target" data-val="ro">Română</button></div>'+(page.id===sample.id?"":'<details class="scan-details" '+(keepOptions?"open":"")+'><summary>Translation options</summary><p class="field">Engine</p>'+engineControls()+notes+(prefs.engine==="portable"?'<p class="small muted">The larger portable models use more storage and are prepared automatically.</p>':"")+'</details>')+action("translateNow","Translate to "+lang(prefs.target),"arrow","btn primary full")+'</div>':action("artwork","View original artwork","image"))+msg(notice)+'</section>';
+    if(progressive&&page.id!==sample.id&&cloudReady())main.querySelector('.destination')?.insertAdjacentHTML('beforeend',action('cloudRestore','Restore cloud translation','download','btn full'));
   }
 
   function loadingView() {
@@ -677,7 +709,7 @@
         (captured.comic||captured.items.length===1)&&captured.items.some(it=>it.type==="image"&&!it.promotion))
       return repairChapter(target,sourceOverride);
     const prepared=captured.id===sample.id&&sample["title_"+target];
-    const before=epoch;
+    const before=epoch,backupOwner=cloudOwner();
     const permit=prepared?{}:await membership.permit(captured,options);
     if(!permit||epoch!==before||captured!==page)return;
     change("loading");
@@ -701,7 +733,9 @@
       const rec = {
         key, doc : d, time : Date.now(), progress : prior?.progress || 0, bookmark : prior?.bookmark || false, offline : d.id === sample.id || !!(prior?.offline&&prior.doc.id===d.id), blobs : prior?.doc.id===d.id?prior.blobs||{}:{}
       };
+      if(backupOwner&&d.id!==sample.id)FerryChapters.mark(rec,backupOwner,prior);
       await storeRecord(rec).catch (() => toast("Device storage is unavailable."));
+      syncChapter(rec);
       if (stamp === epoch) {
         if(draft?.page?.url===captured.url)await draftWrite(null);
         if(stamp===epoch)openRecord(rec);
@@ -787,8 +821,14 @@
         lines.map(({region,index})=>bubble(region,i,index)).join(""):"")+'</div>';
       return trim?'<div class="art-crop" style="aspect-ratio:'+Number(item.width)+' / '+(item.height*(1-item.promotionTop)).toFixed(2)+'">'+art+'</div>':art;
     };
+    const notes=mode==="original"?[]:lines.filter(({region})=>region.unplaced);
+    const script=notes.length?'<figcaption><details class="panel-script"><summary>Text on this page</summary>'+
+      notes.map(({region:r,index})=>'<button class="find-hit" data-do="line" data-item="'+i+'" data-line="'+index+'">'+
+        '<span dir="auto" lang="'+esc(r.lang)+'">'+esc(r.text)+'</span>'+
+        (r.translated&&r.translated!==r.text?'<span dir="auto" lang="'+esc(current.doc.target)+'">'+esc(r.translated)+'</span>':"")+
+        '</button>').join("")+'</details></figcaption>':"";
     return '<figure>'+(mode==="compare"?'<div class="compare"><div><div class="eyebrow">Original</div>'+panel(false)+
-      '</div><div><div class="eyebrow">'+esc(lang(current.doc.target))+'</div>'+panel(true)+'</div></div>':panel(mode!=="original"))+'</figure>';
+      '</div><div><div class="eyebrow">'+esc(lang(current.doc.target))+'</div>'+panel(true)+'</div></div>':panel(mode!=="original"))+script+'</figure>';
   }
 
   function isContinuous(d,mode){
@@ -862,6 +902,7 @@
     const continuous=isContinuous(d,mode);renderedMode=mode;
     const illustrated=d.items.some(it=>it.type==="image");
     const extraActions=(d.next?action("prepareNext","Prepare next","arrow"):"")+
+      (cloudReady()&&d.id!==sample.id&&!d.originalOnly?action("cloudSave","Save translation to cloud","archive"):"")+
       (d.layoutVersion&&FerryLayout.available&&!d.originalOnly?action("websiteLayout","Website layout","globe"):"")+
       (browser&&!d.local&&d.id!==sample.id?action("originalSite","Publisher site","globe"):"")+
       followButton(d);
@@ -882,7 +923,7 @@
       '<div class="chapter-tools">'+action("findChapter","Find","search")+
       (illustrated?action("jumpPanels","Panels","panels"):"")+
       (illustrated&&!d.originalOnly?action("chapterDialogue","Dialogue","dialogue"):"")+extraTools+
-      '</div></div>'+(live?.rec&&current===live.rec?liveInfo():d.aiIssue||d.visionIssue?'<aside class="live-info"><div><strong>'+(!d.visionIssue&&!needsReview(d)?"Completed with on-device fallback":"Cloud AI needs review")+'</strong><small>'+esc(FerryUI.engine(d.visionIssue||d.aiIssue))+'</small></div>'+action("language","Translation choices","swap")+'</aside>':"")+'<div id="chapterNotes">'+warnings(d)+legacyArtNote(d)+'</div>'+
+      '</div></div><aside id="nextStatus" class="next-card" hidden></aside>'+(live?.rec&&current===live.rec?liveInfo():d.aiIssue||d.visionIssue?'<aside class="live-info"><div><strong>'+(!d.visionIssue&&!needsReview(d)?"Completed with on-device fallback":"Cloud AI needs review")+'</strong><small>'+esc(FerryUI.engine(d.visionIssue||d.aiIssue))+'</small></div>'+action("language","Translation choices","swap")+'</aside>':"")+'<div id="chapterNotes">'+warnings(d)+legacyArtNote(d)+'</div>'+
       '<div class="reading-content'+(continuous?' continuous':'')+'">'+d.items.map((it,i)=>readerPiece(it,i,mode,continuous)).join("")+'</div>' +
     '<div id="nextProgress" class="next-card" hidden></div><div class="spread footline"><span class="small muted">End of this page</span>' + (d.next ? action("prepareNext","Prepare next chapter","download")+action("next", "Read next page", "arrow") : action("shelf", "Your shelf", "shelf")) +
     '</div></section>';
@@ -913,9 +954,10 @@
     const before=epoch,permit=await membership.permit(doc,options);
     if(!permit||current!==rec||before!==epoch)return;
     const items=doc.items.map(it=>it.type==="text"?{type:"text",lang:it.lang,level:it.level,text:it.text,ref:it.ref}:
-      {type:"image",src:it.originalURL,localImage:it.localImage,artLang:it.hint,alt:it.alt,width:it.width,height:it.height,layout:it.layout,ref:it.ref});
+      {type:"image",src:it.originalURL,localImage:it.localImage,artLang:it.hint,alt:it.alt,width:it.width,height:it.height,layout:it.layout,ref:it.ref,transcript:it.transcript});
     const snapshot={url:doc.url,title:doc.title,publisherTitle:doc.publisherTitle,lang:doc.lang,items,comic:doc.comic,local:doc.local,catalog:doc.catalog,next:doc.next,layoutVersion:doc.layoutVersion};
     const cached=rec.blobs||{};
+    cancelPreload();
     const stamp=change("loading");job={title:"Updating lettering",phase:"Checking the original dialogue…",host:doc.local?"Local artwork":slimUrl(doc.url)};loadingView();
     const ctx=await createLive(snapshot,opts,null,false,cached);
     if(!ctx||stamp!==epoch)return;
@@ -925,8 +967,9 @@
     if(use===doc.target)ctx.flow.restoreEdits(doc);
     await edition(ctx,use,false,{options,permit});
   }
-  function openRecord(rec) {
-    if(live?.rec!==rec&&!live?.flow.status().complete&&live){live.flow.pause();remember(live);}
+  function openRecord(rec,fromQueue=false) {
+    if(!fromQueue)cancelPreload();
+    if(!fromQueue&&live?.rec!==rec&&!live?.flow.status().complete&&live){live.flow.pause();remember(live);}
     change("read");
     current=rec;
     // Older copies of the sample included the balloon borders in the text boxes.
@@ -1155,11 +1198,15 @@
       item.aiIssue=item.regions.find(r=>r.aiIssue)?.aiIssue||"";
       if(section===i&&source?.incomplete&&!item.regions.some(r=>r.incomplete))item.ocrReview=false;
     }
+    const cloud=rec.cloud;
+    if(cloud?.owner&&cloud.owner===cloudOwner())FerryChapters.mark(rec,cloud.owner);
     if(!await put(rec).catch(()=>false)){
+      rec.cloud=cloud;
       for(const [section,prior] of previous)Object.assign(rec.doc.items[section],prior);
       throw Error("Dialogue could not be saved to this device.");
     }
     if(live?.rec===rec)for(const section of previous.keys())live.flow.saveItem(section);
+    syncChapter(rec);
   }
   function editLine(i,j){
     const r=current?.doc.items[i]?.regions?.[j];if(!r)return;
@@ -1242,11 +1289,9 @@
       const phrases=FerryReaderTools.phrases();if(phrases.length)options.savedPhrases=phrases;
     }
     if(options.engine==="horde"&&prefs.hordeMode!=="standard")options.hordeMode=prefs.hordeMode;
-    if(FerryAccount.profile()&&contextReady()&&FerryCloudAI.available()){
-      if(options.engine==="device"&&prefs.contextAI)options.contextAI=true;
-      if((["team","all"].includes(options.hordeMode)||!["portable","horde"].includes(options.engine))&&prefs.cloudVision===true)options.cloudVision=true;
-    }
-    if(notes?.trim()&&["ai","horde"].includes(options.engine))options.translationNotes=notes.trim().slice(0,320);
+    if(cloudFirst())options.contextAI=true;
+    if((["team","all"].includes(options.hordeMode)||!["portable","horde"].includes(options.engine))&&visionEnabled())options.cloudVision=true;
+    if(notes?.trim()&&(options.contextAI||["ai","horde"].includes(options.engine)))options.translationNotes=notes.trim().slice(0,320);
     return options;
   }
   function allowEngine(engine,background=false){
@@ -1255,13 +1300,25 @@
       if(!background)authDialog("signIn");
       return false;
     }
-    if(engine==="ai"&&!FerryCloudAI.available()){
+    if(engine==="ai"&&!canUseCloud()){
       if(!background)toast("Verify your email to use Cloud AI.");
       return false;
     }
     return true;
   }
-  let live=null,liveRequest=0,backgroundLink=null,queuedNext=null,upNext=null,libraryContext=null;
+  function chooseEngine(engine,automatic=false){
+    prefs.engine=engine;prefs.contextAI=automatic;
+    if(automatic)prefs.contextOwner=localReader();
+    else delete prefs.contextOwner;
+    if(!automatic&&(engine==="device"||engine==="portable")){
+      // Selecting an offline engine also stops separately enabled panel uploads.
+      prefs.cloudVision=false;delete prefs.visionOwner;
+    }
+    savePrefs(false);
+    if(screen==="choose")chooseView(!automatic||!!main.querySelector(".destination details[open]"));
+    else{settings();$("#translationPreferences").open=true;}
+  }
+  let live=null,liveRequest=0,backgroundLink=null,preparation=null,libraryContext=null;
   FerryAccess.subscribe(()=>{
     if(FerryAccess.plan()?.blocked&&live?.flow.status().running&&!FerryAccess.offline(live.flow.header().options))live.flow.pause();
   });
@@ -1270,8 +1327,12 @@
   function stopLive(){
     liveRequest++;
     const ctx=live;if(!ctx)return;
+    const visible=viewing(ctx);
+    if(visible)$("#liveInfo")?.remove();
     if(!ctx.flow.status().complete){remember(ctx);ctx.flow.flush();}
     ctx.flow.dispose();live=null;
+    const notes=visible&&$("#chapterNotes");
+    if(notes&&!ctx.rec.inFlight)notes.innerHTML=warnings(ctx.rec.doc)+legacyArtNote(ctx.rec.doc);
   }
   function hidePromotion(item,mode){return item.promotion&&mode==="translated"&&prefs.hidePromotions==="on";}
   function partContent(item,i,mode,retained){
@@ -1293,6 +1354,8 @@
     const retained=old?.complete&&old.naturalWidth&&renderedMode!=="compare"?old:null;
     const hold=document.createElement("template");hold.innerHTML=partContent(item,i,renderedMode,retained);
     const incoming=hold.content.querySelector(".art>img");
+    const details=hold.content.querySelector(".panel-script");
+    if(details&&el.querySelector(".panel-script[open]"))details.open=true;
     if(retained&&incoming)incoming.replaceWith(retained);
     el.replaceChildren(hold.content);el.hidden=!!hidePromotion(item,renderedMode);attachLocal(el);
     if(above){const diff=el.getBoundingClientRect().height-before.height;if(diff)scrollBy(0,diff);}
@@ -1322,8 +1385,10 @@
         const meter=el.querySelector("progress");meter.max=Math.max(1,s.total);meter.value=processed;
         const scanning=s.scanned<s.panels?s.scanned+" of "+s.panels+" panels checked":"";
         const detail=[...new Set([s.scanIssue||s.issue,s.visionIssue||s.aiIssue].filter(Boolean))].join(" ");
-        const phase=el.querySelector("small");phase.textContent=FerryUI.engine(s.complete?detail:
-          s.running&&!s.error?s.phase||scanning||s.scanIssue||s.visionIssue||s.aiIssue:"");
+        const activity=[s.phase,scanning&&!s.phase?.startsWith("Scanning section")?scanning:""].filter(Boolean).join(" · ");
+        const phase=el.querySelector("small"),message=FerryUI.engine(s.complete?detail:
+          s.running&&!s.error?activity||s.scanIssue||s.visionIssue||s.aiIssue:"");
+        if(phase.textContent!==message)phase.textContent=message;
       }
       const name=main.querySelector(".reader h1");if(name&&prefs.mode!=="original"){const title=ctx.flow.doc.translatedTitle||ctx.flow.doc.title;if(name.textContent!==title)name.textContent=title;}
       const provider=$("#translationProvider"),engine=FerryUI.engine(ctx.flow.doc.engine);
@@ -1336,19 +1401,43 @@
       '<button class="btn" data-do="livePause">Pause</button><button class="btn" data-do="reviewIssues" hidden>Review sections</button>'+
       '<progress aria-label="Sections processed" value="0" max="1"></progress></aside>';
   }
+  // Keep the scanner's original blobs for prepared chapters without another
+  // download. A large chapter can still be saved as text + panel coordinates.
+  function collectArtwork(ctx,i,blob){
+    if(!ctx.art||!blob?.size)return;
+    const item=ctx.flow.doc.items[i];
+    if(!remoteArtwork(item)||ctx.art[item.src])return;
+    ctx.bytes+=blob.size;
+    if(ctx.bytes>96*1048576){ctx.art=null;return;}
+    ctx.art[item.src]=blob;
+  }
+  async function savePrepared(ctx){
+    const rec=ctx.rec;
+    const complete=ctx.art&&rec.doc.items.every(it=>it.type!=="image"||!remoteArtwork(it)||ctx.art[it.src]);
+    if(complete&&!rec.offline){
+      const copy={...rec,offline:true,blobs:ctx.art};
+      try{
+        if(await put(copy)){Object.assign(rec,copy);rememberRecord(rec);return;}
+      }catch{/* Retry the much smaller translation alone if artwork exceeds quota. */}
+    }
+    if(!await put(rec))throw Error("Device storage is unavailable.");
+    rememberRecord(rec);
+  }
   async function createLive(snapshot,scanOptions,saved,background=false,cached={}){
     stopLive();const request=liveRequest,stamp=epoch;
-    const ctx={rec:null,background,queuedSave:false,numbers:[],restored:null};
+    const ctx={rec:null,background,queuedSave:false,numbers:[],restored:null,
+      batch:background?preparation:null,art:background?{}:null,bytes:0};
     const events={item:i=>{
       if(live!==ctx)return;
       patchPiece(ctx,i);
       if(ctx.flow.doc.items[i].regions?.some(r=>r.seam))patchPiece(ctx,i+1);
     },status:()=>{if(live===ctx)liveStatus();},header:()=>remember(ctx),
       image:(item,signal)=>item.localImage?FerryImports.blob(item.localImage):panelBlob(item.src,signal),
+      blob:(i,blob)=>collectArtwork(ctx,i,blob),
       packs:pairs=>live===ctx?approvePacks(pairs):Promise.resolve(false),
       finished:async()=>{
         if(live!==ctx||!ctx.rec)return;const f=ctx.flow,d=f.doc;
-        if(live!==ctx)return;ctx.rec.inFlight=false;
+        ctx.committing=true;ctx.rec.inFlight=false;
         const prior=records.find(r=>r.key===ctx.rec.key);
         if(prior?.doc.id===d.id){
           let sameArtwork=true;
@@ -1362,40 +1451,50 @@
           });
           if(prior.offline&&sameArtwork){ctx.rec.offline=true;ctx.rec.blobs=prior.blobs||{};}
         }
-        await storeRecord(ctx.rec);
+        if(ctx.backupOwner)FerryChapters.mark(ctx.rec,ctx.backupOwner,prior);
+        try{
+          if(ctx.batch)await savePrepared(ctx);
+          else if(!await storeRecord(ctx.rec))toast("Device storage is unavailable.");
+          ctx.art=null;
+        }catch(e){ctx.rec.inFlight=true;ctx.committing=false;throw e;}
+        syncChapter(ctx.rec);
+        if(screen==="shelf")shelfRows();
         if(live===ctx)notify("notifyReady",needsReview(d)?"Translation needs review":"Translation ready",d.translatedTitle||d.title);
         if(live!==ctx)return;await draftWrite(null);await f.forget();if(live!==ctx)return;
         const warningsBox=$("#chapterNotes");if(viewing(ctx)&&warningsBox)warningsBox.innerHTML=warnings(d);
         if(ctx.queuedSave&&viewing(ctx))offline();
-        if(ctx.background)upNext=ctx.rec;
-        liveStatus();if(!ctx.background&&viewing(ctx)){
-          const next=queuedNext||(prefs.autoNext==="on"?d.next:"");queuedNext=null;
-          if(next)prepareNext(next);
-        }
+        ctx.committing=false;
+        const batch=ctx.batch;ctx.batch=null;
+        if(batch&&batch===preparation)completeNext(batch,ctx.rec);
+        else if(preparation)startNext(preparation);
+        else if(!ctx.background&&viewing(ctx)&&prefs.autoNext==="on"&&d.next)prepareNext(d.next,true);
+        liveStatus();
       }};
     const originals=Object.keys(cached).length?cached:(saved&&records.find(r=>r.doc.url===snapshot.url&&r.doc.target===saved.target)?.blobs)||{};
     ctx.flow=await FerryFlow.create(snapshot,scanOptions,events,saved,originals);
     if(saved)ctx.restored=(await FerryData.read("session",[ctx.flow.token+"/position"]))[0]||saved;
-    if(request!==liveRequest||stamp!==epoch)return null;
+    if(request!==liveRequest||(background?ctx.batch!==preparation:stamp!==epoch))return null;
     let n=0;ctx.flow.doc.items.forEach((it,i)=>ctx.numbers[i]=it.type==="image"?++n:0);live=ctx;return ctx;
   }
   async function edition(ctx,target,background=false,approved=null){
     if(live!==ctx||!FerryTargets[target])return;
     const f=ctx.flow,doc=f.doc,stamp=epoch;
-    const opts=approved?.options||translationOptions(chapterNotes(doc));
+    ctx.backupOwner=ctx.batch?ctx.batch.backupOwner:cloudOwner();
+    const opts=approved?.options||ctx.batch?.options||translationOptions(chapterNotes(doc));
     if(!allowEngine(opts.engine,background))return;
-    prefs.target=target;savePrefs(!background);notice="";
+    if(!background){prefs.target=target;savePrefs();notice="";}
     try{
       const permit=approved?.permit||await membership.permit(doc,opts,background);
-      if(!permit){if(background)showNext();return;}
-      if(live!==ctx||stamp!==epoch)return;
+      if(!permit){if(background)failNext(ctx.batch,"Check your reading plan before resuming.");return;}
+      if(live!==ctx||(!background&&stamp!==epoch)||(background&&ctx.batch!==preparation))return;
       const prior=records.find(r=>r.key===target+"|"+doc.url);
       const resume=ctx.restored||readingSync.get(safeCatalogChapter(doc.catalog));doc.recipe=JSON.stringify([opts,doc.sourceRevision||""]);doc.target=target;doc.originalOnly=false;
       ctx.rec={key:target+"|"+doc.url,doc,time:Date.now(),progress:resume?.progress??prior?.progress??0,anchor:resume?resume.anchor:prior?.anchor,bookmark:resume?.bookmark??prior?.bookmark??false,offline:!!doc.local||ctx.flow.offline,blobs:ctx.flow.initialBlobs,inFlight:true};
       ctx.background=background;
       if(!background)showLive(ctx);else showNext();
-      f.select(target,sourceOverride,{...opts,...permit});await remember(ctx);liveStatus();
-    }catch(e){if(live===ctx){notice=FerryUI.engine(e.message);if(background){showNext();toast(notice);}else if(screen==="choose")chooseView(true);else toast(notice);}}
+      if(background)ctx.rec.preparedFrom=ctx.batch.url;
+      f.select(target,background?ctx.batch.override:sourceOverride,{...opts,...permit});await remember(ctx);liveStatus();
+    }catch(e){if(live===ctx){notice=FerryUI.engine(e.message);if(background)failNext(ctx.batch,notice);else if(screen==="choose")chooseView(true);else toast(notice);}}
   }
   async function showWebsiteLayout(){
     if(!current)return;
@@ -1422,19 +1521,44 @@
       requestAnimationFrame(()=>{if(viewing(ctx))showWebsiteLayout();});
   }
   function showNext(){
-    const el=$("#nextProgress");if(!el)return;const preparing=live?.background&&live.rec&&current!==live.rec;
-    if(!backgroundLink&&!queuedNext&&!preparing&&!upNext){el.hidden=true;return;}
-    el.hidden=false;
-    if(preparing||upNext){
-      const s=preparing?live.flow.status():null;
-      const progress=s&&!s.complete?s.phase||(s.ready+s.failed+s.partial)+" of "+s.total+" sections processed":"Ready to read";
-      el.innerHTML='<div><strong>'+esc(upNext?.doc.title||live.flow.doc.title)+'</strong><small>'+esc(FerryUI.engine(progress))+'</small></div>'+action("openPrepared","Open chapter","arrow");
+    if(!["read","home","shelf"].includes(screen))return;
+    const q=preparation,active=q&&live?.background&&live.batch===q&&live.rec?.inFlight;
+    const next=q&&preparedRecord(current?.doc.next,q.target);
+    const s=active?live.flow.status():null;
+    let status;
+    if(q){
+      if(q.issue||s?.error)status=q.issue||s.error;
+      else if(!q.remaining)status=q.ended||"Ready to read";
+      else if(s)status=s.running?s.phase||(s.ready+s.failed+s.partial)+" of "+s.total+" sections processed":"Paused";
+      else status=backgroundLink?"Opening the next chapter in the background…":"Next chapter queued after this one.";
     }
-    else el.textContent=queuedNext?"Next chapter queued after this one.":"Opening the next chapter in the background…";
+    for(const el of main.querySelectorAll(".next-card")){
+      el.hidden=!q;
+      if(!q)continue;
+      const title=next?.doc.title||(active?live.rec.doc.title:q.last?.doc.title)||"";
+      const parts=[FerryUI.text(status),FerryUI.text("Saved to shelf")+": "+q.done+" / "+(q.done+q.remaining)];
+      if(q.last)parts.push(FerryUI.text(needsReview(q.last.doc)?"Review needed":q.last.offline?"Available offline":"Artwork requires internet"));
+      if(!FerryAccess.offline(q.options)&&q.remaining)parts.push(FerryUI.text("Only online AI counts toward the daily limit."));
+      const controls=(next||active?action("openPrepared","Open chapter","arrow"):"")+
+        (q.issue?action("retryNext","Retry translation","refresh"):"")+
+        (q.url&&!q.ended&&!q.issue&&q.done+q.remaining<5?action("queueMore","Prepare one more"):"")+
+        (q.remaining?action("stopNext","Cancel"):action("stopNext","Close"));
+      // Reusing the buttons keeps keyboard focus and avoids lost taps as OCR progresses.
+      if(el.dataset.controls!==controls){
+        el.innerHTML='<div><strong dir="auto"></strong><small role="status"></small></div>'+controls;
+        el.dataset.controls=controls;
+      }
+      const name=el.querySelector("strong"),detail=el.querySelector("small"),message=parts.join(" · ");
+      if(name.textContent!==title)name.textContent=title;
+      if(detail.textContent!==message)detail.textContent=message;
+    }
   }
   function cancelPreload(){
-    if(backgroundLink)FerryDevice.stopPreload(backgroundLink.token);
-    backgroundLink=null;queuedNext=null;upNext=null;
+    const link=backgroundLink;
+    preparation=null;backgroundLink=null;
+    if(link){clearTimeout(link.timer);FerryDevice.stopPreload(link.token);}
+    if(live?.background)stopLive();
+    showNext();
   }
   function setChapter(snapshot,info){
     if(!info||!snapshot)return;
@@ -1445,22 +1569,88 @@
     const c=current?.doc.catalog;
     return c?FerryLibrary.context(c.titleId,url):null;
   }
-  function prepareNext(url){
-    if(!url||backgroundLink)return;
-    if(!allowEngine(selectedEngine(),true))return;
-    if(live?.rec===current&&!live.flow.status().complete){queuedNext=url;showNext();return;}
-    upNext=null;const token="next-"+Date.now();backgroundLink={url,token,target:current?.doc.target||prefs.target,context:nextContext(url)};showNext();
-    if(!FerryDevice.preload(url,token,prefs.adBlock!=="off")){backgroundLink=null;showNext();toast("Background chapter opening is unavailable.");}
+  const chapterKey=url=>url?.split("#")[0]||"";
+  function preparedRecord(url,target){
+    if(!url)return null;
+    const key=chapterKey(url);
+    return records.find(r=>!r.inFlight&&r.doc.target===target&&
+      (chapterKey(r.doc.url)===key||chapterKey(r.preparedFrom)===key));
+  }
+  function prepareNext(url,automatic=false){
+    if(!url||!current)return;
+    if(preparation?.remaining){
+      showNext();
+      if(!automatic)toast(preparation.issue||"Already in the preparation queue.");
+      return;
+    }
+    if(!allowEngine(selectedEngine(),automatic))return;
+    const doc=current.doc;
+    preparation={url,target:FerryTargets[doc.target]?doc.target:prefs.target,remaining:1,done:0,
+      seen:new Set([chapterKey(doc.url)]),titleId:doc.catalog?.titleId,profile:FerryAccount.profile(),backupOwner:cloudOwner(),
+      options:translationOptions(chapterNotes(doc)),override:doc.sourceOverride||"",
+      scan:{scope:prefs.scope,artLanguage:prefs.artLanguage,ocrDetail:prefs.ocrDetail}};
+    if(!automatic)toast("Chapter added to the queue.");
+    startNext(preparation);
+  }
+  function failNext(q,message){
+    if(!q||q!==preparation)return;
+    if(backgroundLink)clearTimeout(backgroundLink.timer);
+    backgroundLink=null;
+    q.issue=message||"The next chapter could not be prepared.";
+    showNext();toast(q.issue);
+  }
+  function completeNext(q,rec){
+    q.done++;q.remaining--;q.last=rec;
+    q.seen.add(chapterKey(q.url));q.seen.add(chapterKey(rec.doc.url));
+    q.url=rec.doc.next;
+    if(!q.url||q.seen.has(chapterKey(q.url))){
+      if(q.remaining)q.ended="No more chapters found.";
+      q.remaining=0;q.url="";
+    }
+    startNext(q);
+  }
+  function startNext(q){
+    showNext();
+    if(!q||q!==preparation||!q.remaining||q.issue||backgroundLink||live?.committing||
+      !["read","home","shelf"].includes(screen))return;
+    if(live?.rec?.inFlight){
+      if(live.rec!==current&&live.batch!==q)failNext(q,"Resume or dismiss the unfinished translation first.");
+      return;
+    }
+    if(q.profile!==FerryAccount.profile()||!allowEngine(q.options.engine,true)){
+      failNext(q,"Check your reading plan before resuming.");return;
+    }
+    const cached=preparedRecord(q.url,q.target);
+    if(cached){completeNext(q,cached);return;}
+    const link={q,token:"next-"+Date.now()+"-"+(++liveRequest)};
+    backgroundLink=link;showNext();
+    link.timer=setTimeout(()=>{
+      if(backgroundLink!==link)return;
+      FerryDevice.stopPreload(link.token);
+      failNext(q,"The publisher took too long to respond.");
+    },45000);
+    try{
+      if(!FerryDevice.preload(safeUrl(q.url),link.token,prefs.adBlock!=="off"))
+        failNext(q,"Background chapter opening is unavailable.");
+    }catch(error){failNext(q,error.message);}
   }
   async function receiveNext(data){
-    const next=backgroundLink;if(!next||data.token!==next.token)return;backgroundLink=null;
-    if(!data.snapshot){showNext();toast(data.error||"The next chapter could not be prepared.");return;}
-    const stamp=epoch,context=await next.context;
-    if(stamp!==epoch)return;
-    setChapter(data.snapshot,context);
-    const ctx=await createLive(data.snapshot,{scope:prefs.scope,artLanguage:prefs.artLanguage,ocrDetail:prefs.ocrDetail},null,true);
-    if(!ctx||stamp!==epoch)return;
-    sourceOverride="";await edition(ctx,next.target,true);
+    const link=backgroundLink;if(!link||data.token!==link.token||link.received)return;
+    link.received=true;clearTimeout(link.timer);
+    const {q}=link;
+    try{
+      if(!data.snapshot)return failNext(q,data.error);
+      const context=q.titleId?await FerryLibrary.context(q.titleId,q.url):null;
+      if(backgroundLink!==link)return;
+      if(q.seen.has(chapterKey(data.snapshot.url)))return failNext(q,"The publisher returned an earlier chapter.");
+      setChapter(data.snapshot,context);
+      const ctx=await createLive(data.snapshot,q.scan,null,true);
+      if(!ctx||backgroundLink!==link)return;
+      if(q.profile!==FerryAccount.profile()||!allowEngine(q.options.engine,true))
+        return failNext(q,"Check your reading plan before resuming.");
+      await edition(ctx,q.target,true);
+      if(backgroundLink===link){backgroundLink=null;startNext(q);}
+    }catch(error){failNext(q,error.message);}
   }
 
   async function scan(snapshot,stamp,options={scope:prefs.scope,artLanguage:prefs.artLanguage,ocrDetail:prefs.ocrDetail},saved=null){
@@ -1558,7 +1748,111 @@
       action("accountOut","Sign out")+'<span id="deleteControl"></span>';
     const status=u?FerryAccount.status():"No account is needed for offline translation. Sign in for AI translation and to sync your reading progress and followed series.";
     return pref(u?"Signed in":"Guest",esc(status),FerryAccount.configured?'<div class="actions">'+buttons+'</div>':"")+
+      (cloudReady()?pref("Cloud chapters","Keep new translations and corrections in your private cloud shelf for 90 days. Artwork stays on this device.",
+        '<div class="actions">'+(FerryChapters.enabled()?action("chapterSyncOff","Turn off"):action("chapterSyncOn","Enable chapter sync"))+
+        action("cloudShelf","Cloud chapters")+'</div>'):"")+
       action("privacy","Privacy policy","","linkbtn");
+  }
+  const backupNotice="This sends the title, original text, translations, corrections, page fingerprints and text positions to Cloudflare. No images or publisher links. Up to 50 editions or 5 MiB per account. Each copy expires 90 days after its last save.";
+  let cloudRows=[],cloudProfile=null;
+  const privateDialog=(title,body)=>dialog(title,'<div data-cloud>'+body+'</div>');
+  async function cloudShelf(){
+    const profile=FerryAccount.profile();
+    privateDialog("Cloud chapters",'<p role="status">Loading…</p>');
+    const loading=modal.querySelector("[data-cloud]");
+    try{
+      const chapters=await FerryChapters.list();
+      if(!loading.isConnected||profile!==FerryAccount.profile())return;
+      cloudRows=chapters;cloudProfile=profile;
+      const rows=chapters.map((r,i)=>'<li><div><strong dir="auto">'+esc(r.title)+'</strong><small>'+esc(lang(r.target))+' · '+
+        esc(new Date(r.updated).toLocaleDateString(FerryUI.language))+'</small></div><div class="actions">'+
+        '<button class="btn" data-do="cloudText" data-index="'+i+'">Read text</button>'+
+        '<button class="linkbtn" data-do="cloudDelete" data-index="'+i+'">Remove</button></div></li>');
+      privateDialog("Cloud chapters",'<p class="small muted">To restore lettering, reopen the same chapter or files, select the language and choose Restore cloud translation.</p>'+
+        (rows.length?'<ul class="tool-list">'+rows.join("")+'</ul>':'<p>No cloud chapters yet.</p>'));
+    }catch(e){if(loading.isConnected)loading.textContent=FerryUI.engine(e.message);}
+  }
+  async function restoreCloud(target,confirmed,button){
+    const ctx=live,doc=page,profile=FerryAccount.profile();
+    if(screen!=="choose"||!ctx||ctx.flow.doc!==doc||!Object.hasOwn(FerryTargets,target))return;
+    const key=target+"|"+doc.url,prior=records.find(rec=>rec.key===key);
+    if(prior&&!confirmed){
+      privateDialog("Restore cloud translation",'<p>Replace this device’s translation and edits with the cloud copy?</p>'+
+        '<div class="actions"><button class="btn primary" data-do="cloudRestoreConfirm" data-val="'+esc(target)+'">Restore</button>'+action("close","Cancel")+'</div>');
+      return;
+    }
+    const active=()=>live===ctx&&page===doc&&profile===FerryAccount.profile()&&screen==="choose"&&
+      button.isConnected&&!ctx.flow.status().target;
+    const label=button.innerHTML;
+    let result;
+    try{
+      if(doc.items.some(it=>it.ocr==="pending"))button.textContent="Checking original pages…";
+      while(active()&&doc.items.some(it=>it.ocr==="pending")){
+        if(!ctx.flow.status().running)return toast("Finish scanning before restoring the cloud copy.");
+        await pause(180);
+      }
+      if(!active())return;
+      button.textContent="Restoring…";
+      result=await FerryChapters.restore(doc,target);
+    }finally{
+      if(button.isConnected)button.innerHTML=label;
+    }
+    if(!active())return;
+    const same=prior?.offline&&doc.items.every((it,i)=>it.type!=="image"||it.digest&&it.digest===prior.doc.items[i]?.digest);
+    const rec={...result,key,time:Date.now(),progress:prior?.progress||0,anchor:prior?.anchor,
+      bookmark:!!prior?.bookmark,offline:!!(doc.local||same),blobs:same?prior.blobs:{}};
+    if(!await put(rec))throw Error("Device storage is unavailable.");
+    rememberRecord(rec);
+    if(live!==ctx||page!==doc||profile!==FerryAccount.profile()||screen!=="choose")return;
+    ctx.flow.dispose();live=null;
+    await draftWrite(null);await ctx.flow.forget();
+    if(screen!=="choose"||page!==doc||profile!==FerryAccount.profile())return;
+    closeModal();openRecord(rec);toast("Cloud translation restored.");
+  }
+  async function cloudAction(a,b){
+    if(!cloudReady())return;
+    const profile=FerryAccount.profile();
+    b.disabled=true;
+    try{
+      if(a==="chapterSyncOn"||a==="cloudSave"){
+        const auto=a==="chapterSyncOn";
+        if(!auto&&current?.inFlight)return toast("Finish translating before saving to the cloud.");
+        privateDialog(auto?"Enable chapter sync":"Save translation to cloud",'<p>'+backupNotice+'</p><p>'+
+          (auto?"Automatically save new translated and prepared chapters on this account from this device.":"Save only the current chapter.")+
+          '</p><div class="actions">'+action(auto?"chapterSyncConfirm":"cloudSaveConfirm",auto?"Enable chapter sync":"Save","","btn primary")+action("close","Cancel")+'</div>');
+        return;
+      }
+      if(a==="chapterSyncConfirm"||a==="chapterSyncOff"){
+        FerryChapters.configure(a==="chapterSyncConfirm");
+        closeModal();settings();retryChapters();return;
+      }
+      if(a==="cloudSaveConfirm"&&current){
+        const saved=await FerryChapters.upload(current,saveReceipt,true);
+        if(saved&&profile===FerryAccount.profile()){if(b.isConnected)closeModal();toast("Saved to cloud.");}
+        return;
+      }
+      if(a==="cloudShelf")return await cloudShelf();
+      if(a==="cloudRestore"||a==="cloudRestoreConfirm")return await restoreCloud(b.dataset.val||$("#targetLanguage")?.value,a==="cloudRestoreConfirm",b);
+      const row=cloudRows[Number(b.dataset.index)];
+      if(!row||profile!==cloudProfile)return;
+      if(a==="cloudText"){
+        const {doc}=await FerryChapters.get(row.id);
+        if(!b.isConnected||profile!==FerryAccount.profile())return;
+        const lines=doc.items.flatMap(it=>it.regions||[it]).map(r=>'<p class="bodycopy" dir="auto" lang="'+esc(doc.target)+'">'+esc(r.translated||r.text)+'</p>');
+        privateDialog("Cloud chapter",action("cloudShelf","Cloud chapters","back")+'<h3 dir="auto">'+esc(row.title)+'</h3>'+lines.join(""));
+      }
+      if(a==="cloudDelete")privateDialog("Remove cloud copy?",'<p dir="auto">'+esc(row.title)+'</p><p>Local copies will stay on your devices.</p>'+
+        '<div class="actions"><button class="btn primary" data-do="cloudDeleteConfirm" data-index="'+Number(b.dataset.index)+'">Remove</button>'+action("cloudShelf","Cancel")+'</div>');
+      if(a==="cloudDeleteConfirm"){
+        await FerryChapters.remove(row);
+        if(profile!==FerryAccount.profile())return;
+        for(const rec of records)if(rec.cloud?.id===row.id&&rec.cloud.revision===row.revision){
+          delete rec.cloud;await put(rec);
+        }
+        if(b.isConnected)await cloudShelf();
+      }
+    }catch(e){if(profile===FerryAccount.profile())toast(e.message);}
+    finally{if(b.isConnected)b.disabled=false;}
   }
   function presetDialog(){
     if(!FerryAccount.profile())return authDialog("signIn");
@@ -1639,6 +1933,7 @@
       return;
     }
     const a = b.dataset.do;
+    if(/^(?:chapterSync|cloud(?:Shelf|Text|Delete|Save|Restore))/.test(a))return cloudAction(a,b);
     if(a.startsWith("plan"))return membership.handle(a,b);
     if (["home", "settings", "library", "shelf"].includes(a)) {
       go(a);
@@ -1671,9 +1966,7 @@
     if(a==="followWebsite")return toggleFollow(b);
     if(a==="contextOff"||a==="contextOn"){
       if(a==="contextOn"&&(!contextReady()||!allowEngine("ai")))return;
-      prefs.contextAI=a==="contextOn";
-      if(prefs.contextAI)prefs.engine="device";
-      savePrefs(false);closeModal();settings();return;
+      chooseEngine("device",a==="contextOn");return;
     }
     if(a==="cloudVisionOn"){
       if(!FerryCloudAI.available()){
@@ -1687,7 +1980,10 @@
     }
     if(a==="cloudVisionOff"||a==="cloudVisionConfirm"){
       if(a==="cloudVisionConfirm"&&!allowEngine("ai"))return;
-      prefs.cloudVision=a==="cloudVisionConfirm";savePrefs(false);closeModal();settings();return;
+      prefs.cloudVision=a==="cloudVisionConfirm";
+      if(prefs.cloudVision)prefs.visionOwner=localReader();
+      else delete prefs.visionOwner;
+      savePrefs(false);closeModal();settings();$("#translationPreferences").open=true;return;
     }
     if (a === "importFiles")return importDialog();
     if (a === "artwork")return originalArtwork();
@@ -1695,11 +1991,15 @@
     if(a==="reviewPage")return reviewPage();
     if(a==="reviewIssues"&&current)return reviewIssues();
     if(a==="proofread")return proofread(Number(b.dataset.item),Number(b.dataset.line));
-    if(a==="livePause"&&live){
+    if(a==="livePause"&&live&&live.rec===current){
       const f=live.flow,s=f.status();
       if((s.complete||s.error||!s.running)&&!allowEngine(f.header().options.engine))return;
       if(s.complete&&!s.retryable)return reviewIssues();
-      if((s.complete||s.error||!s.running)&&(!await membership.permit(f.doc,f.header().options)||f!==live?.flow))return;
+      if(s.complete||s.error||!s.running){
+        const permit=await membership.permit(f.doc,f.header().options);
+        if(!permit||f!==live?.flow)return;
+        f.applyPermit(permit);
+      }
       if(s.complete){
         live.rec.inFlight=true;f.retryRemaining();
       }
@@ -1726,16 +2026,26 @@
         '<div class="find-results">'+(groups.join("")||'<p>Dialogue will appear as the artwork is recognized.</p>')+'</div>');
       return;
     }
-    if(a==="retryPiece"&&live){
+    if(a==="retryPiece"&&live&&live.rec===current){
       if(!allowEngine(live.flow.header().options.engine))return;
       const ctx=live;
-      if(!await membership.permit(ctx.flow.doc,ctx.flow.header().options)||live!==ctx)return;
+      const permit=await membership.permit(ctx.flow.doc,ctx.flow.header().options);
+      if(!permit||live!==ctx)return;
+      ctx.flow.applyPermit(permit);
       closeModal();
       if(live.rec)live.rec.inFlight=true;
       live.flow.retry(Number(b.dataset.item));await remember(live);return;
     }
     if(a==="prepareNext"){prepareNext(current?.doc.next);return;}
-    if(a==="openPrepared"){if(live?.background&&live.rec){live.background=false;upNext=null;showLive(live);}else if(upNext){const r=upNext;upNext=null;openRecord(r);}return;}
+    if(a==="queueMore"&&preparation){
+      const q=preparation;
+      if(q.url&&!q.issue&&q.done+q.remaining<5){q.remaining++;startNext(q);toast("Chapter added to the queue.");}
+      return;
+    }
+    if(a==="retryNext"&&preparation?.issue){
+      preparation.issue="";startNext(preparation);return;
+    }
+    if(a==="stopNext"){cancelPreload();return;}
     if(a==="findChapter")return findPanel();
     if(a==="fullscreen")return FerryFullscreen.active?FerryFullscreen.leave():FerryFullscreen.enter();
     if(a==="focusReveal")return FerryFullscreen.reveal();
@@ -1756,6 +2066,7 @@
     if (a === "target")return choose(b.dataset.val);
     if (a === "choose" || a === "language") {
       if (page) {
+        cancelPreload();
         notice = "";
         change("choose");
         chooseView();
@@ -1828,7 +2139,7 @@
     if(a==="accountDelete")return authDialog("remove");
     if(["accountVerify","accountCheck","accountOut","accountSync"].includes(a)){
       const invoke={accountVerify:FerryAccount.verifyMail,accountCheck:FerryAccount.check,accountOut:FerryAccount.signOut,accountSync:FerryAccount.sync};
-      b.disabled=true;try{await invoke[a]();toast(FerryAccount.status());}catch(e){toast(e.message);}finally{b.disabled=false;}
+      b.disabled=true;try{await invoke[a]();if(a==="accountSync")retryChapters();toast(FerryAccount.status());}catch(e){toast(e.message);}finally{b.disabled=false;}
       return;
     }
     if(a==="deletePack"){const p=b.dataset.val;dialog("Remove this language pack?",'<p>'+esc(p.split("-").map(lang).join(" → "))+'</p><p class="small muted">Your saved chapters remain available. You can download the pack again when translating.</p><button class="btn" data-do="confirmPack" data-val="'+esc(p)+'">Remove pack</button>');return;}
@@ -1836,9 +2147,13 @@
     if (a === "pref") {
       const k = b.dataset.pref;
       if(k==="notifyUpdates"||k==="notifyReady")return setNotification(k,b.dataset.val);
-      if(k==="engine"&&!allowEngine(b.dataset.val))return;
+      if(k==="engine"){
+        const engine=translationEngine(b.dataset.val);
+        if(allowEngine(engine))chooseEngine(engine);
+        return;
+      }
       if(k==="hordeMode"&&(selectedEngine()!=="horde"||!allowEngine("horde")))return;
-      prefs[k] = k === "size" ? Number(b.dataset.val) : k === "engine" ? translationEngine(b.dataset.val) : b.dataset.val;
+      prefs[k] = k === "size" ? Number(b.dataset.val) : b.dataset.val;
       savePrefs();
       if(screen==="choose")chooseView(true);else settings();
       return;
@@ -1867,10 +2182,14 @@
       '<button class="btn" data-do="editLine" data-item="'+(r.continued===undefined?i:i-1)+'" data-line="'+(r.continued??j)+'">Edit dialogue</button></div>');
       return;
     }
-    if(a==="next"&&current?.doc.next){
+    if((a==="next"||a==="openPrepared")&&current?.doc.next){
       const url=current.doc.next,stamp=epoch;
-      if(live?.background&&live.rec?.doc.url===url){live.background=false;upNext=null;showLive(live);return;}
-      if(upNext?.doc.url===url){const rec=upNext;upNext=null;openRecord(rec);return;}
+      const saved=preparedRecord(url,preparation?.target||current.doc.target);
+      if(saved){openRecord(saved,!!preparation);return;}
+      if(live?.background&&live.rec&&chapterKey(live.rec.preparedFrom)===chapterKey(url)){
+        live.background=false;sourceOverride=live.rec.doc.sourceOverride||"";showLive(live);return;
+      }
+      if(a==="openPrepared")return;
       const context=await nextContext(url);if(epoch===stamp)openLink(url,context);
     }
   });
@@ -1976,7 +2295,7 @@
       if(screen==="settings")checkNotifications();
     }
   });
-  window.addEventListener("online",()=>{FerryLibrary.foreground();FerryAccount.foreground();});
+  window.addEventListener("online",()=>{FerryLibrary.foreground();FerryAccount.foreground();retryChapters();});
   window.addEventListener("pageshow",()=>FerryLibrary.foreground());
   window.ferryBack = () => {
     if(FerryWelcome.back())return true;
@@ -1999,7 +2318,13 @@
     recordsReady=true;
     if (screen === "home" || screen === "shelf")render();
     resumeInterrupted();
-  }).catch (() => { }).finally(()=>FerryAccount.connect({protectDeletion:FerryAccess.protectDeletion,removeMembership:FerryAccess.remove,collect:collectSync,apply:applySync,changed:()=>{
+  }).catch (() => { }).finally(()=>FerryAccount.connect({protectDeletion:FerryAccess.protectDeletion,removeMembership:FerryAccess.remove,
+    closeChapters:token=>FerryChapters.close(token),collect:collectSync,apply:applySync,changed:()=>{
+    if(cloudProfile!==FerryAccount.profile()){
+      if(modal.querySelector("[data-cloud]"))closeModal();
+      cloudProfile=FerryAccount.profile();cloudRows=[];retryChapters();
+      if(screen==="shelf")shelf();
+    }
     if(FerryAccess.sessionChanged()&&!FerryAccount.profile()&&live?.flow.header().target&&
        !FerryAccess.offline(live.flow.header().options))live.flow.pause();
     resumeInterrupted();

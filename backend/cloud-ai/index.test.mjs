@@ -48,6 +48,42 @@ test("Bounds request shape and sends context separately as data",()=>{
   assert.equal(estimateNeurons(prompt),Math.ceil(((bytes+256)*9091+prompt.max_tokens*27273)/1_000_000));
 });
 
+test("Language fixtures retain source-specific guidance and accept complete natural replies",()=>{
+  const fixtures=[
+    {from:"ja",to:"en",source:"もう帰るの？",translation:"Are you leaving already?",guidance:/Japanese.*particles.*politeness endings/s},
+    {from:"ko",to:"en",source:"밥 먹었어?",translation:"Have you eaten?",guidance:/Korean.*speech level.*address terms/s},
+    {from:"zh-Hans",to:"en",source:"你怎么来了？",translation:"What brings you here?",guidance:/Chinese.*measure words.*register/s},
+    {from:"en",to:"es",source:"I'm all ears.",translation:"Te escucho.",guidance:/English.*contractions.*phrasal verbs/s},
+    {from:"es",to:"en",source:"No me tomes el pelo.",translation:"Don't mess with me.",guidance:/Spanish.*clitics.*tú or usted/s}
+  ];
+  for(const fixture of fixtures){
+    const batch=validateBatch({...fixture,texts:[fixture.source],dialogue:true});
+    const prompt=requestForModel(batch),instructions=prompt.messages[0].content;
+    assert.match(instructions,/source author's tone/u);
+    assert.match(instructions,/sound effects and tiny reactions/u);
+    assert.match(instructions,fixture.guidance,fixture.from);
+    const output={choices:[{finish_reason:"stop",message:{content:JSON.stringify({translations:[{id:0,text:fixture.translation}]})}}]};
+    assert.deepEqual(parseTranslations(output,batch.lines),[fixture.translation]);
+  }
+});
+
+test("Repeated bubbles retain scene positions, even on a partial retry; omit unrelated examples",()=>{
+  const scene={from:"es",to:"ru",texts:["Se lo di.","Se lo di."],dialogue:true,positions:[1,3],
+    context:"[0] A Ana.\n[1] Se lo di.\n[2] A Pedro.\n[3] Se lo di."};
+  const prompt=requestForModel(validateBatch(scene)),user=JSON.parse(prompt.messages[1].content);
+  assert.deepEqual(user.lines,[{id:0,text:"Se lo di.",position:1},{id:1,text:"Se lo di.",position:3}]);
+  assert.match(prompt.messages[0].content,/different speakers or referents/u);
+  assert.match(prompt.messages[0].content,/род, число, падеж/u);
+  assert.doesNotMatch(prompt.messages[0].content,/Korean|[가-힣]/u);
+  assert.ok(estimateNeurons(prompt)<estimateNeurons(requestForModel(validateBatch({...scene,from:"ko"}))));
+  const retry=validateBatch({...scene,texts:[scene.texts[1]],positions:[3]});
+  assert.deepEqual(retry.lines,[{id:0,text:"Se lo di.",position:3}]);
+  for(const positions of [null,1,[1],[0,12],[0,-1],[1,.5],[3,2],[0,"1"]])
+    assert.equal(validateBatch({...scene,positions}),null);
+  assert.equal(validateBatch({...scene,dialogue:false}),null);
+  assert.equal(validateBatch({...vision,positions:[0]}),null);
+});
+
 test("Reorders stable bubble IDs and rejects duplicates, gaps and truncation",()=>{
   const source=validateBatch(input).lines;
   const response=value=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify(value)}}]});

@@ -6,7 +6,10 @@ export async function fixtureServer(){
   const server=createServer((request,response)=>{
     const path=new URL(request.url,"http://localhost").pathname.slice(1)||"index.html";
     if(!/^[a-z0-9_-]+(?:\/[a-z0-9_.-]+)*\.[a-z0-9]+$/i.test(path)||path.includes("..")){response.writeHead(404).end();return;}
-    try{response.writeHead(200,{"Content-Type":mime[path.split(".").at(-1)]||"application/octet-stream"}).end(request.method==="HEAD"?null:readFileSync(new URL(path,root)));}catch{response.writeHead(404).end();}
+    try{
+      const body=readFileSync(new URL(path,root));
+      response.writeHead(200,{"Content-Type":mime[path.split(".").at(-1)]||"application/octet-stream"}).end(request.method==="HEAD"?null:body);
+    }catch{response.writeHead(404).end();}
   });
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   return {url:"http://127.0.0.1:"+server.address().port+"/",close:()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);})};

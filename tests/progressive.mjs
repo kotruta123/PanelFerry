@@ -20,6 +20,7 @@ const env=vm.createContext({Date,Map,Set,Math,setTimeout,clearTimeout,
   FerryDevice:{cancel(){cleaned=true;},translate:async d=>({engine:"test engine",translatedTitle:"Title",
     items:d.items.map(i=>i.type==="text"?{...i,translated:"T "+i.text}:{...i,regions:i.regions.map(r=>({...r,translated:"T "+r.text}))})})},
   FerryData:{read:async(_,keys)=>keys.map(k=>rows.get(k)),write:async(_,vals)=>vals.forEach(([k,v])=>v===null?rows.delete(k):rows.set(k,v))}});
+vm.runInContext(fs.readFileSync(new URL("../reader/effects.js",import.meta.url),"utf8"),env);
 vm.runInContext(fs.readFileSync(new URL("../reader/dialogue.js",import.meta.url),"utf8"),env);
 vm.runInContext(fs.readFileSync(new URL("../reader/horde.js",import.meta.url),"utf8"),env);
 const FerryFlow=vm.runInContext(source+"\nFerryFlow",env);

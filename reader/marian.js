@@ -112,6 +112,17 @@ class Marian {
       for(const b of beam){
         const {logits,cache}=this.next(b.id,pos,b.cache,cross);
         logits[pad]=-Infinity;if(!pos)logits[eos]=-Infinity;
+        // A single beam compares tokens from the same parent. Softmax
+        // cannot change the argmax; avoid an exp and a second pass over
+        // the vocabulary for every token on the Quick path.
+        if(beamSize===1){
+          let id=-1;
+          for(let i=0;i<logits.length;i++){
+            if(Number.isFinite(logits[i])&&(id===-1||logits[i]>logits[id]))id=i;
+          }
+          if(id>=0)candidates.push({id,score:0,parent:b,cache});
+          continue;
+        }
         // Retain the global top 2×beam candidates without sorting a full 60k-token vocabulary.
         const top=[],capacity=2*beamSize;let max=-Infinity;
         for(let i=0;i<logits.length;i++){

@@ -200,6 +200,8 @@ const FerryAccount=(()=>{
     await events.protectDeletion(r.idToken,uid);
     if(stamp!==epoch)throw Error("The reauthentication session ended.");
     if(user.verified){
+      await events.closeChapters?.(r.idToken);
+      if(stamp!==epoch)throw Error("The reauthentication session ended.");
       let closed=false;
       for(let n=0;n<3;n++){
         const doc=await remote(uid,r.idToken);
@@ -227,6 +229,7 @@ const FerryAccount=(()=>{
     lastForeground=clock();if(user?.verified)await sync();else if(!user)await boot();
   }
   return {configured,profile,aiSession,membershipSession,status:()=>status,connect:hooks=>{events=hooks;boot();},queue,sync,enter,verifyMail,reset,signOut,removeAccount,foreground,
+    localNamespace:()=>user?.verified?storeId:"",
     async relayToken(){const stamp=epoch;if(!user?.verified)return "";await refresh();return stamp===epoch&&user?.verified?active?.token||"":"";},
     async check(){await refresh(true);if(user?.verified)await sync();else show("Verify your email to enable sync");}};
 })();

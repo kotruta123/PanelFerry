@@ -1,0 +1,70 @@
+// Opt in to checking live Pepper & Carrot pages (David Revoy and translators).
+// Use the reader's local OCR only. No artwork or transcript is saved as a fixture.
+import assert from "node:assert/strict";
+import {openChromium,chrome} from "./chromium.mjs";
+import {fixtureServer} from "./fixture-server.mjs";
+
+if(process.env.PANELFERRY_LIVE_OCR!=="1"){
+  console.log("Set PANELFERRY_LIVE_OCR=1 to benchmark the publisher's public pages.");
+  process.exit(0);
+}
+assert.ok(chrome,"Chrome or Chromium is needed for the real OCR worker.");
+const cases=["en11","en12","en31","en32","es21","es22","es31","es32","ja31","ja32","kr11","kr32","cn11","cn12"];
+const selected=process.argv.length>2?process.argv.slice(2):cases;
+const transcripts=new Map();
+const normalize=text=>text.replace(/&[^;]+;/g,"").normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
+async function publisher(url){
+  if(!transcripts.has(url)){
+    const response=await fetch(url,{signal:AbortSignal.timeout(20000),redirect:"error"});
+    assert.ok(response.ok,url);
+    transcripts.set(url,await response.text());
+  }
+  return transcripts.get(url);
+}
+function reference(url,page,rows){
+  const section=transcripts.get(url).match(new RegExp("<h2>[^<]+ "+page+"</h2>\\s*<dl>(.*?)</dl>","su"))?.[1]||"";
+  const phrases=[...section.matchAll(/<dd>(.*?)<\/dd>/gs)].map(r=>normalize(r[1])).filter(Boolean);
+  const found=rows.map(normalize).join("");
+  return phrases.length?phrases.filter(line=>found.includes(line)).length+"/"+phrases.length:"no transcript";
+}
+const scan=async({url,language,src,bytes,body})=>{
+  const file=new Blob([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],{type:"image/jpeg"});
+  const imported=FerryWeb.snapshot({url,mime:"text/html",body});
+  const image=imported.items.find(it=>it.src===src);
+  if(!image)throw Error("Chapter did not include test image.");
+  const snapshot={url,title:"Open comics test",lang:language,items:[image]};
+  FerryData.read=async()=>[];FerryData.write=async()=>{};
+  const start=performance.now();
+  const doc=await FerryLanguage.analyze(snapshot,()=>{},()=>true,{}, {scope:"auto"},{localBlob:()=>file});
+  const item=doc.items[0];
+  return {ms:Math.round(performance.now()-start),hint:item.hint,status:item.ocr,rows:item.regions.map(r=>r.text),
+    unplaced:item.regions.filter(r=>r.unplaced).length,sounds:item.regions.filter(r=>r.effect==="sound").length};
+};
+const fixture=await fixtureServer();
+let browser;
+try{
+  browser=await openChromium(fixture.url);
+  await browser.until('!!window.FerryLanguage && document.readyState==="complete"');
+  for(const key of selected){
+    assert.ok(cases.includes(key),"Unknown language/episode/page: "+key);
+    const language=key.slice(0,2),n=key[2],page=key[3];
+    const ep=["","ep01_Potion-of-Flight","ep02_Rainbow-potions","ep03_The-secret-ingredients"][n];
+    const url="https://www.peppercarrot.com/"+language+"/webcomic/"+ep+".html";
+    const src="https://www.peppercarrot.com/0_sources/"+ep+"/low-res/"+language+"_Pepper-and-Carrot_by-David-Revoy_E0"+n+"P0"+page+".jpg";
+    const image=await fetch(src,{signal:AbortSignal.timeout(20000),redirect:"error"});
+    assert.ok(image.ok&&image.headers.get("content-type")?.startsWith("image/jpeg"),src);
+    const bytes=Buffer.from(await image.arrayBuffer()).toString("base64");
+    const payload=JSON.stringify({url,language,src,bytes,body:await publisher(url)});
+    await browser.evaluate("window.out=null;void ("+scan+")("+payload+").then(v=>window.out=v).catch(e=>window.out={error:String(e)});");
+    const result=await browser.until("window.out",120000);
+    assert.ifError(result.error);
+    assert.equal(result.hint,({cn:"zh",kr:"ko"})[language]||language);
+    const phrases=["en","es"].includes(language)?await reference(url,page,result.rows):"not scored";
+    console.log(key,result.hint,result.status,result.ms+"ms",result.rows.length+" lines",result.unplaced+" transcript-only",phrases+" normalized phrases");
+    if(key==="es22"){assert.equal(phrases,"17/17");assert.equal(result.sounds,1);}
+    if(n==="3"&&page==="2")assert.ok(result.rows.length,"Dialogue missing from "+key);
+  }
+}finally{
+  await browser?.close();
+  await fixture.close();
+}

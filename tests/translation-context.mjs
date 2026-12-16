@@ -1,0 +1,430 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import vm from "node:vm";
+
+// The phrase table and agreement passes are real. No chapter data or
+// credentials leave this process; network and native model calls are fakes.
+const memory=new Map(),session=new AbortController(),native=[],packs=[],requests=[];
+const env=vm.createContext({
+  AbortController,URL,console,clearTimeout,setInterval,clearInterval,
+  setTimeout:(fn,ms)=>setTimeout(fn,ms).unref(),document:{hidden:false},
+  FerryData:{
+    read:async(_,keys)=>keys.map(key=>memory.get(key)),
+    write:async(_,pairs)=>pairs.forEach(([key,value])=>memory.set(key,value))
+  },
+  FerryAccount:{profile:()=>({verified:true}),aiSession:async()=>session.signal,relayToken:async()=>"fixture"},
+  FERRY_WEB_CONFIG:{aiOrigin:"https://fixture.invalid"},
+  PanelHost:{compact:raw=>{
+    const r=JSON.parse(raw);
+    native.push(r);
+    env.panelDeviceReply({id:r.id,texts:r.texts.map((_,i)=>"Пример "+i+".")});
+  }},
+  Worker:class {
+    postMessage({id,pair,texts}){
+      packs.push([pair,[...texts]]);
+      queueMicrotask(()=>this.onmessage({data:{id,texts:texts.map(()=>pair.endsWith("-en")?"Tomorrow.":"Завтра.")}}));
+    }
+    terminate(){}
+  }
+});
+env.window=env;
+for(const name of ["model-data","effects","dialogue","linguistics","horde","cloud-ai","device","flow"])
+  vm.runInContext(readFileSync(new URL("../reader/"+name+".js",import.meta.url),"utf8"),env);
+const dialogue=vm.runInContext("FerryDialogue",env);
+const flow=vm.runInContext("FerryFlow",env);
+const translate=async(lang,rows,to,engine="device",options={})=>{
+  const regions=rows.map(row=>({lang,...(typeof row==="string"?{text:row}:row)}));
+  const result=await env.FerryDevice.translate({lang,items:[{type:"image",regions}]},to,"",()=>{},()=>true,()=>true,
+    {engine,...options});
+  return Array.from(result.items[0].regions);
+};
+const lines=rows=>rows.map(row=>row.translated);
+const questions={
+  ja:"どうして？",ko:"왜?",zh:"为什么？",en:"Why?",es:"¿Por qué?"
+};
+const expected={ja:"どうして？",ko:"왜?","zh-Hans":"为什么？","zh-Hant":"為什麼？",en:"Why?",es:"¿Por qué?",ru:"Почему?"};
+let directions=0;
+for(const [lang,text] of Object.entries(questions))for(const [to,answer] of Object.entries(expected)){
+  if(lang===to)continue;
+  for(const mode of ["device","portable"]){
+    const [region]=await translate(lang,[text],to,mode);
+    assert.equal(region.translated,answer,lang+" → "+to+" via "+mode);
+    assert.equal(region.translationProvider,"Translation memory");
+    directions++;
+  }
+}
+assert.deepEqual(lines(await translate("en",["I'M ALL EARS.","COUNT ON ME!"],"es")),["Te escucho.","¡Cuenta conmigo!"]);
+assert.deepEqual(lines(await translate("es",["¿QUÉ?","Cuenta conmigo.","¡Gracias!"],"ru")),["Что?","Положись на меня.","Спасибо!"]);
+assert.deepEqual(lines(await translate("es",["… AH, ESTO.","No sólo da lástima, quizá sea algo ingenua…",
+  "MÁS ALLÁ DE DAR LÁSTIMA, TAL VEZ SEA UN POCO TIERNO…"],"ru")),
+  ["…А, вот это.","Пожалуй, она не только жалка, но и немного наивна…","Может, он не только жалок, но и немного мил…"]);
+assert.equal(dialogue.localReply("Tal vez sea un poco tierno…","es","ru"),undefined);
+assert.equal(dialogue.localReply("Ah, esto es distinto.","es","ru"),undefined);
+assert.deepEqual(lines(await translate("ja",["大丈夫？","大丈夫。"],"ru")),["Ты в порядке?","Я в порядке."]);
+assert.deepEqual(lines(await translate("ko",["괜찮아?" ,"괜찮아."],"en")),["Are you okay?","I’m okay."]);
+assert.deepEqual(lines(await translate("zh",["你没事吧？","没事。"],"es")),["¿Estás bien?","Estoy bien."]);
+for(const [lang,text,before] of [["ja","大丈夫。","手伝おうか？"],["ko","괜찮아.","도와줄까?"]]){
+  assert.deepEqual(lines(await translate(lang,[text],"ru","portable",{neighbors:{before:[{text:before,lettering:true,lang}]}})),["Не надо."]);
+  assert.equal(dialogue.localReply(text,lang,"ru"),undefined,"Do not guess a reply with no antecedent.");
+}
+assert.equal(dialogue.localReply("Wait for me!","en","es"),undefined);
+assert.deepEqual(lines(await translate("en",[{text:"Thanks!",edited:true,translated:"Edited!"},"Why?"],"es","portable",{
+  savedPhrases:[{source:"Why?",target:"es",translation:"Guardado"}]
+})),["Edited!","Guardado"]);
+assert.equal(native.length+packs.length,0);
+console.log(directions+" source/target/mode combinations for short dialogue, idioms, contextual replies and manual edits passed without a model call.");
+
+for(const text of ["谁？","え？","헉!","Huh?","¿Eh?","砰","ドキドキ","¡PUM!"])
+  assert.equal(dialogue.sensible(text,.98,true),true,text);
+assert.equal(dialogue.sensible("砰",.55,true),false);
+const joined=dialogue.finish([
+  {box:[.2,.1,.4,.05],text:"¡PUM!",confidence:.94,cropped:true},
+  {box:[.2,.155,.4,.05],text:"¿Qué?",confidence:.97,cropped:true}
+],700,1000,()=>"es");
+assert.deepEqual(Array.from(joined,row=>row.text),["¡PUM!","¿Qué?"]);
+assert.deepEqual(lines(await translate("es",Array.from(joined),"ru")),["БАХ!","Что?"]);
+assert.equal(native.length,0);
+assert.equal(dialogue.clean("¡ST DE TODOS MODOS VAMOS A VIVTR JUNTOS!","es"),"¡SI DE TODOS MODOS VAMOS A VIVIR JUNTOS!");
+assert.equal(dialogue.clean("BUENO, ESTÁ BIEN… Sl ESO ES LO QUE QUIERE.","es"),"BUENO, ESTÁ BIEN… SI ESO ES LO QUE QUIERE.");
+assert.equal(dialogue.clean("ST. PAUL","es"),"ST. PAUL");
+assert.equal(dialogue.clean("SENORITA, ¿SENOR RUIZ?","es"),"SEÑORITA, ¿SEÑOR RUIZ?");
+
+const chapter=Array.from({length:48},(_,i)=>"大城里的那个人 "+i);
+for(let read=0;read<2;read++)assert.ok((await translate("zh-Hans",chapter,"ru")).every(row=>!row.translationIssue));
+assert.deepEqual(native.map(r=>r.texts.length),[24,24]);
+const pivot=["明天再见。","我们明天见。"];
+for(let read=0;read<2;read++)assert.deepEqual(lines(await translate("zh-Hant",pivot,"ru","portable")),["Завтра.","Завтра."]);
+assert.deepEqual(packs,[["zh-en",pivot],["en-ru",["Tomorrow."]]]);
+console.log("Printed SFX stay separate from dialogue. 48 native lines took two batches; two identical English pivots required one decode. Re-reads hit the cache.");
+
+const targets=[
+  ["えっ？","えっ？","ja","es"],["Hello!","Hello!","en","es"],["Hello!","欢迎！","zh","ja"],
+  ["What?","어디?","ko","zh-Hans"],["จริง","No","es","ko"],["Pourquoi�","Why?","en","fr"],
+  ["He left.","¿Se fue?","es","en"]
+];
+for(const [value,text,lang,target] of targets)assert.equal(env.FerryDevice.usableDialogue(value,text,lang,target),false);
+assert.equal(env.FerryDevice.usableDialogue("¡No!","No!","en","es"),true);
+const spanish=["Ayer vi a Ana.","Se lo di.","Después vino Pedro.","Se lo di."];
+const russian=["Вчера я видела Ану.","Я отдала это ей.","Потом пришёл Педро.","Я отдала это ему."];
+env.fetch=async(_,options)=>{
+  const request=JSON.parse(options.body);requests.push(request);
+  return {ok:true,status:200,json:async()=>({texts:request.positions.map(position=>russian[position])})};
+};
+const longContext={chapter:"La cita",translationNotes:"Marta is narrating.",neighbors:{
+  before:[{text:"A".repeat(2000),lang:"es",lettering:true}],after:[{text:"Z".repeat(2000),lang:"es",lettering:true}]
+}};
+for(let read=0;read<2;read++)assert.deepEqual(lines(await translate("es",spanish,"ru","ai",longContext)),russian);
+assert.equal(requests.length,1);
+assert.deepEqual(requests[0].positions,[0,1,2,3]);
+assert.match(requests[0].context,/\[1\] Se lo di\.\n\[2\] Después vino Pedro\.\n\[3\] Se lo di\./u);
+assert.ok(requests[0].context.length<=1600);
+const retry=spanish.map((text,i)=>({text,...(i===3?{translationIssue:"retry"}:{translated:russian[i],translationProvider:"Context AI"})}));
+assert.deepEqual(lines(await translate("es",retry,"ru","ai",{chapter:"Other context",retrying:true})),russian);
+assert.deepEqual(requests.at(-1).positions,[3]);
+assert.deepEqual(requests.at(-1).texts,["Se lo di."]);
+console.log("Mock Context AI keeps identical Spanish lines separate by speaker and retries just one missing line in its original scene slot.");
+
+// The same words can follow a female narrator, a male narrator or a new
+// speaker. The genders in this fixture are explicit in the Spanish only.
+const rows=[
+  {text:"ESTOY SEGURA.",outlined:true},{text:"YO LO SABÍA.",outlined:true},
+  {text:"YO LO SABÍA."},{text:"ESTOY SEGURO.",outlined:true},{text:"YO LO SABÍA.",outlined:true}
+];
+env.fetch=async(_,options)=>{
+  const request=JSON.parse(options.body);requests.push(request);
+  const texts=["Я был уверен.","Я знал.","Я знал.","Я была уверена.","Я знала."];
+  return {ok:true,status:200,json:async()=>({texts})};
+};
+assert.deepEqual(lines(await translate("es",rows,"ru","ai")),["Я была уверена.","Я знала.","Я знал.","Я был уверен.","Я знал."]);
+assert.match(requests.at(-1).context,/\[1\] \[speaker: female\] YO LO SABÍA\.\n\[2\] YO LO SABÍA\./u);
+env.PanelHost.compact=raw=>{
+  const r=JSON.parse(raw);native.push(r);
+  env.panelDeviceReply({id:r.id,texts:r.texts.map(()=> "Я думал.")});
+};
+for(const [prior,answer] of [["Estoy cansada.","Я думала."],["Estoy cansado.","Я думал."],["Estoy cansada.","Я думала."]]){
+  const neighbors={before:[{text:prior,lang:"es",caption:true,lettering:true}]};
+  assert.deepEqual(lines(await translate("es",[{text:"Pensaba.",outlined:true}],"ru","device",{neighbors})),[answer]);
+}
+assert.equal(native.length,4,"The same caption should reuse the right voice, but not another narrator's cached form.");
+
+for(const [line,expected] of [
+  ["明日は晴れるかな","明日は晴れた天気になるかな"],["週末には晴れそう。","週末には晴れた天気になりそう。"],
+  ["金曜の朝も晴れますか？","金曜の朝も晴れた天気になりますか？"],["昨日は晴れた。","昨日は晴れた天気になった。"],
+  ["今日は気分が晴れる。","今日は気分が晴れる。"],["疑いが晴れる。","疑いが晴れる。"],
+  ["明日は晴れた天気になるかな","明日は晴れた天気になるかな"],
+  ["明日は晴れて卒業です。","明日は晴れて卒業です。"]
+])assert.equal(dialogue.localInput(line,"ja"),expected);
+const forecast="日曜日は晴れるでしょう。";
+env.PanelHost.compact=raw=>{
+  const r=JSON.parse(raw);native.push(r);
+  env.panelDeviceReply({id:r.id,texts:["Интересно, будет ли это солнечно в воскресенье."]});
+};
+const [prediction]=await translate("ja",[forecast],"ru");
+assert.equal(prediction.text,forecast);
+assert.equal(prediction.translated,"Интересно, будет ли солнечно в воскресенье.");
+assert.deepEqual(native.at(-1).texts,["日曜日は晴れた天気になるでしょう。"]);
+await env.FerryDevice.translate({lang:"ja",items:[{type:"text",lang:"ja",text:"明日は晴れるかな"}]},
+  "ru","",()=>{},()=>true,()=>true,{engine:"device"});
+assert.deepEqual(native.at(-1).texts,["明日は晴れた天気になるかな"]);
+env.PanelHost.compact=raw=>{
+  const {id}=JSON.parse(raw);
+  env.panelDeviceReply({id,texts:["Если все равно мы будем ждать, остальная часть нашей жизни ...!",
+    "Если все равно вы хотите, я останусь!","Ну, все в порядке ... Если это то, что ты хочешь.",
+    "Согласны, Господь Мужа?","Пусть Господь поможет."]});
+};
+assert.deepEqual(lines(await translate("es",["¡Si de todos modos vamos a esperar el resto de nuestras vidas…!",
+  "¡Si de todos modos quiere, me quedo!","Bueno, está bien… Si eso es lo que quieres.",
+  "¿De acuerdo, señor esposo?","Que el Señor nos ayude."],"ru","device",{fresh:true})),[
+  "Всё равно мы будем ждать всю оставшуюся жизнь…!","Если все равно вы хотите, я останусь!",
+  "Ладно, хорошо… Если ты этого хочешь.","Согласны, господин супруг?","Пусть Господь поможет."
+]);
+
+const balloons=["…AH, ESTO.","MÁS ALLÁ DE DAR LÁSTIMA, TAL VEZ SEA UN POCO TIERNO…","¿VERDAD, SEÑOR ESPOSO ZORRA?"];
+env.fetch=async(_,options)=>{
+  const request=JSON.parse(options.body);requests.push(request);
+  const texts=["…А, вот оно что.","Мне его не только жалко. Он даже немного милый…","Правда, господин муж-лис."];
+  return {ok:true,status:200,json:async()=>({texts})};
+};
+const recovered=await translate("es",balloons,"ru","ai");
+assert.equal(requests.at(-1).texts.length,3);
+assert.ok(recovered.every(row=>!row.translationIssue&&dialogue.needsLettering(row)));
+assert.equal(recovered.at(-1).translated,"Правда, господин муж-лис?");
+
+const story={title:"Encuentro",target:"ru",items:Array.from({length:18},(_,i)=>({
+  type:"image",outputTarget:"ru",regions:[{lang:"es",text:i===2?"Me llamo Ángela.":i===17?"¡ÁNGELA!":"Una tarde "+i+" en la ciudad.",
+    translated:i===2?"Меня зовут Анхела.":"Вечер "+i+" в городе."}]
+}))};
+const memoryAtEnd=flow.lineContext(story,17,story.items[17].regions[0]).chapter;
+assert.match(memoryAtEnd,/Me llamo Ángela. → Меня зовут Анхела./u);
+console.log("Spanish → Russian typed speaker cues, cache isolation, chapter introductions, and the sample caption/question pipeline passed with simulated drafts.");
+
+const supplemental=[
+  ["ja","es",["君の話を","聞きたい。"],"Quiero escuchar | tu historia.",["Quiero escuchar","tu historia."]],
+  ["zh-Hant","ko",["如果","今天下雨就回家。"],"오늘 비가 오면 | 집에 갈게.",["오늘 비가 오면","집에 갈게."]],
+  ["en","ja",["We stayed because","it was raining."],"雨が降っていたから | 残った。",["雨が降っていたから","残った。"]],
+  ["es","zh-Hans",["Te llamo porque","quiero hablar."],"我给你打电话 | 是想聊聊。",["我给你打电话","是想聊聊。"]],
+  ["ko","es",["그걸 보고도","믿지 않았다."],"Incluso después de verlo | no lo creí.",["Incluso después de verlo","no lo creí."]]
+];
+let hordeCalls=0;
+env.fetch=async(url,{body})=>{
+  if(url.endsWith("/models"))return {ok:true,json:async()=>({data:[{id:"Qwen/Qwen4-35B-A3B",context_length:8192,top_provider:{max_completion_tokens:512}}]})};
+  const {messages}=JSON.parse(body),data=JSON.parse(messages[1].content);
+  const fixture=supplemental[hordeCalls++];
+  assert.equal(Object.keys(data.lines).length,1);
+  assert.equal(data.lines[0].toLowerCase(),fixture[2].join(" | ").toLowerCase());
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify({0:fixture[3]})}}]})};
+};
+for(const [lang,target,texts,,expected] of supplemental){
+  assert.deepEqual(lines(await translate(lang,texts,target,"horde")),expected);
+}
+assert.equal(hordeCalls,5);
+console.log("Five simulated AI Horde exchanges kept split sentences together and restored the translated bubble order.");
+
+let entered,active=true;
+const started=new Promise(resolve=>entered=resolve);
+env.fetch=(_,options)=>new Promise((resolve,reject)=>{
+  options.signal.addEventListener("abort",()=>reject(Error("Stopped.")),{once:true});
+  entered();
+});
+const running=env.FerryDevice.translate({lang:"ko",items:[{type:"image",regions:[{lang:"ko",text:"서둘러요."}]}]},
+  "en","",()=>{},()=>true,()=>active,{engine:"ai"});
+await started;
+active=false;
+env.FerryDevice.cancel();
+await assert.rejects(running,/Paused/u);
+let calls=0;
+env.fetch=async()=>++calls===1?{status:429,json:async()=>({error:"Reader limit."})}:
+  {ok:true,status:200,json:async()=>({texts:["It’s okay."]})};
+const beforeLogout=await translate("ja",["大丈夫です。"],"en","ai");
+assert.equal(beforeLogout[0].translationIssue,"Reader limit.");
+const assisted=await translate("ja",["大丈夫。"],"en","device",{contextAI:true,
+  neighbors:{before:[{text:"手伝おうか？",lang:"ja",lettering:true}]}});
+assert.equal(assisted[0].translated,"No, I’m good.");
+assert.equal(assisted[0].aiIssue,"Reader limit.");
+session.abort();
+const nextSession=new AbortController();
+env.FerryAccount.aiSession=async()=>nextSession.signal;
+assert.deepEqual(lines(await translate("ja",["大丈夫です。"],"en","ai")),["It’s okay."]);
+assert.equal(calls,2);
+console.log("Pause aborts an in-flight cloud call, and a previous reader's quota cooldown does not block the next login.");
+
+// Interleaved OCR languages should use one short request per language, not
+// one per arbitrary group of eight DOM elements. Keep a full scene per lane.
+const cloudCalls=[],waits=[];
+env.setTimeout=(fn,ms)=>{
+  if(ms>10000)waits.push(ms);
+  return setTimeout(fn,ms);
+};
+const reply=texts=>({ok:true,status:200,json:async()=>({texts})});
+const sourceLines={ja:"また明日",ko:"내일 봐",zh:"明天见",en:"See you tomorrow",es:"Hasta mañana"};
+const mixed=Array.from({length:3},(_,n)=>Object.entries(sourceLines).map(([lang,line])=>({lang,text:line+" "+n+"."}))).flat();
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);cloudCalls.push(body);
+  return reply(body.texts.map((_,i)=>"До завтра "+i+"."));
+};
+const mixedResult=await translate("en",mixed,"ru","device",{contextAI:true,fresh:true});
+assert.equal(cloudCalls.length,5);
+assert.ok(cloudCalls.every(batch=>batch.texts.length===3&&batch.texts.every(t=>t.toLowerCase().startsWith(sourceLines[batch.from].toLowerCase()))));
+assert.ok(waits.every(ms=>ms===15000)&&waits.length===5);
+assert.ok(mixedResult.every((row,i)=>row.translated==="До завтра "+Math.floor(i/5)+"."));
+
+let preview;
+const order=[];
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);
+  order.push(body.dialogue?"scene":"title");
+  if(!body.dialogue)assert.equal(preview,"See you tomorrow.");
+  return reply([body.dialogue?"See you tomorrow.":"Farewell"]);
+};
+await env.FerryDevice.translate({lang:"es",title:"Despedida",items:[
+  {type:"image",regions:[{lang:"es",text:"Hasta mañana."}]}
+]},"en","",()=>{},()=>true,()=>true,{engine:"ai",fresh:true,
+  preview:items=>{preview=items[0].regions[0].translated;order.push("preview");}});
+assert.deepEqual(order,["scene","preview","title"]);
+assert.equal(waits.at(-1),35000);
+env.fetch=async()=>reply(Array(2).fill("It was the first time I had ever seen such a place."));
+const copied=await translate("ja",["初めて見る場所だ。","それはどこにあるの？"],"en","ai");
+assert.ok(copied.every(row=>row.translationIssue),"Reject adjacent long copied replies to different sources.");
+const priorSession=env.FerryAccount.aiSession;
+env.FerryAccount.aiSession=async()=>{throw Error("Offline token refresh");};
+let posted=false;
+env.fetch=async()=>{posted=true;throw Error("Unexpected request");};
+const offlineAuto=await translate("zh",["谁？"],"es","device",{contextAI:true,fresh:true});
+assert.equal(offlineAuto[0].translated,"¿Quién?");
+assert.equal(posted,false);
+await assert.rejects(translate("zh",["谁？"],"es","ai",{fresh:true}),/Offline token refresh/);
+env.FerryAccount.aiSession=priorSession;
+console.log("15 interleaved multilingual bubbles use five cloud batches. Early previews, copied-output checks and automatic-only offline fallback passed.");
+
+let rolePrompt;
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);
+  rolePrompt=JSON.parse(body.messages[1].content);
+  return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content:JSON.stringify({0:"Cuando…",1:"¡Ven aquí!"})}}]})};
+};
+const styles=await translate("en",[{text:"When",outlined:true},{text:"Come here!"}],"es","horde",{fresh:true});
+assert.deepEqual(lines(styles),["Cuando…","¡Ven aquí!"]);
+assert.match(rolePrompt.context,/Possible narration at positions: 0\./u);
+assert.deepEqual(Object.values(rolePrompt.lines),["When","Come here!"],"Do not join a character's speech to a preceding caption.");
+
+env.FerryLanguage.describe=snapshot=>structuredClone(snapshot);
+const storyCalls=[];
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);storyCalls.push(body);
+  return reply(body.texts.map(text=>text==="A warm day"?"Un día cálido":"Una tarde "+text.match(/\d+/u)[0]+"."));
+};
+const prose={lang:"en",title:"A warm day",comic:false,items:Array.from({length:15},(_,i)=>({
+  type:"text",lang:"en",text:"An evening "+i+"."
+}))};
+let finish;
+const storyDone=new Promise(resolve=>finish=resolve);
+const paragraphs=await flow.create(prose,{}, {finished:finish});
+paragraphs.select("es","",{engine:"ai",fresh:true});
+await storyDone;
+assert.equal(paragraphs.status().ready,15);
+assert.deepEqual(storyCalls.map(r=>r.texts.length),[8,8],"The heading takes a slot in the first prose batch.");
+assert.match(storyCalls[1].context,/An evening 6\. → Una tarde 6\./u);
+assert.ok(storyCalls.every(r=>r.context.length<=1600&&r.texts.join("").length<=1900));
+const privateStory=structuredClone(story);
+privateStory.items[2].regions[0].translationProvider="Saved translation";
+privateStory.items[2].regions[0].translated="Personal note";
+assert.doesNotMatch(flow.lineContext(privateStory,17,privateStory.items[17].regions[0]).chapter,/Personal note/u);
+
+let giveScan,deadline,submitted,done;
+const stalled=new Promise(resolve=>giveScan=resolve),sent=new Promise(resolve=>submitted=resolve),complete=new Promise(resolve=>done=resolve);
+env.FerryLanguage.analyze=async(_s,_p,active,_d,_o,hooks)=>{
+  for(const [i,row] of hooks.page.items.entries()){
+    if(i===1)await stalled;
+    if(!active())return;
+    row.ocr="ready";row.regions=[{lang:"en",text:"Panel "+i+"."}];hooks.ready(i);
+  }
+};
+const sparseRequests=[];
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);sparseRequests.push(body);
+  submitted();
+  return reply(body.texts.map(text=>"Viñeta "+text.match(/\d+/u)[0]+"."));
+};
+env.setTimeout=(fn,ms)=>{
+  if(ms===750){deadline=fn;return;}
+  return setTimeout(fn,ms);
+};
+const sparse=await flow.create({lang:"en",title:"",comic:true,items:[0,1].map(()=>({type:"image",ocr:"pending",regions:[]}))},
+  {},{finished:done});
+sparse.select("es","",{engine:"device",contextAI:true,fresh:true});
+assert.equal(sparseRequests.length,0);
+assert.equal(typeof deadline,"function");
+deadline();
+await sent;
+assert.deepEqual(sparseRequests[0].texts,["Panel 0."]);
+giveScan();await complete;
+assert.equal(sparse.status().ready,2);
+assert.equal(sparseRequests.length,2);
+sparse.applyPermit({chapterKey:"previous"});
+sparse.doc.items[1].regions[0].edited=true;
+const preserved=sparse.doc.items[1].regions[0];
+sparse.applyPermit({contextAI:false,cloudVision:false,chapterKey:undefined,cloudFallback:"Cloud AI is unavailable."});
+assert.equal(sparse.header().options.chapterKey,undefined);
+assert.equal(sparse.header().options.contextAI,false);
+assert.equal(sparse.status().aiIssue,"Cloud AI is unavailable.");
+assert.equal(sparse.doc.items[1].regions[0],preserved,"Local retry permits preserve prior manual edits.");
+assert.equal(sparse.status().ready,2);
+console.log("Cloud scheduling bounds the first OCR wait; mixed speaker roles, prose continuity, and private phrase isolation passed.");
+
+const denseCalls=[];
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);denseCalls.push(body);
+  return reply(body.texts.map(text=>"La puerta "+text.match(/\d+/u)[0]+"."));
+};
+const dense=Array.from({length:11},(_,n)=>"The door "+n+".");
+await translate("en",dense,"es","ai",{fresh:true,translationNotes:"The narrator is a child."});
+assert.deepEqual(denseCalls.map(request=>request.texts.length),[8,3]);
+assert.match(denseCalls[1].context,/The door 7\. → La puerta 7\./u);
+assert.match(denseCalls[1].context,/The narrator is a child\./u);
+assert.ok(denseCalls.every(request=>request.context.length<=1600));
+
+// One supplementary Han character straddles the old 470-unit split.
+const proseSource="夏".repeat(469)+"𠀋"+"海".repeat(300);
+const chunks=[];
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);chunks.push(...body.texts);
+  return reply(body.texts.map((_,i)=>["天色已晚。","我们走吧。"][i]));
+};
+const longProse=await env.FerryDevice.translate({lang:"ja",items:[{type:"text",lang:"ja",text:proseSource}]},
+  "zh-Hans","",()=>{},()=>true,()=>true,{engine:"ai",fresh:true});
+assert.equal(chunks.join(""),proseSource);
+assert.ok(chunks.every(part=>!/[\uD800-\uDFFF]/u.test(part)));
+assert.equal(longProse.items[0].translated,"天色已晚。我们走吧。");
+
+const chronology=[],cloud=vm.runInContext("FerryCloudAI",env),recover=cloud.recover;
+cloud.recover=async()=>{chronology.push("image");return {};};
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);
+  chronology.push(body.texts[0]);
+  return reply(["Se hace tarde."]);
+};
+let finishVision;
+const visionDone=new Promise(resolve=>finishVision=resolve);
+const deferredVision=await flow.create({lang:"en",title:"",comic:true,items:[
+  {type:"image",ocr:"ready",regions:[{lang:"en",text:"It’s getting late."}]},
+  {type:"image",ocr:"ready",ocrReview:true,regions:[]}
+]},{},{finished:finishVision,image:async()=>({})});
+deferredVision.select("es","",{engine:"ai",cloudVision:true,fresh:true});
+await visionDone;
+cloud.recover=recover;
+assert.deepEqual(chronology,["It’s getting late.","image"]);
+console.log("Dense panels carry prior translated turns, CJK chunk boundaries remain intact, and later image review no longer blocks earlier speech.");
+
+for(const [lang,source,to,missing,fixed,wrong] of [
+  ["ja","誰？","es","Quién","¿Quién?","¿Dónde?"],["ko","언제?","ja","いつ","いつ？","なぜ？"],
+  ["zh","哪里？","ko","어디","어디?","누구?"],["en","What?","zh-Hans","什么","什么？","为什么？"],
+  ["es","¿Por qué?","en","Why","Why?","When?"]
+]){
+  env.fetch=async()=>reply([missing]);
+  const [row]=await translate(lang,[source],to,"ai",{fresh:true});
+  assert.equal(row.translated,fixed);
+  assert.equal(env.FerryDevice.usableDialogue(wrong,source,lang,to),false);
+}
+assert.equal(env.FerryDevice.usableDialogue("What for?","¿Por qué?","es","en"),true,
+  "Allow natural alternatives outside the exact standalone question vocabulary.");
+console.log("Direct questions retain meaning and target punctuation across the five source languages.");

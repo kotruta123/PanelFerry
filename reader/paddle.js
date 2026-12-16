@@ -1,5 +1,11 @@
-/* One short-lived OCR worker per active reader scan. */
+/* One worker per active scan, with one warm model available for the next chapter. */
 const FerryPaddle=(()=>{
+  let parked,idle;
+  function acquire(){
+    clearTimeout(idle);
+    const worker=parked||new Worker("paddle-worker.js");
+    parked=null;return worker;
+  }
   const brokenSyllable=/[ㄱ-ㅎㅏ-ㅣ][가-힣]|[가-힣][ㄱ-ㅎㅏ-ㅣ]/u;
   function tiles(width,height){
     if(!Number.isFinite(width)||!Number.isFinite(height)||width<140||height<1||width*height>64000000)return [];
@@ -9,6 +15,25 @@ const FerryPaddle=(()=>{
     const count=1+Math.ceil((height-size)/(size-overlap));
     if(count>48||size<64)return [];
     return Array.from({length:count},(_,i)=>({top:Math.round(i*(height-size)/(count-1)),height:size}));
+  }
+  // When the detector has localized just a few weak lines in a large
+  // panel, another full-page neural pass spends most of its time reading
+  // the same good bubbles. Keep generous context around each weak line.
+  function retryTiles(width,height,boxes){
+    if(!boxes?.length||boxes.length>3||width*height<1000000||width*height>64000000)return;
+    const plan=[];
+    let pixels=0;
+    for(const [x,y,w,h] of boxes){
+      if(![x,y,w,h].every(Number.isFinite)||w<=0||h<=0||x<0||y<0||x+w>1.001||y+h>1.001)return;
+      const dx=Math.max(56,width*.12,height*h*2),dy=Math.max(42,width*.065,height*h*1.5);
+      const left=Math.max(0,Math.floor(x*width-dx)),top=Math.max(0,Math.floor(y*height-dy));
+      const right=Math.min(width,Math.ceil((x+w)*width+dx)),bottom=Math.min(height,Math.ceil((y+h)*height+dy));
+      const area=(right-left)*(bottom-top);
+      pixels+=area;
+      if(right-left<200||area>1500000||pixels>width*height*.32)return;
+      plan.push({left,top,width:right-left,height:bottom-top});
+    }
+    return plan;
   }
   function mergeTiles(rows){
     const result=[];
@@ -24,21 +49,29 @@ const FerryPaddle=(()=>{
     // effects. Keep these readings for the retry while the image is alive.
     const artwork=new WeakMap();
     let worker,failed=false,closed=false,rejectPending,timer;
-    function close(){
+    function close(reuse=false){
       closed=true;
       clearTimeout(timer);
-      worker?.terminate();worker=null;
+      if(reuse&&worker&&!failed&&!rejectPending&&!parked){
+        // A completed worker can keep the ONNX sessions, but never a page
+        // listener or an in-flight reply. Cancellation still terminates it.
+        worker.onmessage=worker.onerror=null;
+        parked=worker;
+        idle=setTimeout(()=>{parked?.terminate();parked=null;},20000);
+      }else worker?.terminate();
+      worker=null;
       rejectPending?.(Error("Scan stopped."));
     }
-    async function read(img,detail){
+    async function read(img,detail,focus){
       const width=img.naturalWidth,height=img.naturalHeight;
-      const plan=tiles(width,height);
+      const targeted=retryTiles(width,height,focus),plan=targeted||tiles(width,height);
       if(failed||closed||!self.OffscreenCanvas||!self.createImageBitmap||!plan.length)return;
       try{
-        worker??=new Worker("paddle-worker.js");
+        worker??=acquire();
         const collected=[],retained=artwork.get(img)||new Map();
         for(const [index,tile] of plan.entries()){
-          const image=plan.length===1?await createImageBitmap(img):await createImageBitmap(img,0,tile.top,width,tile.height);
+          const left=tile.left||0,span=tile.width||width;
+          const image=plan.length===1&&!targeted?await createImageBitmap(img):await createImageBitmap(img,left,tile.top,span,tile.height);
           if(closed){image.close();return;}
           const rows=await new Promise((resolve,reject)=>{
           rejectPending=reject;
@@ -48,18 +81,23 @@ const FerryPaddle=(()=>{
             if(data.error)reject(Error(data.error));else resolve(data.rows);
           };
           worker.onerror=event=>{clearTimeout(timer);reject(Error(event.message));};
-          try{worker.postMessage({image,detail,artwork:retained.get(index)},[image]);}catch(error){image.close();reject(error);}
+          try{worker.postMessage({image,detail,artwork:targeted?[]:retained.get(index)},[image]);}catch(error){image.close();reject(error);}
           });
           if(closed)return;
-          retained.set(index,rows.filter(r=>r.isolated||["illustrated","glow","rose"].includes(r.effect)));
+          if(!targeted)retained.set(index,rows.filter(r=>r.isolated||["illustrated","glow","rose"].includes(r.effect)));
           for(const row of rows){
             const [x,y,w,h]=row.box;
             // A cut line belongs to the overlapping neighboring tile.
-            if(plan.length>1&&(tile.top>0&&y<.002||tile.top+tile.height<height&&y+h>.998))continue;
-            collected.push({...row,box:[x,(tile.top+y*tile.height)/height,w,h*tile.height/height]});
+            if(tile.top>0&&y<.002||tile.top+tile.height<height&&y+h>.998)continue;
+            const box=[(left+x*span)/width,(tile.top+y*tile.height)/height,w*span/width,h*tile.height/height];
+            // A cropped neighbor or a clipped detail must never replace a
+            // confirmed line. Artwork remains owned by the full-page pass.
+            if(targeted&&(row.effect||left>0&&x<.004||left+span<width&&x+w>.996||
+              FerryDialogue.coverage(box,focus[index])<.6))continue;
+            collected.push({...row,box});
           }
         }
-        artwork.set(img,retained);
+        if(!targeted)artwork.set(img,retained);
         return plan.length===1?collected:mergeTiles(collected);
       }catch{
         failed=true;close();

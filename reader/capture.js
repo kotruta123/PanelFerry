@@ -96,19 +96,20 @@
     }
     visit(document.body, document.documentElement.lang || "");
     flush();
+    window.__panelFerryAdPolicy?.transcripts?.(document,location,document.documentElement.lang,items);
     const policy=window.__panelFerryClean&&window.__panelFerryAdPolicy;
     function validNext(link){
       if(!link.getAttribute("href"))return false;
-      if(!policy)return true;
       try{
         const destination=new URL(link.href);
-        return policy.samePublisher(destination,location)&&!policy.adURL(destination)&&
-          !link.closest(policy.slots)&&!destination.username&&!destination.password;
+        if(destination.href.split("#")[0]===location.href.split("#")[0]||destination.username||destination.password)return false;
+        if(!policy)return destination.origin===location.origin;
+        return policy.samePublisher(destination,location)&&!policy.adURL(destination)&&!link.closest(policy.slots);
       }catch{return false;}
     }
     let next=Array.from(document.querySelectorAll("a[rel~=next],link[rel~=next]")).find(validNext);
     if (!next) {
-      const labels = new Set(["next", "next chapter", "next page", "следующая глава", "следующая страница", "次の話", "次のページ", "次へ", "다음 화", "다음화", "다음 페이지", "下一話", "下一话", "下一章"]);
+      const labels = new Set(["next", "next chapter", "next page", "next episode", "siguiente", "capítulo siguiente", "capitulo siguiente", "siguiente capítulo", "siguiente capitulo", "página siguiente", "следующая глава", "следующая страница", "次の話", "次のページ", "次へ", "次話", "次のエピソード", "다음 화", "다음화", "다음 페이지", "다음 회차", "다음편", "下一話", "下一话", "下一章", "下一页", "下一頁"]);
       next = Array.from(document.querySelectorAll("a[href]")).find(a => labels.has((a.getAttribute("aria-label") || a.title || a.textContent ||
       "").trim().toLowerCase().replace(/^[ ›»→➜]+|[ ›»→➜]+$/g, ""))&&validNext(a));
     }

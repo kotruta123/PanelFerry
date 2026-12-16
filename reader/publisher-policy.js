@@ -42,5 +42,68 @@
     const site=url=>url.hostname.toLowerCase().replace(/^(?:www|m|mobile)\./,"");
     return a.protocol===b.protocol&&a.port===b.port&&site(a)===site(b);
   }
-  window.__panelFerryAdPolicy=Object.freeze({story,reader,slots,overlays,adURL,protectsContent,promotional,samePublisher});
+  // The publisher's accessible edition is page-indexed, not image-indexed:
+  // covers, empty pages and the credits panel must not shift later dialogue.
+  function transcripts(root,page,lang,items){
+    const approved=url=>url.protocol==="https:"&&!url.port&&!url.username&&!url.password&&
+      /^(?:www\.)?peppercarrot\.com$/.test(url.hostname);
+    if(!approved(page))return;
+    const route=/^\/([a-z]{2})\/webcomic\/(ep(\d{2,3})_[a-zA-Z0-9_-]+)\.html$/.exec(page.pathname);
+    if(!route)return;
+    const [,edition,chapter,number]=route;
+    const labels={en:"Transcript",es:"Transcripción",fr:"Transcription",de:"Transkription",it:"Trascrizione",
+      pt:"Transcript",ru:"Транскрипция",ja:"トランスクリプト",cn:"文字稿",kr:"Transcript"};
+    const expected=({cn:"zh",kr:"ko"})[edition]||edition;
+    const matches=value=>!value||[expected,edition].includes(value.toLowerCase().split(/[-_]/)[0]);
+    if(!labels[edition]||!matches(lang))return;
+    const summaries=root.querySelectorAll("details > summary.webcomic-details");
+    if(summaries.length!==1||summaries[0].textContent.trim()!==labels[edition])return;
+    const details=summaries[0].parentElement;
+    if(!matches(details.closest("[lang]")?.lang)||details.closest("aside,footer,nav,[hidden],[aria-hidden=true]"))return;
+    const credits=/^(?:credits?|créditos?|crédits|crediti|impressum|title|titre|titel|título|titolo|титры|авторы|クレジット|制作人员|制作人員|크레딧)$/iu;
+    const sound=/^(?:sounds?|sound effects?|sfx|sonidos?|sons?|som|suono|geräusch|звук|効果音|音效|효과음|소리)$/iu;
+    const pages=new Map();
+    for(const heading of details.children){
+      if(heading.tagName!=="H2"||!matches(heading.lang)||heading.matches("[hidden],[aria-hidden=true]"))continue;
+      const label=heading.textContent.trim();
+      if(!/^(?:(?:Page|Página|Seite|Страница)\s+\d{1,2}|第\s*\d{1,2}\s*页|\d{1,2}\s*(?:ページ|페이지))$/iu.test(label))continue;
+      const index=Number(label.match(/\d+/)[0]);
+      if(!index)continue;
+      if(pages.has(index))return;
+      const list=heading.nextElementSibling;
+      if(!list||list.tagName!=="DL"||list.childElementCount>128||!matches(list.lang)||list.matches("[hidden],[aria-hidden=true]"))continue;
+      const lines=[];
+      let role="",length=0;
+      for(const row of list.children){
+        if(row.tagName==="DT"){
+          role=row.textContent.trim().replace(/[:：]$/u,"");
+          if(!matches(row.lang)||row.matches("[hidden],[aria-hidden=true]")||credits.test(role)||role.length>80)role="";
+        }else if(role&&row.tagName==="DD"&&matches(row.lang)){
+          if(row.querySelector(":not(b,strong,em,i,br),[hidden],[aria-hidden=true]")||row.matches("[hidden],[aria-hidden=true]"))continue;
+          const text=Array.from(row.childNodes,n=>n.nodeName==="BR"?" ":n.nodeType===8?"":n.textContent).join("").replace(/\s+/gu," ").trim();
+          if(!text||text.length>512)continue;
+          length+=text.length;
+          if(lines.length===48||length>8192)break;
+          lines.push({text,sound:sound.test(role)});
+        }
+      }
+      if(lines.length)pages.set(index,lines);
+    }
+    if(!pages.size)return;
+    let remaining=48000;
+    for(const item of items){
+      if(item.type!=="image"||!item.src||!matches(item.lang)||!matches(item.artLang))continue;
+      let src;
+      try{src=new URL(item.src,page);}catch{continue;}
+      const file=/^\/0_sources\/([^/]+)\/(?:low|hi|high)-res\/([a-z]{2})_Pepper-and-Carrot_by-David-Revoy_E(\d{2,3})P(\d{2})\.jpg$/.exec(src.pathname);
+      if(!approved(src)||!file||file[1]!==chapter||file[2]!==edition||file[3]!==number)continue;
+      const lines=pages.get(Number(file[4]));
+      if(lines){
+        remaining-=JSON.stringify(lines).length;
+        if(remaining<0)break;
+        item.transcript=lines;
+      }
+    }
+  }
+  window.__panelFerryAdPolicy=Object.freeze({story,reader,slots,overlays,adURL,protectsContent,promotional,samePublisher,transcripts});
 })();

@@ -1,7 +1,10 @@
 /* Convert OCR fragments into complete, individually positioned speech regions. */
 const FerryDialogue=(()=>{
-  const shortWords=new Set("no sí si yes oui ja nein da nu não nao sim ok non hey eh ah oh hi hola why qué que va go ou ya moi toi yo tú tu me mi el la uh да нет ах ой ну эх ок ага 嗯 啊 呃 喔 はい うん いや ええ 응 네 아니 왜 뭐 어 예 아 야 아냐 아님 अरे".split(" "));
+  const shortWords=new Set("no sí si yes oui ja nein da nu não nao sim ok non hey eh ah oh hi hola why qué que va go ou ya moi toi yo tú tu me mi el la uh 还 不要 何 は い え うん いや 응 네 아니 왜 뭐 어 예 아 야 아냐 아님 오 अरे да нет ах ой ну эх ок ага 嗯 啊 呃 喔".split(" "));
+  const croppedLatinWords=new Set("in it is if to of or be he we us am an as at by do so up on es de del un una al por te se lo le las los".split(" "));
+  const singleLatinWords=new Set("i a y o à e".split(" "));
   const spanishShort=new Set("me mi te ti tu yo tú él el la lo le se sí si no qué que".split(" "));
+  const shortReactions=new Set("huh yep yup nah ow wow ugh hmm shh sh ay uy ey bah ajá uf".split(" "));
   const east=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
   const normalize=s=>String(s||"").normalize("NFC").replace(/[\p{Cc}]/gu," ").replace(/\s+/gu," ").trim();
   const key=s=>normalize(s).toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
@@ -9,10 +12,11 @@ const FerryDialogue=(()=>{
     let result=normalize(s).replace(/(?:\.(?: *\.)* *)?…+(?: *\.)*|\.(?: *\.){2,}/gu,"…")
       .replace(/\s*([,.!?:;…])/gu,"$1").replace(/…(?=[\p{L}¡¿])/gu,"… ");
     if(lang==="en")result=result.replace(/^\|(?=\s+(?:am|was|do|did|have|had|can|will|would|should|could)(?:n['’]t)?\b)/iu,"I");
-    if(lang==="ja"||lang==="zh"){
+    if(lang==="ja"||lang==="zh"||lang?.startsWith("zh-")){
       result=result.replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー。！？、，])/gu,"$1");
     }
     if(lang==="es"){
+      result=result.replace(/\bse[nñ]or(?:es|as?|itas?)?\b/giu,word=>word.replace("N","Ñ").replace("n","ñ"));
       // A detached accent or decoration may be read as a full stop between
       // a short Spanish function word and its continuation on the next line.
       result=result.replace(/\b(YO ME|[A-ZÁÉÍÓÚÑ]{3,} A)\.\s+(?=[A-ZÁÉÍÓÚÑ]{2})/gu,"$1 ")
@@ -24,6 +28,11 @@ const FerryDialogue=(()=>{
       // In an isolated question the pronoun needs the accent that a tight crop can lose.
       if(/^¿(?:el|tu)\?$/iu.test(result))result=result.replace(/[eu]/iu,c=>c+"\u0301").normalize("NFC");
       result=result.replace(/(^|[ …])i(?=[A-ZÑÁÉÍÓÚÜ]{2,}\b)/gu,"$1¡");
+      // In all-caps print the stem of I can look like a bar or a T.
+      // Require a clause boundary and evidence of a conditional, not a
+      // generic substitution that would also change names/abbreviations.
+      result=result.replace(/(^|[¡¿!?….]\s*)S[|Tl](?=\s+(?:DE TODOS MODOS|ESO ES|ES AS[IÍ]|QUIERES|NO (?:TE|ME|LO|HAY)|TE|TÚ|YO)(?!\p{L}))/gu,"$1SI")
+        .replace(/\b(VIV|SENT|DEC|DORM|SAL|ESCRIB|VEN|SEGU|COMPART|PED|MOR|EXIST|RECIB|SUFR|ABR|PERMIT)[Tl|]R\b/gu,"$1IR");
       result=result.replace(/\b([A-ZÑ]{2,3})…\s*([A-ZÑ]{2,3})(?=\s+\p{L})/gu,(all,a,b)=>{
         if(a.length!==b.length||spanishShort.has(a.toLowerCase())||!spanishShort.has(b.toLowerCase()))return all;
         return Array.from(a).filter((c,i)=>c!==b[i]).length===1?b+"… "+b:all;
@@ -104,14 +113,22 @@ const FerryDialogue=(()=>{
     }
     return result;
   }
+  // Distinctive printed effects can also come from standard OCR, without
+  // a brush-stroke detector. Do not infer this from ordinary verbs like TAP.
+  const effectText=(text,confidence)=>confidence>=.85&&typeof FerryEffects!=="undefined"&&!!FerryEffects.isSound?.(text);
+  const isEffect=row=>!!row.effect||effectText(row.text,row.confidence);
   function sensible(s,confidence,cropped=false){
     const value=normalize(s);
     if(value.length>900||value.length<1||!Number.isFinite(confidence))return false;
     const letters=value.match(/\p{L}/gu)||[];
     if(!letters.length)return false;
+    if(effectText(value,confidence))return true;
     if(letters.length<4&&!east.test(value)){
+      if(shortReactions.has(key(value))&&confidence>=(cropped?.82:.91)&&/^[¡¿]?\p{L}+[?!….]*$/u.test(value))return true;
       if(cropped&&confidence>=.55&&/^mmm(?:\.{2,}|…)$/iu.test(value))return true;
       if(confidence>=(cropped?.69:.88)&&/^(?:…\s*)?(?:¿[A-ZÑÁÉÍÓÚÜ]{1,3}\?|¡[A-ZÑÁÉÍÓÚÜ]{1,3}!)$/iu.test(value))return true;
+      if(letters.length===1&&singleLatinWords.has(key(value)))return confidence>=(cropped?.95:.99);
+      if(cropped&&croppedLatinWords.has(key(value)))return confidence>=.9;
       if(/^(?:ven|voy|ve|tío|tía|él|run)$/u.test(key(value)))return confidence>=(cropped?.86:.91);
       return shortWords.has(key(value))&&confidence>=(cropped?.66:.84);
     }
@@ -120,6 +137,11 @@ const FerryDialogue=(()=>{
     if(cropped&&confidence>=.86&&/^(?:그|으|어|저|아|음|뭐|왜)[.…]{1,6}$/u.test(value))return true;
     if(cropped&&confidence>=.91&&/^[何誰私俺僕君你我他她好是没无行来走不嗯啊えあおうん][!?！？…。]+$/u.test(value))return true;
     if(cropped&&confidence>=.94&&/^[가-힣][!?]$/u.test(value))return true;
+    // A few one-glyph reactions are meaningful without punctuation. Only
+    // accept them from a tight crop with very strong OCR confidence.
+    if(cropped&&confidence>=.96&&/^[啊呀哦欸哎喂哈嗯唉呃喔诶えあおうん오어아야헉흥흠][!?！？…。~～]*$/u.test(value))return true;
+    if(cropped&&confidence>=.93&&/^[谁誰啥哪怎好行是别別慢走来來快停不何えあおうん私俺僕君なは헉흥흠어아응뭐왜][!?！？…。]+$/u.test(value))return true;
+    if(cropped&&confidence>=.97&&/^[谁誰好行走停不何]$/u.test(value))return true;
     if(cropped&&confidence>=.86&&/^[ㅇㅎ][?？!]$/u.test(value))return true;
     if(cropped&&confidence>=.84&&/^…\s*(?:네|예|응)[.?!]?$/u.test(value))return true;
     if(letters.length===1)return shortWords.has(key(value))&&confidence>=.9&&
@@ -159,6 +181,7 @@ const FerryDialogue=(()=>{
   function affinity(a,b,height){
     // A reflowed line already represents the complete vertical balloon.
     if(a.vertical||b.vertical)return -1;
+    if(a.standaloneEffect||b.standaloneEffect)return -1;
     const A=a.box,B=b.box;
     const dx=Math.min(A[0]+A[2],B[0]+B[2])-Math.max(A[0],B[0]);
     const gap=(B[1]-A[1]-A[3])*height;
@@ -183,8 +206,18 @@ const FerryDialogue=(()=>{
   }
   function promotionHeader(rows,width,height){
     if(height<=width)return 0;
-    const top=rows.filter(row=>row.box?.length===4&&row.box[1]+row.box[3]<=Math.min(.42,width*.75/height));
-    if(!top.some(row=>/\b[a-z0-9-]+\s*\.\s*(?:c[o0]m|net|org|club)\b/i.test(row.text)))return 0;
+    const domain=/\b[a-z0-9-]+\s*\.\s*(?:c[o0]m|net|org|club)\b/i;
+    const bottom=row=>row.box[1]+row.box[3];
+    const header=rows.filter(row=>row.box?.length===4&&bottom(row)<=Math.min(.42,width*1.08/height));
+    const top=header.filter(row=>bottom(row)<=width*.75/height);
+    if(!top.some(row=>domain.test(row.text)))return 0;
+    // Stacked promo strips often split the address and invitation across
+    // two different banners. Do not extend the crop into the first balloon.
+    const invitation=header.find(row=>/\bvis[ií]tanos\b/iu.test(row.text));
+    if(invitation&&top.some(row=>domain.test(row.text)&&bottom(row)<invitation.box[1]-width*.12/height)){
+      const end=bottom(invitation)+width*.31/height;
+      return Math.max(...header.filter(row=>bottom(row)<=end).map(bottom));
+    }
     return promotion(top.map(row=>row.text).join(" "))?Math.max(...top.map(row=>row.box[1]+row.box[3])):0;
   }
   function equivalent(a,b,lettering=false){
@@ -192,7 +225,7 @@ const FerryDialogue=(()=>{
     return !!key(a)&&key(a)===key(b);
   }
   function needsLettering(region){
-    return !!region.translated?.trim()&&!region.translationIssue&&
+    return !region.unplaced&&!!region.translated?.trim()&&!region.translationIssue&&
       (region.effect==="title"||!equivalent(region.text,region.translated,true));
   }
   function changesKoreanQuestion(source,translated,target){
@@ -232,8 +265,9 @@ const FerryDialogue=(()=>{
     // Keep independently deskewed lettering intact across retries and native
     // fallback merges. Native OCR can also report fragments of the same words.
     const printed=[];
+    const graphicRow=row=>!!(row.graphic?.print||row.effect==="illustrated"&&row.graphic);
     for(const row of rows){
-      if(!row.graphic?.print||!validBox(row.box)||!visible(row))continue;
+      if(!graphicRow(row)||!validBox(row.box)||!visible(row))continue;
       if(printed.some(prior=>prior.text===row.text&&coverage(prior.box,row.box)>.7))continue;
       printed.push({...row,lang:force||detect(row.text,spanish?"es":row.lang||hint)});
     }
@@ -241,7 +275,7 @@ const FerryDialogue=(()=>{
     for(const row of rows){
       const text=normalize(row.text);
       if(!validBox(row.box)||!text||text.length>900||row.box[2]*width<7||row.box[3]*height<6)continue;
-      if(row.graphic?.print||printed.some(r=>coverage(r.box,row.box)>.6))continue;
+      if(graphicRow(row)||printed.some(r=>coverage(r.box,row.box)>.6))continue;
       const lang=force||detect(text,spanish?"es":row.lang||hint);
       if(!row.paddleFragment&&!sensible(text,row.confidence,!!row.cropped)&&(!(row.cropped||row.group!==undefined)||
           (text.match(/\p{L}/gu)||[]).length<2||row.confidence<.42)) continue;
@@ -265,6 +299,7 @@ const FerryDialogue=(()=>{
       return gap||a.box[0]-b.box[0];
     });
     for(const row of dedup){
+      row.standaloneEffect=isEffect(row);
       let cluster,score=-1;
       for(const bubble of bubbles){
         if(bubble.lines.length>=14)continue;
@@ -338,11 +373,128 @@ const FerryDialogue=(()=>{
     return out;
   }
 
+  // Whole utterances only. Never replace a substring in a name, a longer
+  // sentence, or a previous translation. The columns double as exact source
+  // forms so that a reply works in either direction without an English pivot.
+  const replyLanguages=["en","es","ja","ko","zh-Hans","zh-Hant","ru"];
+  const replyForms={
+    why:["Why","Por qué","どうして","왜","为什么","為什麼","Почему"],
+    who:["Who","Quién","誰","누구","谁","誰","Кто"],
+    what:["What","Qué","何","뭐","什么","什麼","Что"],
+    where:["Where","Dónde","どこ","어디","哪里","哪裡","Где"],
+    when:["When","Cuándo","いつ","언제","什么时候","什麼時候","Когда"],
+    really:["Really","De verdad","本当に","정말","真的","真的","Правда"],
+    huh:["Huh","Eh","え","어","啊","啊","А"],
+    thanks:["Thanks","Gracias","ありがとう","고마워","谢谢","謝謝","Спасибо"],
+    wait:["Wait","Espera","待って","잠깐만","等等","等等","Подожди"],
+    listen:["Hear me out","Escúchame","話を聞いて","내 말 좀 들어","听我说","聽我說","Выслушай меня"],
+    rely:["Count on me","Cuenta conmigo","任せて","나한테 맡겨","交给我吧","交給我吧","Положись на меня"],
+    listening:["I’m all ears","Te escucho","聞いてるよ","듣고 있어","我在听","我在聽","Я слушаю"],
+    kidding:["You’re kidding","Estás de broma","冗談でしょ","농담이지","开玩笑吧","開玩笑吧","Ты шутишь"],
+    concern:["Are you okay","Estás bien","大丈夫","괜찮아","你没事吧","你沒事吧","Ты в порядке"],
+    reassure:["I’m okay","Estoy bien","大丈夫","괜찮아","我没事","我沒事","Я в порядке"],
+    decline:["No, I’m good","No hace falta","大丈夫","괜찮아","不用了","不用了","Не надо"],
+  };
+  const replyKey=text=>text.toLowerCase().replace(/’/gu,"'").replace(/\s+/gu," ").trim();
+  const replies=new Map();
+  for(const [index,row] of Object.entries(replyForms)){
+    row.forEach((text,column)=>{
+      if(column===5&&text===row[4])return;
+      const source=replyLanguages[column].split("-")[0];
+      replies.set(source+":"+replyKey(text),index);
+    });
+  }
+  for(const [key,index] of Object.entries({"ja:なぜ":"why","ja:なんで":"why","ja:だれ":"who","ja:なに":"what","ja:ほんと":"really",
+    "ko:진짜":"really","zh:哪儿":"where","zh:哪兒":"where","es:en serio":"really","en:seriously":"really","en:you okay":"concern",
+    "en:i'm fine":"reassure","en:i'm ok":"reassure","zh:没事":"reassure","zh:沒事":"reassure"}))replies.set(key,index);
+  const questionReplies=new Set(["why","who","what","where","when","really","huh","concern"]);
+  const directQuestions=new Set(["why","who","what","where","when"]);
+  function directQuestion(text,language){
+    if(!language||!text||text.length>24)return;
+    const body=normalize(text).replace(/^[¿…\s]+|[?.!？！。…\s]+$/gu,"");
+    const intent=replies.get(language.split("-")[0]+":"+replyKey(body));
+    if(directQuestions.has(intent))return intent;
+  }
+  const offer=/手伝おう|手伝いましょう|持とうか|도와\s*줄까|도와\s*드릴까요|帮忙吗|幫忙嗎|要我帮|要我幫/u;
+  const welfare=/大丈夫|怪我|平気|괜찮|다쳤|아파|没事|沒事|受伤|受傷/u;
+  // The compact Spanish pivot interprets "dar lástima" as giving something,
+  // then turns a person's adjective into an adverb. Require the complete
+  // contrast and explicit agreement; a bare "sea tierno" has no such cue.
+  function spanishAside(text){
+    const pointing=/^(…\s*)?ah,\s+(esto|eso)([.…!]*)$/iu.exec(text);
+    if(pointing)return (pointing[1]?"…":"")+"А, вот "+(pointing[2].toLowerCase()==="esto"?"это":"оно")+pointing[3];
+    const match=/^(?:más allá de dar lástima|no s[oó]lo da lástima),\s*(tal vez|quizás?|puede que)\s+(?:también )?sea (un poco |algo )?(tiern|lind|simpátic|ingenu|bonit)([ao])([.…!]*)$/u.exec(text.toLowerCase());
+    if(!match)return;
+    const [,doubt,degree,stem,gender,end]=match;
+    const adjective={tiern:"мил",lind:"мил","simpátic":"симпатичен",ingenu:"наивен",bonit:"красив"}[stem];
+    const female=gender==="a";
+    return (doubt==="tal vez"?"Может, ":"Пожалуй, ")+(female?"она не только жалка":"он не только жалок")+
+      ", но и "+(degree?"немного ":"")+(female?adjective.replace(/ен$/u,"н")+"а":adjective)+end;
+  }
+  function localReply(text,from,to,previous=""){
+    const column=replyLanguages.indexOf(to);
+    if(column<0||!from||from===to||text.length>100)return;
+    const source=from.split("-")[0],cleaned=normalize(text).replace(/\.{3,}/gu,"…")
+      .replace(/[！？。]/gu,c=>({"！":"!","？":"?","。":"."})[c]);
+    if(source==="es"&&to==="ru"){
+      const aside=spanishAside(cleaned);
+      if(aside)return aside;
+    }
+    const match=/^(…\s*)?[¿¡]?([^?!….]+)([?!….]*)$/u.exec(cleaned);
+    if(!match)return;
+    const [,pause,body,end]=match,question=end.includes("?");
+    let index=replies.get(source+":"+replyKey(body));
+    if(index==null)return;
+    // A standalone "大丈夫" or "괜찮아" may ask after someone, answer a
+    // concern, or decline an offer. Without a cue, leave it to the model.
+    if(/^(?:大丈夫|괜찮아|没事|沒事)$/u.test(body)){
+      if(question)index="concern";
+      else if(offer.test(previous))index="decline";
+      else if(welfare.test(previous))index="reassure";
+      else return;
+    }
+    if(index!=="kidding"&&questionReplies.has(index)!==question)return;
+    const punctuation=/^(?:ja|zh)/u.test(to)?end.replace(/[!?.]/gu,c=>({"!":"！","?":"？",".":"。"})[c]):end;
+    const prefix=to==="es"?(question?"¿":end.includes("!")?"¡":""):"";
+    return (pause?"…":"")+prefix+replyForms[index][column]+punctuation;
+  }
+
+  const caption=row=>!!(row.caption||row.glowing||row.outlined||row.display||row.graphic?.print);
+  // A small model can interpret 晴れる as "be all right" (a mood or a
+  // problem clearing up). With a calendar expression as the only subject,
+  // make the weather sense explicit while retaining tense and uncertainty.
+  // Do not touch e.g. 気分が晴れる, 疑いが晴れる or the idiom 晴れて卒業.
+  function localInput(text,from){
+    if(from!=="ja"||!text.includes("晴れ"))return text;
+    const forms={る:"なる",た:"なった",ます:"なります",ました:"なりました",そう:"なりそう",ない:"ならない"};
+    return text.replace(/(^|[。！？…、,「\n])((?:今日|明日|明後日|昨日|一昨日|きょう|あす|あした|あさって|きのう|今週末|週末|来週|今夜|今朝|夕方|午後|午前中?|[月火水木金土日]曜(?:日)?)(?:の(?:朝|夜|午後|午前中?))?(?:には|から|まで|こそ|は|も)?[、,]?)晴れ(る|た|ます|ました|そう|ない)(?![\p{Script=Han}\p{Script=Katakana}])/gu,
+      (_,boundary,when,form)=>boundary+when+"晴れた天気に"+forms[form]);
+  }
+  // Spanish first-person agreement is evidence about the speaker. Third
+  // person nouns and vocatives are not. Carry it only through a continuous
+  // run of captions, never across alternating speech bubbles.
+  function spanishVoices(rows){
+    const voices=new Map();
+    let narrator="";
+    for(const row of rows){
+      if(!row?.text||row.incomplete){narrator="";continue;}
+      if(effectText(row.text,row.confidence))continue;
+      if(row.lang!=="es"||row.lettering===false){narrator="";continue;}
+      if(!caption(row))narrator="";
+      const lower=row.text.toLowerCase().replace(/[…\s]+/gu," ");
+      const gender=lower.match(/\b(?:yo mism|(?:estoy|soy|yo estaba|me siento|me sentí|me vuelvo|me volví|me quedé) (?:muy |tan |algo |un poco )?(?:sol|cansad|asustad|preocupad|segur|list|nervios|decepcionad|enamorad|confundid|loc|avergonzad|sorprendid|herid|agotad|enfadad|content|casad|solter))([ao])\b/u)?.[1];
+      const voice=gender==="a"?"female":gender==="o"?"male":narrator;
+      if(voice)voices.set(row,voice);
+      if(caption(row))narrator=voice;
+    }
+    return voices;
+  }
+
   function visible(region){
-    return !!region&&!!normalize(region.text)&&(region.edited||
+    return !!region&&!!normalize(region.text)&&(region.edited||region.publisherLine!==undefined||
       region.isolated&&region.confidence>=.94&&/^[가-힣]$/u.test(region.text)||
       region.effect==="illustrated"&&region.confidence>=.75||
       region.effect==="tilted"&&region.graphic?.print&&region.confidence>=.81||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion};
+  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,directQuestion,caption,spanishVoices,localInput};
 })();
