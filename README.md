@@ -1,6 +1,6 @@
-# Panel Ferry: Manga Translator 2.13.5
+# Panel Ferry: Manga Translator 2.14.0
 
-Panel Ferry 2.13.5 targets Android (build 46) and the web. It reads translated websites, manga and webtoons from supported publisher links and opens local images or ZIP/CBZ comics.
+Panel Ferry 2.14.0 targets Android (build 47) and the web. It reads translated websites, manga and webtoons from supported publisher links and opens local images or ZIP/CBZ comics.
 
 Guests can translate offline for free without registering or a daily chapter limit. Download the required language packs once while online; opening a website also needs the internet. Sign in for online AI translation that uses story context, with up to two free chapters per UTC day. Retries and language changes on the same chapter that day count once. Panel Ferry Plus removes the AI chapter cap and app ads. Translation services have their own capacity limits. The Android store price is configured in Google Play. [Google Play setup and store listing](store/GOOGLE-PLAY.md)
 
@@ -14,12 +14,14 @@ Android is in `android/`, the shared reader in `reader/`, browser packaging in `
 
 ## Install and use
 
-- Get the Android debug APK from the matching GitHub Actions workflow run and install it on a test device or emulator. An in-place update that retains reading history requires the existing Android signing identity. The package identifier is `studio.panelferry.reader`, version 2.13.5 (build 46).
+- The loading card hides automatic scrolling when you open a chapter. If a site needs interaction on Android, tap **View website**, navigate to the chapter, then **Scan page**. Automatic scanning stops while you're browsing manually. **Prepare next** runs behind the current chapter.
+- Get the Android debug APK from the matching GitHub Actions workflow run and install it on a test device or emulator. An in-place update that retains reading history requires the existing Android signing identity. The package identifier is `studio.panelferry.reader`, version 2.14.0 (build 47).
 - Paste a link, choose a title in **Library**, or open **New original chapters** for recent releases from NAVER WEBTOON and Shōnen Jump+. Pick a target language. The default **On-device** option prepares the language packs it needs on first use and caches them. No account is required. Android uses ML Kit for supported languages. English, Russian and Romanian are among the choices. Model availability varies with the device and language pair.
 - Android includes OCR models for common Latin, Chinese, Japanese, Korean and Devanagari scripts. The lightweight English, Spanish and Korean Tesseract models are also included as a fallback. The reader groups detected speech and recognizes isolated Hangul inside bubbles as well as large captions. Offline dialogue uses nearby lines to disambiguate short Korean exchanges. Edit a repeated line to apply the correction to other unedited exact matches in that chapter. Less common script models may be fetched automatically.
 - In **Translation options**, signed-in readers can select **Multiple AI checks** under **AI translation**. It uses a second online draft when Cloud AI is available. Add optional **Chapter context** to give the selected services names, relationships and narrative perspective.
 - Use **Review sections** to locate and correct missing dialogue. **Retry remaining** runs a detailed scan on affected panels. In the online modes, use **Edit dialogue → Translate this line again** to preview a correction in context.
 - Verified readers can select **Remember this translation** while editing dialogue. The correction applies to the same words, punctuation, case and language pair in later chapters on this device. Review or remove it in **Settings → Reader tools → Saved translations**. The dictionary is not uploaded to train an AI model.
+- The reader can also reuse an explicitly introduced name or a consistently translated sign within one chapter. Conflicting readings, uncertain scans and private corrections are excluded. This temporary vocabulary is distinct from your saved translations.
 - The guide and sample include all 20 reading languages offline. If the scanner cannot safely remove an original word, look under **Text on this page** below the panel to read and edit its translation.
 - In supported Pepper & Carrot editions, the scanner matches the publisher's page transcript to detected words. Look under **Text on this page** or **Dialogue** for translated signs, labels and sounds without a reliable position. These appear after their original page in the PDF, without erasing unverified areas.
 - **Download or share** prepares a translated PDF or a text transcript. Check the preview and review warnings before saving. **Save offline** keeps the chapter available inside the app.
@@ -45,7 +47,7 @@ Sign in under **Settings → Account**. A verified account can sync catalog prog
 
 ## Build
 
-- Android uses application ID `studio.panelferry.reader`, version 2.13.5, build 46, minimum Android 9 (API 28), target API 36 and build tools 36.0.0. Use JDK 17 and Android SDK 36. Run `gradlew.bat :app:assembleDebug :app:bundleRelease` from `android` to build locally.
+- Android uses application ID `studio.panelferry.reader`, version 2.14.0, build 47, minimum Android 9 (API 28), target API 36 and build tools 36.0.0. Use JDK 17 and Android SDK 36. Run `gradlew.bat :app:assembleDebug :app:bundleRelease` from `android` to build locally.
 - Set PANELFERRY_KEYSTORE and PANELFERRY_STORE_PASSWORD to the existing private release credentials. Use :app:bundleRelease for the Play bundle and :app:assembleRelease for a universal APK. Pass -PpanelFerryInstallerAbi=arm64-v8a to build only the ARM64 installer.
 - Web: from the repository root, run `node tools/build_pages.mjs` with Node.js 22. Serve `outputs/pages/` over HTTP for local testing. The Pages workflow builds the web reader and Android downloads from one commit.
 - See [store/RELEASE.md](store/RELEASE.md) and [backend/README.md](backend/README.md) for store and Firebase details.

@@ -30,8 +30,8 @@ android {
         applicationId 'studio.panelferry.reader'
         minSdk 28
         targetSdk 36
-        versionCode 46
-        versionName '2.13.5'
+        versionCode 47
+        versionName '2.14.0'
         def installerAbi = providers.gradleProperty("panelFerryInstallerAbi").orNull
         if (installerAbi) ndk { abiFilters installerAbi }
     }

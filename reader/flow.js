@@ -40,7 +40,7 @@ const FerryFlow=(()=>{
     return !item.detailedRetry&&needsReview(item);
   }
   const knownSound=region=>typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(region.text,"en",FerryDialogue.isEffect(region),region.graphic);
-  const personal=(row,lookup)=>row.edited||row.manual||row.translationProvider==="Saved translation"||
+  const personal=(row,lookup)=>row.edited||row.manual||row.chapterTerm||row.translationProvider==="Saved translation"||
     row.translationProvider==="Manual correction"||lookup?.has(row.text);
   function contextRows(items,lookup){
     return items.flatMap(it=>{
@@ -550,10 +550,11 @@ const FerryFlow=(()=>{
           // instead of letting the transport trim away older turns blindly.
           const chapter=contextAI?chapterContext(doc,first,target,subset.items,horde?1050:550,lookup):"";
           const retrying=subset.items.some(it=>it.translationIssue||it.detailedRetry);
+          const vocabulary=!options.fresh&&!retrying&&FerryDialogue.chapterVocabulary(doc.items,first,subset.items,target,lookup);
           phase="Translating text and dialogue";events.status?.();
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{
             if(valid(stamp)){phase=t&&d?p+" · "+d+" / "+t:p;events.status?.();}
-          },events.packs,()=>valid(stamp),{...options,neighbors,chapter,prose:!doc.comic,retrying,preview:items=>{
+          },events.packs,()=>valid(stamp),{...options,neighbors,chapter,vocabulary,prose:!doc.comic,retrying,preview:items=>{
             if(valid(stamp))selected.forEach((i,j)=>showDraft(i,items[j].regions));
           }});
           if(!valid(stamp))return;
@@ -621,7 +622,7 @@ const FerryFlow=(()=>{
           delete it.detailedRetry;
           for(const r of it.regions||[]){
             if(r.edited&&target===to)continue;
-            delete r.translated;delete r.edited;delete r.translationIssue;delete r.translationProvider;delete r.aiIssue;delete r.visionTarget;
+            delete r.translated;delete r.edited;delete r.translationIssue;delete r.translationProvider;delete r.aiIssue;delete r.visionTarget;delete r.chapterTerm;
           }
           if(it.ocr==="failed")resetPanel(i);else changed(i);
         }

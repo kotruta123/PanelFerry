@@ -99,9 +99,22 @@ const FerryLettering=(()=>{
   }
   function backdrop(data,w,h){
     if(w<10||h<8)return null;
+    // Uncompressed black/white strips often have an exactly solid margin.
+    // Check just that ring; skip four sets of median sorts on a match.
+    const [r,g,b]=sample(data,0);
+    let solid=true;
+    edge:for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      if(x===3&&y>=3&&y<h-3)x=w-3;
+      const i=4*(y*w+x);
+      if(data[i]!==r||data[i+1]!==g||data[i+2]!==b||data[i+3]<247){solid=false;break edge;}
+    }
+    if(solid){
+      const central=[r,g,b],mean=luminance(central);
+      return mean>99&&mean<153?null:{central,gradients:Array(4).fill(central),mean};
+    }
     const ring=[],corners=[[],[],[],[]];
     for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-      if(x>2&&x<w-3&&y>2&&y<h-3)continue;
+      if(x===3&&y>=3&&y<h-3)x=w-3;
       const i=(y*w+x)*4;if(data[i+3]<247)return null;
       const color=sample(data,i);ring.push(color);
       const top=y<h*.25,low=y>h*.75,left=x<w*.25,right=x>w*.75;
@@ -142,7 +155,7 @@ const FerryLettering=(()=>{
       if(y&&sides.some((side,i)=>deviation(side,rows[y-1][i])>34))return null;
       rows.push(sides);
       for(let x=0;x<w;x++){
-        if(x>=3&&x<w-3&&y>=3&&y<h-3)continue;
+        if(x===3&&y>=3&&y<h-3)x=w-3;
         if(data[(y*w+x)*4+3]<247)return null;
         const fx=x/(w-1),color=left.map((value,c)=>value*(1-fx)+right[c]*fx);
         if(deviation(at(x),color)<=19)near++;
@@ -905,7 +918,7 @@ const FerryLettering=(()=>{
   // stem concentrates in fewer columns when we undo its slant. Comparing
   // both directions keeps rounded letters and random diagonals upright.
   function printStyle(data,w,h,lines,layer,text){
-    if(!layer?.background||(!layer.flat&&!layer.uniform)||layer.tint||layer.textured)return;
+    if(!layer?.background||(!layer.flat&&!layer.uniform&&!layer.pastel)||layer.tint||layer.textured)return;
     const letters=text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu);
     if(!letters||letters.length<4||letters.length<text.replace(/\s/gu,"").length*.58)return;
     const [x,y,a,b]=lines.reduce((longest,line)=>line[2]>longest[2]?line:longest);
@@ -940,7 +953,7 @@ const FerryLettering=(()=>{
     // Ink area divided by the number of horizontal and vertical stroke
     // runs estimates pen width independently of the size of the print.
     const caps=letters.every(l=>l===l.toUpperCase());
-    const stroke=count/runs/height,normal=caps?.12:.087;
+    const stroke=count/runs/height,normal=caps?.12:height<18?.095:.087;
     const weight=stroke>normal*1.60?850:stroke>=normal?700:400;
     const cap=Math.round(height*(caps?1.5:1.28));
     // Favor the solid ink over the antialiased boundary. Unlike a generic
@@ -953,11 +966,50 @@ const FerryLettering=(()=>{
     }
     return {italic,weight,cap};
   }
+  // Tighten a single cloud-shaped balloon to its solid black lettering.
+  // Artwork in the colored corners must never become part of the mask.
+  // Outside the OCR line accept only the third beat of a verified ellipsis.
+  function paperLine(data,w,h,[x,y,a,b]){
+    if(b<12||a<b*1.8)return null;
+    let l=w,r=0,t=h,d=0,total=0,dark=0;
+    const columns=new Uint16Array(w),tops=new Uint16Array(w).fill(h);
+    for(let i=0;i<w*h;i++){
+      const p=4*i,red=data[p],green=data[p+1],blue=data[p+2];
+      if(Math.max(red,green,blue)>=155||chroma(red,green,blue)>24)continue;
+      const u=i%w,v=Math.floor(i/w);
+      l=Math.min(l,u);r=Math.max(r,u);t=Math.min(t,v);d=Math.max(d,v);
+      total++;if(green<90)dark++;
+      columns[u]++;tops[u]=Math.min(tops[u],v);
+    }
+    // A single gray pixel near a JPEG boundary is not a glyph.
+    if(columns[l]===1&&!columns[l+1]){l++;while(l<r&&!columns[l])l++;}
+    if(columns[r]===1&&!columns[r-1]){r--;while(r>l&&!columns[r])r--;}
+    if(!total||dark<total*.46||l<2||t<2||r>=w-2||d>=h-2||t<y-2||d>y+b+2||
+       d-t+1<b*.45||r-l+1<a*.56||l<x-b*.32||r>x+a+b*.32)return null;
+    function dots(start,step){
+      let n=0;
+      for(let i=0;i<3;i++){
+        const first=n;
+        while(n<w&&columns[start+n*step])n++;
+        if(n===first||n-first>b*.23)return false;
+        for(let j=first;j<n;j++){
+          const col=start+j*step;
+          if(columns[col]>b*.23||tops[col]<d-b*.23)return false;
+        }
+        if(i===2)return true;
+        const previous=n;
+        while(n<w&&!columns[start+n*step])n++;
+        if(n-previous>b*.3)return false;
+      }
+    }
+    if(l<x-2&&!dots(l,1)||r>x+a+2&&!dots(r,-1))return null;
+    return [l,t,r-l+1,d-t+1];
+  }
   // A rounded balloon can put several corners of an otherwise clean OCR
   // rectangle outside the paper. Try this only after ordinary repair fails.
   function curvedPaper(data,w,h,lines,region){
     if(region.paddle||region.effect||!region.cropped||region.outlined||region.glowing||
-        region.confidence<.72||!region.ink||lines.length<2||lines.length>12||w*h>260000||
+        region.confidence<.72||!region.ink||lines.length>12||w*h>260000||
         lines.some(([x,y,a,b])=>a<b||b<8||x<1||y<1||x+a>=w||y+b>=h))return null;
     let paper=0;
     for(let i=0;i<data.length;i+=4){
@@ -965,6 +1017,11 @@ const FerryLettering=(()=>{
       if(Math.min(data[i],data[i+1],data[i+2])>=240)paper++;
     }
     if(paper<w*h*.57)return null;
+    if(lines.length===1){
+      const line=region.confidence>=.8&&paperLine(data,w,h,lines[0]);
+      if(!line)return null;
+      lines=[line];
+    }
     const layer=printedLayer(data,w,h,lines,{bright:true});
     if(!layer?.uniform||layer.white||Math.min(...layer.background)<235)return null;
     // Every baseline must have dark, detached strokes. Reject even a
@@ -975,7 +1032,11 @@ const FerryLettering=(()=>{
     for(let y=0,p=0;y<h;y++)for(let x=0;x<w;x++,p++){
       const i=p*4,alpha=layer.rgba[i+3],r=data[i],g=data[i+1],b=data[i+2];
       if(Math.min(r,g,b)>210)continue;
-      if(chroma(r,g,b)>46){
+      // A brown or colored sliver in the corner is often the art beyond
+      // the curve, not a dark letter. Keep it only if the rim was traced
+      // all the way through that pixel and would leave it untouched.
+      if(chroma(r,g,b)>46||!alpha&&chroma(r,g,b)>32&&
+        (x<w*.18||x>w*.82)&&(y<h*.28||y>h*.72)){
         if(alpha>16)return null;
         continue;
       }
@@ -1002,7 +1063,92 @@ const FerryLettering=(()=>{
     }
     layer.flat=false;
     layer.reserve=Math.max(layer.reserve,Math.ceil(w*.07));
+    if(lines.length===1)layer.recoveredLine=lines[0];
     return layer;
+  }
+
+  // Pale tinted balloons sometimes let changing scenery show through.
+  // A single sampled color or interpolation between the crop's edges
+  // would replace the lettering with stripes of the surrounding panel.
+  // Require a coherent interior, then sample only local clean paper.
+  function pastelPaper(data,w,h,lines,region){
+    // A publisher line is set only after a folded-text match to local OCR.
+    // Index zero is valid. Keep all geometry and paper checks independent.
+    const matched=Number.isInteger(region.publisherLine)&&region.publisherLine>=0&&lines.length>1;
+    if(region.paddle||region.effect||!region.cropped||region.glowing||region.outlined||
+       !region.ink||region.confidence<(matched?.75:.78)||lines.length>10||w*h>160000||
+       lines.some(([l,t,a,b])=>b<10||b>64||a<b*1.35||l<2||t<2||l+a>w-2||t+b>h-2))return null;
+    const n=w*h;
+    let paper=0,r=0,g=0,b=0;
+    for(let i=0;i<n;i++){
+      const j=4*i;
+      if(data[j+3]!==255)return null;
+      const x=data[j],y=data[j+1],z=data[j+2],tone=chroma(x,y,z);
+      if(tone<18||tone>70||Math.min(x,y,z)<128||x+2*y+z<680)continue;
+      paper++;r+=x;g+=y;b+=z;
+    }
+    if(paper<n*.55)return null;
+    const color=[r,g,b].map(v=>Math.round(v/paper));
+    const distance=new Uint8Array(n).fill(254),clean=new Uint8Array(n);
+    for(let i=0;i<n;i++){
+      const j=i*4;
+      const a=data[j],b=data[j+1],c=data[j+2];
+      if(a+2*b+c>=670&&Math.max(Math.abs(a-color[0]),Math.abs(b-color[1]),Math.abs(c-color[2]))<=48)clean[i]=1;
+    }
+    for(const [x,y,a,b] of lines){
+      let count=0,samples=0;
+      const right=Math.ceil(x+a);
+      for(let row=Math.floor(y)-1;row<=Math.ceil(y+b);row++){
+        // A terminal dot can straddle the last column of a tight OCR
+        // box. Follow only contiguous ink near the baseline, never a
+        // separate mark. The two-pixel clear fringe is still required.
+        const end=matched&&right<=w-5&&row>=y+b*.55?right+2:right;
+        for(let col=Math.floor(x)-1;col<=end;col++){
+          const i=row*w+col,j=i*4;
+          if(col>right&&distance[i-1]!==0&&distance[i-1-w]!==0)break;
+          if(clean[i]){samples++;continue;}
+          const r=data[j],g=data[j+1],blue=data[j+2];
+          if(r+2*g+blue>=600||chroma(r,g,blue)>52)continue;
+          count++;distance[i]=0;
+        }
+      }
+      if(count<a*b*.035||count>a*b*.45||samples<a*b*.45)return null;
+    }
+    spread(distance,w);
+    // Never bridge a dark stroke to the outer artwork or another line.
+    // Include a narrow antialias fringe in the repair, not the whole box.
+    for(let i=0;i<n;i++){
+      if(!distance[i]||distance[i]>2||clean[i])continue;
+      const j=i*4;
+      const tone=data[j]+2*data[j+1]+data[j+2],tint=chroma(data[j],data[j+1],data[j+2]);
+      if(tint>72||tone<560&&!(distance[i]===1&&tint>52&&tone>=410))return null;
+    }
+    const rgba=new Uint8ClampedArray(data.length);
+    const directions=[1,w,w-1,w+1];
+    for(let i=0;i<n;i++){
+      if(distance[i]>2)continue;
+      const x=i%w,y=Math.floor(i/w);
+      let red=0,green=0,blue=0,total=0;
+      for(const d of directions){
+        const dx=d===w?0:d===w-1?-1:1;
+        const before=Math.min(14,dx===0?w:dx<0?w-1-x:x,d===1?h:y);
+        const after=Math.min(14,dx===0?w:dx<0?x:w-1-x,d===1?h:h-1-y);
+        let a=1,b=1;
+        while(a<=before&&(distance[i-a*d]<3||!clean[i-a*d]))a++;
+        while(b<=after&&(distance[i+b*d]<3||!clean[i+b*d]))b++;
+        if(a>before||b>after)continue;
+        const l=(i-a*d)*4,t=(i+b*d)*4;
+        const weight=1/((a+b)*(a+b));
+        red+=weight*(b*data[l]+a*data[t]);
+        green+=weight*(b*data[l+1]+a*data[t+1]);
+        blue+=weight*(b*data[l+2]+a*data[t+2]);
+        total+=weight*(a+b);
+      }
+      if(!total)return null;
+      const p=4*i;
+      rgba[p]=red/total;rgba[p+1]=green/total;rgba[p+2]=blue/total;rgba[p+3]=255;
+    }
+    return {rgba,background:color,foreground:"#171717",flat:false,pastel:lines};
   }
   function sampleRepair(img,region,box,wide=false,foil=false){
     const W=img.naturalWidth,H=img.naturalHeight;
@@ -1078,7 +1224,7 @@ const FerryLettering=(()=>{
           printedLayer(pixels,w,h,accent?refined:lines,{lightBalloon:true,...edges}))||
         (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||
         (captions&&!region.paddle&&lines.length>1&&printedLayer(pixels,w,h,lines,edges))||
-        repair(pixels,w,h,lines)||curvedPaper(pixels,w,h,lines,region);
+        repair(pixels,w,h,lines)||curvedPaper(pixels,w,h,lines,region)||pastelPaper(pixels,w,h,lines,region);
       // Short printed reactions can use headline type even without an
       // exclamation point. Preserve that emphasis on verified uniform paper.
       const enlarged=burst||region.paddle&&!region.outlined&&layer?.uniform&&lines.length===1&&
@@ -1122,13 +1268,23 @@ const FerryLettering=(()=>{
           const l=x+a,t=y+b,r=l+ww,d=t+hh;
           // A burst can share a white border with the next balloon. Its neighbor
           // may still be in the translation queue when this mask is cached.
-          if(region.lang==="es"&&others.some(other=>other!==region&&other.lang==="es"&&
-            (other.translated||other.cropped&&other.confidence>=.85&&Math.max(t-bottom,top-d)>lineHeight*.3)&&
-            !other.incomplete&&!other.translationIssue&&other.ink?.some(([a,b,c,d])=>
-              Math.min(r,(a+c)*W)-Math.max(l,a*W)>=ww*.72&&Math.min(t+hh,(b+d)*H)-Math.max(t,b*H)>=hh*.55)))continue;
+          const gap=Math.max(top-d,t-bottom);
+          const detached=region.cropped&&region.lang&&gap>Math.max(4,lineHeight*.48);
+          if((region.lang==="es"||detached)&&others.some(other=>{
+            if(other===region||other.lang!==region.lang||other.incomplete||other.uncertainBox||
+               other.translationIssue||!other.ink?.length)return false;
+            const known=region.lang==="es"&&(other.translated||other.cropped&&other.confidence>=.85&&gap>lineHeight*.3)||
+              detached&&other.cropped&&region.confidence>=.75&&other.confidence>=.75;
+            // Confidence in the words can be lower than confidence in
+            // their position. On white paper require two separate blocks
+            // of print and a close match to the measured neighboring line.
+            if(!known&&!(detached&&other.cropped&&lines.length>1&&other.ink.length>1&&
+               Math.min(...color)>=240&&region.confidence>=.62&&other.confidence>=.62))return false;
+            return other.ink.some(([a,b,c,d])=>Math.min(r,(a+c)*W)-Math.max(l,a*W)>=ww*(known?.72:.90)&&
+              Math.min(t+hh,(b+d)*H)-Math.max(t,b*H)>=hh*(known?.55:.75));
+          }))continue;
           const overlapLeft=Math.max(l,left),overlapRight=Math.min(r,right);
           if(overlapRight-overlapLeft<Math.min(ww,layer.w)*.34||hh<lineHeight*.35)continue;
-          const gap=Math.max(top-d,t-bottom);
           if(gap>Math.min(96,Math.max(lineHeight,hh)))continue;
           // A dark separator across the shared columns identifies a different balloon.
           const gapTop=d<=top?d:bottom,gapBottom=d<=top?top:t;
@@ -1142,6 +1298,13 @@ const FerryLettering=(()=>{
           if(separated<(overlapRight-overlapLeft)*.65)return null;
         }
       }
+    }
+    if(layer.recoveredLine){
+      // The cloud's pointed end can be well inside the OCR rectangle.
+      // Position the translation on the actual print, not on that point.
+      const [a,d,ww,hh]=layer.recoveredLine;
+      const pad=Math.min(4,d,layer.h-d-hh);
+      return {frame:layer.box,inset:0,textFrame:[(left+a)/W,(top+d-pad)/H,ww/W,(hh+2*pad)/H]};
     }
     let l=left,r=right,t=top,b=bottom;
     // Keep the original dialogue centered while measuring clear space on both sides.
@@ -1519,7 +1682,8 @@ const FerryLettering=(()=>{
   }
   function letteredCanvas(img,layer,text){
     const [x,y,w,h]=layer.frame,W=img.naturalWidth,H=img.naturalHeight;
-    const [,textTop,,textHeight]=layer.textFrame||layer.frame;
+    const [textLeft,textTop,textWidth,textHeight]=layer.textFrame||layer.frame;
+    const middle=(textLeft-x+textWidth/2)*W;
     const center=(textTop-y+textHeight/2)*H;
     const c=document.createElement("canvas");c.width=Math.round(w*W);c.height=Math.round(h*H);
     try{
@@ -1559,8 +1723,8 @@ const FerryLettering=(()=>{
       const max=Math.min(layer.style?.cap||100,Math.floor(c.height*.80),Math.max(12,Math.round(W*scale)));
       // Narrow replies can contain a single long inflected word. Use the
       // actual printable width as well as the page scale for the lower bound.
-      const available=c.width-5-2*layer.inset-(layer.style?.italic?Math.ceil(max*.18):0);
-      const min=Math.max(5,Math.min(Math.ceil(W*.013),Math.floor(textHeight*H*.52),Math.floor(available/9)));
+      const available=Math.round(textWidth*W)-5-2*layer.inset-(layer.style?.italic?Math.ceil(max*.18):0);
+      const min=Math.max(5,Math.min(max,Math.ceil(W*.013),Math.floor(textHeight*H*.52),Math.floor(available/9)));
       const layout=fitLines(ctx,text,available,Math.round(textHeight*H)-4,min,max,layer.darkTitle,layer.style);
       if(layout){
         const {lines,size,step:lineHeight}=layout;
@@ -1575,8 +1739,8 @@ const FerryLettering=(()=>{
         }
         lines.forEach((line,i)=>{
           const y=center+(i-(lines.length-1)/2)*lineHeight;
-          if(layer.tint&&!layer.darkTitle)ctx.strokeText(line,c.width/2,y);
-          ctx.fillText(line,c.width/2,y);
+          if(layer.tint&&!layer.darkTitle)ctx.strokeText(line,middle,y);
+          ctx.fillText(line,middle,y);
         });
         return c;
       }
@@ -1621,13 +1785,20 @@ const FerryLettering=(()=>{
   // Composite the verified flat crop at native resolution first. Do not
   // extend it into the larger text frame or change PDF artwork alpha.
   function backing(ctx,img,layer,frame,publisher=false){
-    if(!layer?.flat||layer.reserve||layer.effect||layer.tint)return;
+    if(!(layer?.flat||layer?.pastel)||layer.reserve||layer.effect||layer.tint)return;
     const W=img.naturalWidth,H=img.naturalHeight;
     const left=Math.round(layer.box[0]*W),top=Math.round(layer.box[1]*H);
     const x=left-Math.round(frame[0]*W),y=top-Math.round(frame[1]*H);
     ctx.save();
     ctx.globalCompositeOperation="destination-over";
-    if(publisher){
+    if(layer.pastel){
+      // Only back the verified lettering runs. Their padded crop can
+      // contain the edge of the balloon and ordinary colored artwork.
+      ctx.beginPath();
+      for(const [l,t,w,h] of layer.pastel)ctx.rect(x+Math.floor(l)-2,y+Math.floor(t)-2,Math.ceil(w)+5,Math.ceil(h)+5);
+      ctx.clip();
+      ctx.drawImage(img,left,top,layer.w,layer.h,x,y,layer.w,layer.h);
+    }else if(publisher){
       // Reusing the verified paper color compresses better than sending
       // the source crop through the size-limited native bridge.
       ctx.fillStyle=hexColor(layer.background);

@@ -32,6 +32,7 @@ jobs:
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/website-layout.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/fullscreen.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/web-import.mjs
+      - run: CHROME_PATH="$(command -v google-chrome)" node tests/scan-cover.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/cloud-vision.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/follows.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/export.mjs

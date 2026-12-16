@@ -143,14 +143,16 @@ const FerryDialogue=(()=>{
   }
   // Distinctive printed effects can also come from standard OCR, without
   // a brush-stroke detector. Do not infer this from ordinary verbs like TAP.
-  const effectText=(text,confidence)=>confidence>=.85&&typeof FerryEffects!=="undefined"&&!!FerryEffects.isSound?.(text);
-  const isEffect=row=>!!row.effect||effectText(row.text,row.confidence);
+  const effectText=(text,confidence,cropped=false)=>typeof FerryEffects!=="undefined"&&
+    (confidence>=.85?!!FerryEffects.isSound?.(text):
+      confidence>=(cropped?.7:.8)&&!!FerryEffects.isRepeatedSound?.(text));
+  const isEffect=row=>!!row.effect||effectText(row.text,row.confidence,!!row.cropped);
   function sensible(s,confidence,cropped=false){
     const value=normalize(s);
     if(value.length>900||value.length<1||!Number.isFinite(confidence))return false;
     const letters=value.match(/\p{L}/gu)||[];
     if(!letters.length)return false;
-    if(effectText(value,confidence))return true;
+    if(effectText(value,confidence,cropped))return true;
     if(letters.length<4&&!east.test(value)){
       if(confidence>=(cropped?.86:.95)&&/^[¡¿]?[\p{L}\p{M}]+\s*[!?؟.…।]*$/u.test(value)&&
         compactReplies.has(replyKey(value.replace(/^[¡¿]|[!?؟.…।]+$/gu,""))))return true;
@@ -460,8 +462,10 @@ const FerryDialogue=(()=>{
   for(const [key,index] of Object.entries({
     "ja:えっ":"huh","ja:どうしてですか":"why","ja:分かった":"okay","ja:わかったよ":"okay","ja:ありがとうね":"thanks",
     "ja:ごめんね":"sorry","ja:たすけて":"help","ja:おねがい":"please","ja:やめろ":"stop",
+    "ja:なぜですか":"why","ja:誰ですか":"who","ja:何ですか":"what","ja:どこですか":"where","ja:いつですか":"when",
     "ko:예":"yes","ko:아니요":"no","ko:아뇨":"no","ko:알았어":"okay","ko:도와줘":"help","ko:살려줘":"help",
     "ko:미안해":"sorry","ko:고마워요":"thanks","ko:잠깐":"wait","ko:잠시만":"wait","ko:왜요":"why","ko:누구야":"who",
+    "ko:뭐야":"what","ko:뭐예요":"what","ko:뭡니까":"what","ko:누구세요":"who","ko:누구예요":"who","ko:언제야":"when",
     "zh:好":"okay","zh:好吧":"okay","zh:行":"okay","zh:怎么了":"whatHappened","zh:怎麼了":"whatHappened",
     "zh:谢谢你":"thanks","zh:謝謝你":"thanks","zh:等一下":"wait","zh:快":"hurry",
     "es:de veras":"really","es:perdón":"sorry","es:ayuda":"help","es:apúrate":"hurry","es:de acuerdo":"okay",
@@ -474,6 +478,117 @@ const FerryDialogue=(()=>{
   const eitherTone=new Set(["kidding","yes","yeah","no","okay"]);
   const directQuestions=new Set(["why","who","what","where","when","how"]);
   const missingAccent=new Map([["que","what"],["quien","who"],["donde","where"],["cuando","when"],["por que","why"],["como","how"]]);
+  function punctuate(word,to,end,pause=false){
+    const punctuation=/^(?:ja|zh)/u.test(to)?end.replace(/[!?.]/gu,c=>({"!":"！","?":"？",".":"。"})[c]):
+      to==="ar"?end.replace(/\?/gu,"؟"):to==="hi"?end.replace(/\./gu,"।"):to==="fr"&&/^[!?]/u.test(end)?"\u202f"+end:end;
+    const prefix=to==="es"?(end.includes("?")?"¿":end.includes("!")?"¡":""):"";
+    return (pause?"…":"")+prefix+word+punctuation;
+  }
+  // Learn only from two corresponding, explicit self-introductions. "I am
+  // tired" and "Soy médico" are not introductions. Never infer a partial
+  // word alignment, a nickname, gender or inflection from free-form prose.
+  const namePatterns={
+    en:/^(?:my name is|call me) (.+)$/iu,es:/^(?:me llamo|mi nombre es) (.+)$/iu,
+    fr:/^(?:je m['’]appelle|mon nom est) (.+)$/iu,de:/^(?:ich hei(?:ße|sse)|mein name ist) (.+)$/iu,
+    it:/^(?:mi chiamo|il mio nome è) (.+)$/iu,pt:/^(?:me chamo|meu nome é) (.+)$/iu,
+    ro:/^(?:mă numesc|mă cheamă|numele meu este) (.+)$/iu,pl:/^nazywam się (.+)$/iu,
+    ru:/^(?:меня зовут|моё имя|мое имя) (?:— )?(.+)$/iu,uk:/^(?:мене звати|моє ім’я) (?:— )?(.+)$/iu,
+    ja:/^(?:(?:私|僕|俺)の)?名前は(.+?)(?:です|だ|といいます|と言います)?$/u,
+    ko:/^(?:제|내) ?이름은 ?(.+?)(?:입니다|이에요|예요|이야|야|이다|다)$/u,
+    zh:/^(?:我叫|我的名字(?:叫|是))(.+)$/u,
+    tr:/^benim adım (.+)$/iu,ar:/^اسمي (.+)$/u,vi:/^tôi tên (?:là )?(.+)$/iu,
+    th:/^(?:ผม|ฉัน)ชื่อ(.+)$/u,id:/^(?:nama saya|namaku) (.+)$/iu,hi:/^मेरा नाम (.+) है$/u
+  };
+  const nameScripts={ja:/^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー]{2,10}$/u,
+    zh:/^[\p{Script=Han}]{2,5}$/u,ko:/^[가-힣]{2,6}$/u,ar:/^[\p{Script=Arabic}\p{M}]{2,20}$/u,
+    th:/^[\p{Script=Thai}]{2,20}$/u,hi:/^[\p{Script=Devanagari}\p{M}]{2,20}$/u};
+  function nameToken(word,lang){
+    if(!word||word.length>32||replies.has(lang+":"+replyKey(word)))return false;
+    if(Object.hasOwn(nameScripts,lang))return nameScripts[lang].test(word);
+    if(!/^\p{Lu}[\p{L}\p{M}’'-]+(?: \p{Lu}[\p{L}\p{M}’'-]+)?$/u.test(word))return false;
+    return lang==="ru"||lang==="uk"?/^[\p{Script=Cyrillic} \p{M}’'-]+$/u.test(word):/^[\p{Script=Latin} \p{M}’'-]+$/u.test(word);
+  }
+  function introduced(text,lang){
+    if(!text||text.length>90||!Object.hasOwn(namePatterns,lang))return;
+    const body=normalize(text).replace(/^[¡「«“"]+|[.!…。！।»」”"]+$/gu,"");
+    const name=body.match(namePatterns[lang])?.[1]?.trim();
+    if(nameToken(name,lang))return name;
+  }
+  // Later scenes revisit previous pages, most of which have no explicit
+  // introductions. Cache only the source parse, never the translated name
+  // or its trust decision. Rescans and language changes invalidate it.
+  const parsedIntroductions=new WeakMap();
+  function sourceName(row){
+    const prior=parsedIntroductions.get(row);
+    if(prior?.text===row.text&&prior?.lang===row.lang)return prior.name;
+    const name=introduced(row.text,row.lang.split("-")[0]);
+    parsedIntroductions.set(row,{text:row.text,lang:row.lang,name});
+    return name;
+  }
+  const modelDraft=/^(?:Context AI(?: image recognition)?|AI Horde|On-device translation|Android translation|Browser translation|OPUS-MT(?: via English)?)$/u;
+  const termKey=(lang,word)=>lang+":"+word.normalize("NFC").toLowerCase();
+  function label(row){
+    return row.display===true&&row.text?.length<=40&&/^[\p{L}\p{M}][\p{L}\p{M}'’ -]+$/u.test(row.text)&&
+      row.text.trim().split(/\s+/u).length<=5;
+  }
+  function nameCall(row,lang){
+    if(row.text?.length>42)return;
+    const match=/^(…\s*)?[¡¿]?([^?.!…？。！؟]+?)\s*([!?？！؟]{1,3}[…!！?？]*)$/u.exec(normalize(row.text));
+    if(!match||!nameToken(match[2],lang))return;
+    return {name:match[2],pause:!!match[1],end:match[3].normalize("NFKC").replace(/؟/gu,"?")};
+  }
+  // Per-scene vocabulary is reconstructed from this chapter's completed
+  // pages, so edits, rescans, language changes and conflicting evidence take
+  // effect immediately. Nothing is written to generic translation memory.
+  function chapterVocabulary(items,first,scene,to,saved){
+    const names=new Map(),labels=new Map(),wanted=new Set();
+    const target=to.split("-")[0];
+    const eligible=row=>row?.text&&!row.edited&&!row.manual&&!row.incomplete&&!row.chapterTerm&&
+      !row.translationIssue&&!row.aiIssue&&!saved?.has(row.text)&&!isEffect(row)&&
+      (row.confidence>=.84||Number.isInteger(row.publisherLine));
+    for(const item of scene)for(const row of item.regions||[]){
+      if(!eligible(row)||!row.lang||row.lang==="und")continue;
+      const lang=row.lang.split("-")[0],call=nameCall(row,lang);
+      if(call||label(row))wanted.add(termKey(lang,call?.name||row.text));
+    }
+    if(!wanted.size)return;
+    function record(table,key,value,page){
+      if(!wanted.has(key))return;
+      const previous=table.get(key);
+      if(!previous)table.set(key,{value,page,count:1});
+      else if(previous.value!==value)previous.conflict=true;
+      else if(previous.page!==page){previous.count++;previous.page=page;}
+    }
+    function learn(item){
+      if(item.ocrReview||item.ocrIssue||item.placementReview)return;
+      for(const row of item.regions||[]){
+        if(!row.lang||!row.translated||!modelDraft.test(row.translationProvider))continue;
+        const source=sourceName(row);
+        if(!source&&!row.display||!eligible(row))continue;
+        const lang=row.lang.split("-")[0];
+        if(lang===target)continue;
+        if(source){
+          const translated=introduced(row.translated,target);
+          if(translated&&!saved?.has(source))record(names,termKey(lang,source),translated,item);
+        }else if(label(row)&&label({...row,text:row.translated})&&row.text!==row.translated){
+          record(labels,termKey(lang,row.text),row.translated,item.digest||item);
+        }
+      }
+    }
+    for(let i=0;i<first;i++)if(items[i].outputTarget===to)learn(items[i]);
+    function recall(row,from){
+      if(!from||!eligible(row))return;
+      const lang=from.split("-")[0],call=nameCall(row,lang);
+      if(call){
+        const entry=names.get(termKey(lang,call.name));
+        if(entry&&!entry.conflict)return punctuate(entry.value,to,call.end,call.pause);
+      }else if(label(row)){
+        const entry=labels.get(termKey(lang,row.text));
+        if(entry&&!entry.conflict&&entry.count>=2)return entry.value;
+      }
+    }
+    return {learn,recall};
+  }
   function directQuestion(text,language){
     if(!language||!text||text.length>24)return;
     const body=normalize(text).replace(/^[¿…\s]+|[?.!？！。…؟।\s]+$/gu,"");
@@ -483,6 +598,24 @@ const FerryDialogue=(()=>{
   }
   const offer=/手伝おう|手伝いましょう|持とうか|도와\s*줄까|도와\s*드릴까요|帮忙吗|幫忙嗎|要我帮|要我幫/u;
   const welfare=/大丈夫|怪我|平気|괜찮|다쳤|아파|没事|沒事|受伤|受傷/u;
+  // These are answers, not interchangeable translations of the isolated
+  // words. Keep them out of the reverse dictionary: "no problem" after
+  // thanks and "no problem" after an apology are different speech acts.
+  const responses={
+    sorry:["It’s okay","No pasa nada","大丈夫だよ","괜찮아","没关系","沒關係","Ничего страшного","Nu-i nimic","Ce n’est pas grave","Schon gut","Non fa niente","Não faz mal","Нічого страшного","Nic nie szkodzi","Sorun değil","لا بأس","Không sao","ไม่เป็นไร","Tidak apa-apa","कोई बात नहीं"],
+    thanks:["You’re welcome","De nada","どういたしまして","천만에","不客气","不客氣","Не за что","Cu plăcere","De rien","Gern geschehen","Prego","De nada","Нема за що","Nie ma za co","Rica ederim","عفوًا","Không có gì","ไม่เป็นไร","Sama-sama","कोई बात नहीं"]
+  };
+  const courtesyResponses=new Set(["en:no problem","en:no worries","es:no hay problema","es:no pasa nada",
+    "ja:大丈夫","ja:大丈夫です","ja:いいえ","ko:괜찮아","ko:괜찮아요","ko:아니에요","zh:没事","zh:沒事","zh:没关系","zh:沒關係"]);
+  const politeCues=new Map([["ja:ごめんなさい","sorry"],["ko:미안해요","sorry"],["ko:죄송합니다","sorry"],
+    ["ja:ありがとうございます","thanks"],["ko:감사합니다","thanks"],["es:muchas gracias","thanks"],["en:thank you very much","thanks"]]);
+  function answerCue(previous,source){
+    if(!previous||previous.length>48||/[?？¿؟]/u.test(previous))return;
+    const body=normalize(previous).replace(/^[¡…\s]+|[!.…。！\s]+$/gu,"");
+    const key=source+":"+replyKey(body);
+    const cue=replies.get(key)||politeCues.get(key);
+    if(cue==="thanks"||cue==="sorry")return cue;
+  }
   // The compact Spanish pivot interprets "dar lástima" as giving something,
   // then turns a person's adjective into an adverb. Require the complete
   // contrast and explicit agreement; a bare "sea tierno" has no such cue.
@@ -497,7 +630,7 @@ const FerryDialogue=(()=>{
     return (doubt==="tal vez"?"Может, ":"Пожалуй, ")+(female?"она не только жалка":"он не только жалок")+
       ", но и "+(degree?"немного ":"")+(female?adjective.replace(/ен$/u,"н")+"а":adjective)+end;
   }
-  function localReply(text,from,to,previous=""){
+  function localReply(text,from,to,previous="",row){
     const column=replyLanguages.indexOf(to==="zh"?"zh-Hans":to);
     if(column<0||!from||from===to||text.length>100)return;
     const source=from.split("-")[0],cleaned=normalize(text).replace(/\.{3,}/gu,"…")
@@ -508,27 +641,37 @@ const FerryDialogue=(()=>{
     }
     const match=/^(…\s*)?[¿¡]?([^?!….]+)([?!….]*)$/u.exec(cleaned);
     if(!match)return;
-    const [,pause,body,end]=match,question=end.includes("?");
+    const [,pause,body,ending]=match;
+    let end=ending;
+    // Tiny punctuation often sits outside the crop. Require one strong,
+    // complete spoken line and a known standalone interrogative. A partial
+    // line, sign, caption, or ordinary unpunctuated word is not enough.
+    if(!end&&!pause&&row?.cropped&&row.ink?.length===1&&!row.incomplete&&!row.seam&&!row.unplaced&&
+       !caption(row)&&row.confidence>=(body.length===1?.97:.94)&&
+       (/^(?:ja|ko|zh)$/u.test(source)||source==="es"&&cleaned.startsWith("¿"))&&directQuestion(cleaned,source))end="?";
+    const question=end.includes("?");
     const key=replyKey(body);
     let index=replies.get(source+":"+key);
     if(question&&source==="es"&&!index)index=missingAccent.get(key);
     if(source==="es"&&key==="si"&&cleaned.startsWith("¡")&&end==="!")index="yes";
     if(source==="es"&&key==="para"&&!end.includes("!"))return;
     if(question&&/^(?:네|예|응|嗯|うん)$/u.test(body))index="huh";
-    if(index==null)return;
+    if(!question&&courtesyResponses.has(source+":"+key)){
+      const cue=answerCue(previous,source);
+      if(cue&&!(cue==="sorry"&&/^(?:いいえ|아니에요)$/u.test(key)))return punctuate(responses[cue][column],to,end,pause);
+    }
     // A standalone "大丈夫" or "괜찮아" may ask after someone, answer a
     // concern, or decline an offer. Without a cue, leave it to the model.
-    if(/^(?:大丈夫|괜찮아|没事|沒事)$/u.test(body)){
+    if(/^(?:大丈夫(?:です(?:か)?)?|괜찮아(?:요)?|没事|沒事)$/u.test(body)){
       if(question)index="concern";
+      else if(body.endsWith("か"))return;
       else if(offer.test(previous))index="decline";
       else if(welfare.test(previous))index="reassure";
       else return;
     }
+    if(index==null)return;
     if(!eitherTone.has(index)&&questionReplies.has(index)!==question)return;
-    const punctuation=/^(?:ja|zh)/u.test(to)?end.replace(/[!?.]/gu,c=>({"!":"！","?":"？",".":"。"})[c]):
-      to==="ar"?end.replace(/\?/gu,"؟"):to==="hi"?end.replace(/\./gu,"।"):to==="fr"&&/^[!?]/u.test(end)?"\u202f"+end:end;
-    const prefix=to==="es"?(question?"¿":end.includes("!")?"¡":""):"";
-    return (pause?"…":"")+prefix+replyForms[index][column]+punctuation;
+    return punctuate(replyForms[index][column],to,end,pause);
   }
 
   const caption=row=>!!(row.caption||row.glowing||row.outlined||row.display||row.graphic?.print);
@@ -550,7 +693,7 @@ const FerryDialogue=(()=>{
     let narrator="";
     for(const row of rows){
       if(!row?.text||row.incomplete){narrator="";continue;}
-      if(effectText(row.text,row.confidence))continue;
+      if(isEffect(row))continue;
       if(row.lang!=="es"||row.lettering===false){narrator="";continue;}
       if(!caption(row))narrator="";
       const lower=row.text.toLowerCase().replace(/[…\s]+/gu," ");
@@ -568,5 +711,5 @@ const FerryDialogue=(()=>{
       region.effect==="illustrated"&&region.confidence>=.75||
       region.effect==="tilted"&&region.graphic?.print&&region.confidence>=.81||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,directQuestion,caption,spanishVoices,localInput,savedLookup};
+  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,directQuestion,caption,spanishVoices,localInput,savedLookup,chapterVocabulary};
 })();

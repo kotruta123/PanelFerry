@@ -39,6 +39,7 @@ try{
   assert.deepEqual(await extract(page.replace("/es/","/en/"),markup),[]);
   assert.deepEqual(await extract(page,'<html lang="en">'+markup),[]);
   assert.deepEqual(await extract(page,markup.replace("webcomic-details","unknown")),[]);
+  assert.deepEqual(await extract(page,markup.replace("<dd>toc","<dd contenteditable>toc")),[expected[0],expected[1].slice(1)]);
   const many=markup.replace("<dd>toc</dd>", "<dd>toc</dd>".repeat(80));
   assert.equal((await extract(page,many))[1].length,48);
   const checks=await browser.evaluate('('+async function verify(){

@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.13.5 (build 46) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.14.0 (build 47) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -20,6 +20,13 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 ## Web release
 
 Run `node tools/build_pages.mjs` from the repository root with Node.js 22 to build `outputs/pages/`. For a synchronized release, run the Pages workflow on `main`. Verify the deployed reader and the matching Android downloads in the GitHub prerelease. This workflow does not submit to Google Play.
+
+## 2.14.0 release notes
+
+- Automatic chapter discovery stays behind an opaque loading card. Android keeps Cancel, Back and manual website browsing available, and waits for the restored reading position before showing the website layout. Static pages can skip the scroll pass. Background chapter preparation does not take over the screen.
+- Scanner 54 improves very small lettering, repeated Korean sounds and short Japanese questions. Tinted balloons use the paper around individual strokes; nearby speakers, clipped punctuation and lettering weight get additional checks. When placement is unsafe, the illustration stays intact and the translation is available below the panel.
+- Temporary chapter vocabulary carries explicitly introduced names and confirmed labels between scenes. Offline translation distinguishes replies to thanks and apologies. Recognized sounds can use a local translation when the image model copies the original. Existing private phrase memory, corrections and AI consent settings remain in effect.
+- Publisher capture skips editable fields. Android limits the data that can cross from the website into the reader and suppresses website dialogs while the site is hidden. Loading and options animations respect reduced motion.
 
 ## 2.13.5 release notes
 

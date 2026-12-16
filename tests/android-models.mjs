@@ -1,6 +1,7 @@
 // Run against our debug APK on a test emulator, with the reader open.
 // Node 20: node --experimental-websocket tests/android-models.mjs emulator-5554
 // --translate additionally installs missing ML Kit packs on that emulator.
+// --small tests short signs and reactions in both OCR modes, without a model mock.
 import {execFileSync} from "node:child_process";
 import {join} from "node:path";
 import assert from "node:assert/strict";
@@ -35,6 +36,25 @@ async function evaluate(fn,args,ms=60000){
   });
   if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||result.exceptionDetails.text);
   return result.result.value;
+}
+async function small(lang,words,ocrDetail){
+  const c=document.createElement("canvas");c.width=720;c.height=460;
+  const ctx=c.getContext("2d");ctx.textAlign="center";ctx.fillStyle="#a6c1ce";ctx.fillRect(0,0,c.width,c.height);
+  for(const [j,text] of words.entries()){
+    const x=[180,480,330][j],y=72+j*140,px=[24,17,28][j];
+    ctx.fillStyle="#fff";ctx.beginPath();ctx.ellipse(x,y,121,54,0,0,2*Math.PI);ctx.fill();
+    ctx.strokeStyle="#141421";ctx.lineWidth=3;ctx.stroke();
+    ctx.font="bold "+px+"px sans-serif";ctx.fillStyle="#181824";ctx.fillText(text,x,y+px*.35);
+  }
+  const bin=await new Promise(r=>c.toBlob(r));
+  const snapshot={url:"https://fixture.invalid/"+lang,lang,title:"Generated balloons "+Date.now(),comic:true,
+    items:[{type:"image",src:"https://fixture.invalid/test.png"}]};
+  async function read(){
+    const start=performance.now();
+    const doc=await FerryLanguage.analyze(snapshot,()=>{},()=>true,FerryDevice,{artLanguage:lang,ocrDetail},{localBlob:()=>bin});
+    return {ms:Math.round(performance.now()-start),regions:doc.items[0].regions.map(r=>r.text)};
+  }
+  return {lang,ocrDetail,first:await read(),again:await read()};
 }
 async function scan(lang,sentence,question,sound,full){
   const c=document.createElement("canvas");c.width=840;c.height=640;
@@ -89,6 +109,16 @@ try{
   const errors=[];
   const full=process.argv.includes("--translate");
   const normalize=text=>text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+  if(process.argv.includes("--small")){
+    const balloons={ja:["待って","何？","ドン"],ko:["잠깐","뭐야","쾅쾅"],zh:["等等","什么","砰砰"],
+      en:["Wait!","Why?","BOOM!"],es:["¡Oye!","¿Yo?","¡PUM!"]};
+    for(const mode of ["standard","detailed"])for(const [lang,words] of Object.entries(balloons)){
+      const {first,again}=await evaluate(small,[lang,words,mode],120000);
+      console.log(mode,lang,first.regions.join(" | "),first.ms+"ms",again.ms+"ms cached");
+      assert.deepEqual(first.regions,again.regions);
+      assert.deepEqual(first.regions.map(normalize).sort(),words.map(normalize).sort());
+    }
+  }
   for(const sample of samples){
     const result=await evaluate(scan,[...sample,full],full?270000:120000);
     console.log(JSON.stringify(result));

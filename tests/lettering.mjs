@@ -484,6 +484,103 @@ for(const scenario of ["white","translucent","tinted","crossing","neighbor"]){
   }
   artwork.fill(255);
 }
+// Black lettering on a translucent-looking wash. Its curved corners and
+// the changing light behind the paper make a flat fill visibly incorrect.
+for(const scenario of ["green","matched","unmatched","transparent","crossing","accent","missing"]){
+  const lines=[[240,194,88,24],[184,225,199,24],[221,256,128,24]];
+  for(let y=150;y<330;y++)for(let x=130;x<435;x++){
+    const distance=((x-285)/134)**2+((y-237)/73)**2;
+    const shade=Math.round(.36*(x-286)+5*Math.sin(.11*y));
+    const paper=[193+shade,225+Math.round(.7*shade),184+shade,scenario==="transparent"?140:255];
+    artwork.set(distance<1?paper:distance<1.075?[18,18,18,255]:[65,92,118,255],4*(y*width+x));
+  }
+  const paper=artwork.slice(),ink=[];
+  for(const [x,y,w] of lines)for(let col=x+4;col<x+w-6;col+=12){
+    for(let dy=0;dy<18;dy++)for(let dx=-1;dx<=3;dx++){
+      const p=((y+3+dy)*width+col+dx-Math.round(dy*.22))*4;
+      artwork.set(dx===-1||dx===3?[124,142,111,255]:[22,22,22,255],p);ink.push(p);
+    }
+  }
+  if(scenario==="crossing")for(let x=145;x<430;x++)mark(x,232+Math.floor((x-280)/12),1,1);
+  if(scenario==="accent")for(let x=202;x<211;x++)artwork.set([218,27,73,255],(234*width+x)*4);
+  if(scenario==="missing")lines.pop();
+  const row={text:"Could we catch that ferry?",lang:"en",box:relative([184,194,199,86]),
+    ink:lines.map(relative),confidence:.97,cropped:true};
+  if(scenario==="matched"||scenario==="unmatched"){
+    row.confidence=.76;
+    if(scenario==="matched")row.publisherLine=0;
+    // A terminal dot clipped by the native detector, including an
+    // antialiased edge connected only diagonally to the preceding row.
+    for(let y=271;y<=273;y++)for(let x=349;x<=351;x++){
+      if(y===273&&x!==350)continue;
+      const p=4*(y*width+x);
+      artwork.set(y===273?[122,145,116,255]:[22,22,22,255],p);ink.push(p);
+    }
+  }
+  const layer=art.inspect(img,row,[row]);
+  if(scenario==="green"||scenario==="matched"){
+    assert.ok(layer&&!layer.flat&&layer.style?.italic,"Preserve the slant on varying paper.");
+    const left=Math.round(layer.box[0]*width),top=Math.round(layer.box[1]*height);
+    let error=0,worst=0;
+    for(const p of ink){
+      const x=p/4%width,y=Math.floor(p/4/width),i=((y-top)*layer.w+x-left)*4;
+      assert.equal(layer.rgba[i+3],255,"Both stem and fringe must be covered.");
+      for(let c=0;c<3;c++){
+        const delta=Math.abs(layer.rgba[i+c]-paper[p+c]);
+        error+=delta;worst=Math.max(worst,delta);
+      }
+    }
+    assert.ok(worst<=4&&error/(3*ink.length)<1,"Restore the changing wash under the lettering.");
+    assert.equal(layer.rgba[3],0,"Do not flatten the illustrated corners.");
+  }else assert.equal(layer,null,"Decline unsafe lettering over "+scenario+" art.");
+  artwork.fill(255);
+}
+// A partial ellipsis at a cloud-shaped edge can be completed using two
+// matching dots. A lone mark or a taller stroke is not sufficient evidence.
+for(const scenario of ["dots","single","stem"]){
+  for(let y=150;y<330;y++)for(let x=130;x<435;x++){
+    if(((x-268)/66)**2+((y-235)/35)**2>=1)artwork.set([181,124,73,255],4*(y*width+x));
+  }
+  for(let x=235;x<313;x+=16){mark(x,228,3,18);mark(x+3,228,7,3);mark(x+3,243,7,3);}
+  for(const x of scenario==="single"?[210]:[210,217,224])mark(x,242,3,4);
+  if(scenario==="stem")mark(210,220,1,25);
+  const box=relative([217,211,119,36]);
+  const row={text:"しまった",lang:"ja",box,ink:[box],confidence:.90,cropped:true};
+  const layer=art.inspect(img,row,[row]);
+  if(scenario==="dots"){
+    assert.ok(layer?.textFrame);
+    const left=Math.round(layer.box[0]*width),top=Math.round(layer.box[1]*height);
+    for(const x of [211,218,225,236,300])assert.equal(layer.rgba[4*((243-top)*layer.w+x-left)+3],255);
+    assert.ok((layer.textFrame[0]+layer.textFrame[2])*width<=311,"Keep the translation off the pointed end.");
+  }else assert.equal(layer,null,"Do not infer punctuation from nearby artwork.");
+  artwork.fill(255);
+}
+// Adjacent dialogue may share white paper without a visible dividing line.
+// Only skip the missing-line veto if the other detection is complete.
+{
+  const rows=[140,177].map(y=>{
+    for(let x=240;x<365;x+=16)mark(x,y,8,21);
+    const box=relative([240,y,130,21]);
+    return {box,ink:[box],text:"Hurry up!",lang:"en",confidence:.95,cropped:true};
+  });
+  assert.equal(art.inspect(img,rows[0],[rows[0]]),null);
+  assert.equal(art.inspect(img,rows[0],[rows[0],{...rows[1],incomplete:true}]),null);
+  assert.ok(art.inspect(img,rows[0],rows),"A detached recognized neighbor must not block a complete line.");
+  assert.equal(art.inspect(img,rows[0],[rows[0],{...rows[1],confidence:.64}]),null,
+    "A lone low-confidence line must not suppress the missing-line guard.");
+  artwork.fill(255);
+}
+{
+  const rows=[140,204].map(y=>{
+    for(const t of [y,y+26])for(let x=240;x<365;x+=16)mark(x,t,8,19);
+    return {box:relative([240,y,130,45]),ink:[y,y+26].map(t=>relative([240,t,130,19])),
+      text:"Hurry up! We are late.",lang:"en",confidence:.66,cropped:true};
+  });
+  assert.equal(art.inspect(img,rows[0],[rows[0]]),null);
+  assert.equal(art.inspect(img,rows[0],[rows[0],{...rows[1],uncertainBox:true}]),null);
+  assert.ok(art.inspect(img,rows[0],rows),"Separate multiline blocks can have clear positions despite OCR uncertainty.");
+  artwork.fill(255);
+}
 // Light narration over coloured paper and dark type on a shaded balloon:
 // only the ink should change, with the original grain under the new line.
 for(const light of [true,false]){

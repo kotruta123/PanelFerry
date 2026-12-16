@@ -167,7 +167,7 @@ const FerryTilt=(()=>{
     impactFonts.set(key,refs);
     return refs;
   }
-  function readImpact(data,width,row,language,plain=false,guess){
+  function readImpact(data,width,row,language,plain=false,guess,paired=false){
     const [l,t,r,b]=row.rect,points=[];
     let left=r,top=b,right=l,bottom=t;
     for(let y=t;y<b;y++)for(let x=l;x<r;x++){
@@ -201,8 +201,13 @@ const FerryTilt=(()=>{
       }
     }
     const [best,second]=[...scores.values()].sort((a,b)=>b.confidence-a.confidence);
-    const margin=guess===best?.text&&best?.confidence>.94?.015:.05;
+    // At thumbnail scale two Korean vowels can differ by one pixel.
+    // A repeat may resolve the tie only when both independent silhouettes
+    // are essentially exact. The paired caller verifies the second beat.
+    const confirmed=guess===best?.text&&best?.confidence>.94||paired&&best?.confidence>=.995;
+    const margin=confirmed?.015:.05;
     if(best?.confidence>=.81&&(!second||best.confidence>second.confidence+margin)){
+      if(paired)best.lead=best.confidence-(second?.confidence||0);
       return {...best,box:[left,top,right-left,height]};
     }
   }
@@ -210,10 +215,10 @@ const FerryTilt=(()=>{
   // A single, square ideograph can be rejected by the line recognizer.
   // Match only the small onomatopoeia vocabulary on clear paper. Replies
   // never come from the shape alone: the neural OCR must agree as well.
-  function compactPrint(data,width,rect,language,guess){
+  function compactPrint(data,width,rect,language,guess,paired=false){
     const [x,y,w,h]=rect;
     if(w>155||h<10||h>96||w<h*.5||w>h*4)return;
-    const hit=readImpact(data,width,{rect:[x,y,x+w,y+h]},language,true,guess);
+    const hit=readImpact(data,width,{rect:[x,y,x+w,y+h]},language,true,guess,paired);
     if(!hit||hit.confidence<.85)return;
     if(hit.text===guess||typeof FerryEffects!=="undefined"&&FerryEffects.isSound?.(hit.text))return hit;
   }

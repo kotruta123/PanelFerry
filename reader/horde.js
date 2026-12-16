@@ -623,6 +623,15 @@ const FerryHorde=(()=>{
     if(to!=="en"&&to!=="ru"||shared&&!/[가-힣]/u.test(text))return shared;
     if(drawn){
       const key=text.replace(/\s+/gu,"").replace(/[!！….~]+$/u,"");
+      // Keep the distinction between a sudden bang and a heavy thud
+      // when the original repeats. Never autocorrect similar Hangul.
+      const impacts=key.match(/^([쿵쾅])(?:[!！…,。·.、-]*\1){1,5}$/u);
+      if(impacts){
+        const beat=impacts[1]==="쿵"?(to==="ru"?"БУМ":"BOOM"):(to==="ru"?"БАХ":"BAM");
+        const count=key.replace(/[^쿵쾅]/gu,"").length;
+        const ending=text.match(/[!！….~]+$/u)?.[0].replace(/！/gu,"!")||"!";
+        return Array(count).fill(beat).join(to==="ru"?"-":" ")+ending;
+      }
       if(/^(?:철[벅퍽썩]|찰[박빡]|첨[벙벅]|풍덩|촤아*악|파샥|¡?(?:CHOF|CHAPOTE[OÓ]|SPLASH))$/iu.test(key))
         return to==="ru"?"Плеск!":"Splash!";
       if(/^콰아*앙$/u.test(key))return to==="ru"?"ГРОХОТ!":"CRASH!";

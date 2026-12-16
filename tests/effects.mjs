@@ -101,6 +101,19 @@ for(const text of ["¡Sí!","¿No?","GO!","A","TAP","Click!","안","쏴","아","
   assert.equal(dialogue.isEffect({text,confidence:.99}),false);
 }
 assert.equal(dialogue.isEffect({text:"砰",confidence:.43}),false);
+for(const [text,output] of [["砰砰","БАХ-БАХ!"],["砰。砰！","БАХ-БАХ!"],["쾅쾅","БАХ-БАХ!"],
+  ["쿵쿵","БУМ-БУМ!"],["쿵 · 쿵 · 쿵!","БУМ-БУМ-БУМ!"],["ドキドキ","Тук-тук"],
+  ["咚、咚","Тук-тук"],["두근 두근","Тук-тук"]]){
+  assert.ok(effects.isRepeatedSound(text),text);
+  assert.equal(sound(text,"ru"),output,text);
+  assert.ok(dialogue.isEffect({text,confidence:.73,cropped:true}),text);
+  assert.equal(dialogue.isEffect({text,confidence:.73,cropped:false}),false);
+  assert.equal(dialogue.isEffect({text,confidence:.47,cropped:true}),false);
+}
+for(const text of ["광광","콩콩","쿵콩","쾅광","톡딱","砰咚","等等","嗯嗯","咔什","砰砰？","砰砰地响"]){
+  assert.equal(effects.isRepeatedSound(text),false,text+" must not be inferred from similar-looking lettering");
+  assert.equal(dialogue.isEffect({text,confidence:.76,cropped:true}),false);
+}
 assert.equal(sound("TAP","es"),"Toc","An actual drawn effect can use an ambiguous verb.");
 
 // A mixed-language scanlation: the site's hint is not necessarily the

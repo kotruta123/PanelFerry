@@ -13,11 +13,18 @@ const test=async(lang,sizes)=>{
     ja:["Yu Gothic",["はい","いや","何？","待って","ドキ","ドン"]],
     zh:["SimSun",["好的","不要","什么","等等","哗啦","砰砰"]],
     ko:["Malgun Gothic",["안녕","아니","뭐야","잠깐","두근","쿵쿵"]],
-    // Explicit opt-in holdouts: similar-looking syllables must not force
-    // the same reading just because they share an initial consonant.
+    // Independent holdouts, selectable as additional command line arguments.
+    "zh-extra":["SimSun",["走开","现在","不要紧","明天","回来","好吧"]],
+    "es-extra":["Rubik",["Tú","Él","¡Eh!","Ojalá","¡BUM!","¡PLOF!"]],
+    // Similar-looking syllables must not force the same reading just
+    // because they share an initial consonant.
     "ko-repeat":["Malgun Gothic",["쾅쾅","콩콩","광광","톡톡","착착","탁탁"]],
     "ko-mixed":["Malgun Gothic",["쿵콩","콩쿵","광쾅","쾅광","톡탁","툭탁"]]
   }[lang];
+  if(font!=="Rubik"){
+    try{await new FontFace("OCRProbe",'local("'+font+' Bold"),local("'+font+'")').load();}
+    catch{return {skip:"reference typeface unavailable: "+font};}
+  }
   await document.fonts.load('bold 18px "' +font+'"');
   const files=[],results=[];
   for(const size of sizes){
@@ -60,6 +67,7 @@ try{
     await browser.evaluate("window.out=null;void ("+test+")("+JSON.stringify(lang)+","+JSON.stringify(sizes)+").then(r=>window.out=r).catch(e=>window.out={error:String(e)})");
     const result=await browser.until("window.out",120000);
     assert.ifError(result.error);
+    if(result.skip){console.log(lang+" skipped: "+result.skip);continue;}
     assert.ok(result.results.every(it=>it.status==="ready"));
     console.log(lang,result.ms+"ms",result.placed+"/"+result.total+" located words",result.exact+" verbatim",result.wrong+" unmatched readings");
     for(const {size,output} of result.results)console.log(size,output.join("|"));

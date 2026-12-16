@@ -21,6 +21,10 @@ import org.json.JSONObject;
 final class WebsiteLayout {
     private final ReaderActivity activity;
     private FrameLayout pane;
+    private ScanCover cover;
+    private int loadPass;
+    private boolean capturing;
+    private final Runnable timeout = () -> close("The website took too long to prepare its layout.");
     private LinearLayout bar;
     private Button fullscreenButton;
     private boolean immersive;
@@ -36,6 +40,20 @@ final class WebsiteLayout {
     private boolean review, placing, returning;
 
     WebsiteLayout(ReaderActivity activity) { this.activity = activity; }
+
+    boolean visible(WebView view) {
+        return view == browser && ready && cover != null && !cover.isShown() && view.isShown();
+    }
+
+    private void beginLoad() {
+        loadPass++;
+        ready = capturing = false;
+        cover.protect(false);
+        showChrome(true);
+        activity.handler.removeCallbacks(hideChrome);
+        activity.handler.removeCallbacks(timeout);
+        activity.handler.postDelayed(timeout, 35000);
+    }
 
     void handle(JSONObject request) throws JSONException {
         JSONObject reply = ReaderActivity.message("id", request.getString("id"));
@@ -201,19 +219,26 @@ final class WebsiteLayout {
                 return true;
             }
             @Override public void onPageStarted(WebView w, String url, Bitmap icon) {
-                if (w != browser || !ready) return;
-                ready = false;
-                firstRef = near;
-                firstOffset = Math.max(0, offset);
-                send(ReaderActivity.message("preparing", true));
+                if (w != browser) return;
+                if (ready) {
+                    if (near >= 0) {
+                        firstRef = near;
+                        firstOffset = Math.max(0, offset);
+                    }
+                    send(ReaderActivity.message("preparing", true));
+                }
+                beginLoad();
             }
             @Override public void onPageFinished(WebView w, String url) {
                 if (w != browser || !same(url, address)) return;
+                int pass = loadPass;
                 activity.handler.postDelayed(() -> {
-                    if (w != browser || ready || !same(w.getUrl(), address)) return;
+                    if (w != browser || ready || capturing || pass != loadPass || !same(w.getUrl(), address)) return;
+                    capturing = true;
+                    cover.protect(true);
                     w.evaluateJavascript((blockAds ? activity.publisherCleaner + "\n" : "") + activity.layoutScript + "\n" + activity.capture, null);
-                    waitForPage(w, 0);
-                }, 650);
+                    waitForPage(w, pass, 0);
+                }, 400);
             }
             @Override public void onReceivedError(WebView w, WebResourceRequest req, WebResourceError error) {
                 if (w == browser && req.isForMainFrame()) close("The publisher page could not be opened.");
@@ -224,11 +249,18 @@ final class WebsiteLayout {
             }
         });
         pane.addView(browser, new FrameLayout.LayoutParams(-1, -1));
+        cover = new ScanCover(activity, browser, null);
+        pane.addView(cover, new FrameLayout.LayoutParams(-1, -1));
         pane.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         bar.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> sizeBrowser());
         activity.reader.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         activity.root.addView(pane, new FrameLayout.LayoutParams(-1, -1));
-        if (reuse) didPrepare(browser);
+        beginLoad();
+        if (reuse) {
+            WebView current = browser;
+            int pass = loadPass;
+            pane.post(() -> { if (current == browser && pass == loadPass) didPrepare(current); });
+        }
         else browser.loadUrl(url);
         return true;
     }
@@ -279,25 +311,36 @@ final class WebsiteLayout {
     }
 
     private void didPrepare(WebView w) {
-        if (ready) return;
+        if (ready || w != browser) return;
         ready = true;
         refreshMode();
-        if (firstRef >= 0) {
-            w.evaluateJavascript("window.__panelFerryLayout?.scrollToRef(" + firstRef + "," + firstOffset + ")", null);
-            firstRef = -1;
-        }
-        send(ReaderActivity.message("ready", true));
-        checkPosition(w, ++positionPass);
+        int pass = loadPass;
+        String restore = firstRef >= 0 ? "window.__panelFerryLayout?.scrollToRef(" + firstRef + "," + firstOffset + ")" : "true";
+        // JS completion alone does not mean the WebView has painted the restored position.
+        w.evaluateJavascript(restore, value -> {
+            if (w != browser || pass != loadPass) return;
+            w.postVisualStateCallback(pass, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long id) {
+                    if (w != browser || id != loadPass) return;
+                    firstRef = -1;
+                    activity.handler.removeCallbacks(timeout);
+                    cover.reveal();
+                    showChrome(true);
+                    send(ReaderActivity.message("ready", true));
+                    checkPosition(w, ++positionPass);
+                }
+            });
+        });
     }
 
-    private void waitForPage(WebView w, int attempt) {
-        if (w != browser || !same(w.getUrl(), address)) return;
+    private void waitForPage(WebView w, int pass, int attempt) {
+        if (w != browser || pass != loadPass || !same(w.getUrl(), address)) return;
         if (attempt > 55) { close("The website took too long to prepare its layout."); return; }
         w.evaluateJavascript("window.__panelFerryScan?.ready === true ? !window.__panelFerryScan.error : null", value -> {
-            if (w != browser) return;
+            if (w != browser || pass != loadPass) return;
             if ("true".equals(value)) didPrepare(w);
             else if ("false".equals(value)) close("The publisher page’s layout could not be read.");
-            else activity.handler.postDelayed(() -> waitForPage(w, attempt + 1), 250);
+            else activity.handler.postDelayed(() -> waitForPage(w, pass, attempt + 1), 250);
         });
     }
 
@@ -366,7 +409,7 @@ final class WebsiteLayout {
         WebView w = browser;
         if (w == null) return false;
         if (returning) return true;
-        if (!ready) return close(null);
+        if (!ready || cover.isShown()) return close(null);
         returning = true;
         w.evaluateJavascript("window.__panelFerryLayout?.near()", value -> {
             if (w != browser) return;
@@ -386,10 +429,18 @@ final class WebsiteLayout {
         if (browser == null) return false;
         WebView prior = browser;
         leaveFullscreen();
+        activity.handler.removeCallbacks(timeout);
+        activity.handler.removeCallbacks(hideChrome);
+        loadPass++;
+        cover = null;
         browser = null;
         ready = false;
         activity.root.removeView(pane);
         pane.removeView(prior);
+        pane = null;
+        bar = null;
+        fullscreenButton = null;
+        indicator = null;
         prior.setOnTouchListener(null);
         prior.destroy();
         if (activity.reader != null) activity.reader.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);

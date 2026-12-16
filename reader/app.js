@@ -268,6 +268,7 @@
     if (screen==='loading'){
       FerryDevice.cancel();
       if(browser&&openToken)FerryDevice.stopPreload(openToken);
+      openToken="";
     }
     if (!keep)flushProgress();
     FerryFullscreen.leave(false);
@@ -619,9 +620,24 @@
   }
 
   function loadingView() {
+    if(job.opening){
+      main.innerHTML='<dialog class="loading scan-popup" aria-labelledby="scanTitle" aria-describedby="phase">'+
+        '<div class="tileicon" aria-hidden="true">'+ic("scan")+'</div><h1 id="scanTitle">'+esc(job.title)+'</h1>'+
+        '<p id="phase" role="status" class="muted">'+esc(job.phase)+'</p><div class="progress-track busy" aria-hidden="true"><span></span></div>'+
+        '<p class="small muted">'+esc(job.host)+'</p>'+action("cancelOpen","Cancel")+'</dialog>';
+      const popup=main.querySelector(".scan-popup");
+      popup.addEventListener("cancel",e=>{e.preventDefault();cancelOpen();});
+      popup.showModal();
+      return;
+    }
     main.innerHTML = '<section class="loading">' + back(job?.back || "home", "Back") + '<div class="tileicon">' + ic("scan") + '</div><h1>' +
     esc(job.title) + '</h1><p class="muted" id="phase" role="status">' + esc(job.phase) + '</p><div class="progress-track busy" aria-hidden="true"><span></span></div><p class="small muted">' +
     esc(job.host || "") + '</p>'+((draft||job.back==="choose")?action("pauseJob","Pause and return to reader"):"")+'</section>';
+  }
+  function cancelOpen(){
+    if(screen!=="loading"||!job?.opening)return;
+    if(draft?.stage==="open")draftWrite(null).catch(()=>{});
+    go(libraryContext?"library":"home");
   }
   function step(label, done, total) {
     const el = $("#phase");
@@ -644,15 +660,15 @@
   async function openLink(raw,chapter=null){
     let url;try{url=safeUrl(raw);}catch(e){const el=$("#formerror");if(el)el.textContent=e.message;else toast(e.message);return;}
     stopLive();cancelPreload();libraryContext=chapter;sourceOverride="";change("loading");openToken=String(epoch);
-    job={title:"Opening page",phase:"Opening the website on this device…",host:slimUrl(url)};loadingView();
-    const stamp=epoch;await draftWrite({stage:"open",url,chapter});if(stamp!==epoch)return;
+    job={opening:true,title:"Opening page",phase:"Pages stay hidden during the scan.",host:slimUrl(url)};loadingView();
+    const stamp=epoch;await draftWrite({stage:"open",url,chapter}).catch(()=>{});if(stamp!==epoch)return;
     if(!FerryDevice.open(url,openToken,prefs.adBlock!=="off"))failOpen(Error("This link could not be opened."));
   }
   window.panelCaptured=async data=>{
     if(backgroundLink&&data?.token===backgroundLink.token){await receiveNext(data);return;}
     if(screen!=="loading"||!data||data.token!==openToken||openToken!==String(epoch))return;
     const stamp=epoch;openToken="";
-    if(data.cancelled){await draftWrite(null);go(libraryContext?"library":"home");return;}if(data.error){failOpen(Error(data.error));return;}
+    if(data.cancelled){cancelOpen();return;}if(data.error){failOpen(Error(data.error));return;}
     setChapter(data.snapshot,libraryContext);
     await scan(data.snapshot,stamp);
   };
@@ -1356,7 +1372,8 @@
   async function resumeDraft(){
     const d=draft;if(!d)return;
     if(d.stage==="live"){
-      change("loading");await scan(d.snapshot,epoch,d.scanOptions,d);return;
+      change("loading");job={title:"Resuming image recognition",phase:"Reading the saved page…",host:slimUrl(d.snapshot.url)};
+      loadingView();await scan(d.snapshot,epoch,d.scanOptions,d);return;
     }
     if(d.stage==="open"){await openLink(d.url,d.chapter);return;}
     if(d.stage==="scan"){change("loading");job={title:"Resuming image recognition",phase:"Reading the saved page…",host:slimUrl(d.snapshot.url)};loadingView();await scan(d.snapshot,epoch,d.options);return;}
@@ -2019,6 +2036,7 @@
       return;
     }
     const a = b.dataset.do;
+    if(a==="cancelOpen")return cancelOpen();
     if(/^(?:chapterSync|cloud(?:Shelf|Text|Delete|Save|Restore))/.test(a))return cloudAction(a,b);
     if(a.startsWith("plan"))return membership.handle(a,b);
     if (["home", "settings", "library", "shelf"].includes(a)) {
@@ -2385,6 +2403,7 @@
   window.addEventListener("online",()=>{FerryLibrary.foreground();FerryAccount.foreground();retryChapters();});
   window.addEventListener("pageshow",()=>FerryLibrary.foreground());
   window.ferryBack = () => {
+    if(screen==="loading"&&job?.opening){cancelOpen();return true;}
     if(FerryWelcome.back())return true;
     if (modal.firstChild) {
       closeModal();

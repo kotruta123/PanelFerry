@@ -60,6 +60,8 @@
     if(summaries.length!==1||summaries[0].textContent.trim()!==labels[edition])return;
     const details=summaries[0].parentElement;
     if(!matches(details.closest("[lang]")?.lang)||details.closest("aside,footer,nav,[hidden],[aria-hidden=true]"))return;
+    const editable="form,textarea,select,[contenteditable]:not([contenteditable=false i]),[role=textbox i],[role=searchbox i]";
+    if(details.closest(editable)||details.querySelector(editable))return;
     const credits=/^(?:credits?|créditos?|crédits|crediti|impressum|title|titre|titel|título|titolo|титры|авторы|クレジット|制作人员|制作人員|크레딧)$/iu;
     const sound=/^(?:sounds?|sound effects?|sfx|sonidos?|sons?|som|suono|geräusch|звук|効果音|音效|효과음|소리)$/iu;
     const pages=new Map();

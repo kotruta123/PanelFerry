@@ -67,6 +67,25 @@ for(const [lang,text,before] of [["ja","大丈夫。","手伝おうか？"],["ko
   assert.deepEqual(lines(await translate(lang,[text],"ru","portable",{neighbors:{before:[{text:before,lettering:true,lang}]}})),["Не надо."]);
   assert.equal(dialogue.localReply(text,lang,"ru"),undefined,"Do not guess a reply with no antecedent.");
 }
+for(const [lang,text,apology,thanks] of [
+  ["ja","大丈夫です。","ごめんなさい。","ありがとうございます！"],
+  ["ko","괜찮아요.","미안해요.","감사합니다!"],
+  ["zh","没事。","对不起。","谢谢你！"],
+  ["en","No problem.","I’m sorry.","Thanks!"],
+  ["es","No hay problema.","Perdón.","¡Gracias!"]
+]){
+  for(const [before,answer] of [[apology,"Ничего страшного."],[thanks,"Не за что."]]){
+    for(const mode of ["device","portable"]){
+      assert.deepEqual(lines(await translate(lang,[text],"ru",mode,{neighbors:{before:[{text:before,lettering:true,lang}]}})),[answer]);
+    }
+  }
+  assert.equal(dialogue.localReply(text,lang,"ru"),undefined);
+  assert.equal(dialogue.localReply(text,lang,"ru",thanks+"?"),undefined);
+  assert.equal(dialogue.localReply(text,lang,"ru","A said: "+apology),undefined);
+}
+assert.equal(dialogue.localReply("大丈夫ですか？","ja","ru","ありがとう！"),"Ты в порядке?");
+assert.equal(dialogue.localReply("괜찮아요.","ko","ru","다쳤어요?"),"Я в порядке.");
+assert.equal(dialogue.localReply("大丈夫です。","ja","ru","手伝いましょうか？"),"Не надо.");
 assert.equal(dialogue.localReply("Wait for me!","en","es"),undefined);
 assert.deepEqual(lines(await translate("en",[{text:"Thanks!",edited:true,translated:"Edited!"},"Why?"],"es","portable",{
   savedPhrases:[{source:"Why?",target:"es",translation:"Guardado"}]
@@ -442,9 +461,36 @@ const small={
 const exactModes=["device","portable"];
 const savedNative=native.length,savedPacks=packs.length;
 const installedTargets=vm.runInContext("Object.keys(FerryTargets)",env);
+// Some tight OCR crops lose a question mark outside the character ink.
+// The same word from a caption, weak read, or split line stays ambiguous.
+const oneLine={cropped:true,confidence:.98,ink:[[.1,.2,.3,.04]]};
+for(const [lang,text,answer] of [["ja","何","Что?"],["ja","誰ですか","Кто?"],["ko","누구","Кто?"],
+  ["ko","뭐야","Что?"],["zh","什麼","Что?"],["es","¿Qué","Что?"]]){
+  assert.equal(dialogue.localReply(text,lang,"ru","",oneLine),answer);
+  for(const flags of [{display:true},{caption:true},{confidence:.85},{cropped:false},{ink:[...oneLine.ink,...oneLine.ink]},
+    {seam:true},{incomplete:true},{unplaced:true}]){
+    assert.equal(dialogue.localReply(text,lang,"ru","",{...oneLine,...flags}),undefined);
+  }
+}
+assert.equal(dialogue.localReply("什么","zh","ru"),undefined);
+assert.equal(dialogue.localReply("何","ja","ru","",{...oneLine,confidence:.96}),undefined);
+assert.equal(dialogue.localReply("What","en","ru","",oneLine),undefined);
+const noVision=dialogue.finish(["等等","什么","砰砰"].map((text,index)=>({
+  text,box:[.15,.1+.25*index,.23,.04],confidence:index===2?.78:.97,cropped:true
+})),720,1100,()=>"zh");
+for(const mode of exactModes){
+  const result=await translate("zh",noVision,"ru",mode);
+  assert.deepEqual(lines(result),["Подожди","Что?","БАХ-БАХ!"]);
+  assert.ok(result.every(row=>row.translationProvider==="Translation memory"));
+}
 let tinyCount=0;
 for(const to of installedTargets){
   const first=to==="en"?"es":"en";
+  const responses=to==="en"?["No hay problema.","es","Perdón.","Gracias."]:["No problem.","en","Sorry.","Thanks."];
+  for(const cue of responses.slice(2)){
+    const value=dialogue.localReply(responses[0],responses[1],to,cue);
+    assert.ok(value&&env.FerryDevice.usableDialogue(value,responses[0],responses[1],to),to+" contextual response");
+  }
   const targetLines=small[to]||small[first].map(text=>dialogue.localReply(text,first,to));
   assert.equal(targetLines[0],whoAnswers[to],to);
   env.fetch=async()=>reply([whoAnswers[to].replace(/[¿?？؟\u202f]/gu,"")]);
@@ -563,6 +609,12 @@ console.log("Eight separate AI positions needed three local fallback inputs and 
 
 const visionHit={box:[.12,.26,.38,.09],confidence:.96,text:"ドキドキ",translated:"ドキドキ",lang:"ja"};
 assert.equal(cloud.mergePanel([], [visionHit],"ru").regions[0].translated,"Тук-тук");
+const noDraft={...visionHit,text:"砰砰",lang:"zh",translated:undefined};
+assert.equal(cloud.mergePanel([], [noDraft],"ru").regions[0].translated,"БАХ-БАХ!");
+for(const flags of [{text:"等等"},{confidence:.85},{box:[.9,.9,.8,.25]},{translated:42}]){
+  assert.equal(cloud.mergePanel([], [{...noDraft,...flags}],"ru").added,0);
+}
+assert.equal(cloud.mergePanel([{...noDraft,chapterTerm:true,translated:"Свой вариант"}],[noDraft],"ru").added,0);
 assert.equal(cloud.mergePanel([], [{...visionHit,text:"¡PUM!",translated:"¡PUM!",lang:"es"}],"th").regions[0].translated,"ปัง!");
 assert.equal(cloud.mergePanel([], [{...visionHit,text:"誰？",translated:"Quién"}],"es").regions[0].translated,"¿Quién?");
 assert.equal(cloud.mergePanel([], [{...visionHit,text:"誰？",translated:"¿Dónde?"}],"es").added,0);
@@ -571,3 +623,93 @@ assert.equal(cloud.mergePanel([], [{...visionHit,text:"TAP",translated:"TAP",lan
 const customEffect={...visionHit,translated:"Мой вариант",translationProvider:"Saved translation"};
 assert.equal(cloud.mergePanel([customEffect],[visionHit],"ru").added,0);
 console.log("Image review recovers only well-localized known sounds or unambiguous questions; weak and private matches stay untouched.");
+
+// Each synthetic chapter has eight initial lines, then a later scene with
+// two isolated name calls. Their spelling comes from the translated page,
+// never a cross-chapter phrase or an embedded name list.
+const panel=(text,lang,other={})=>({type:"image",ocr:"ready",regions:[{lang,text,confidence:.97,...other}]});
+const introductions=[
+  ["ja","私の名前はミソラです。","ミソラ","Мисора"],
+  ["ko","제 이름은 세라입니다.","세라","Сэра"],
+  ["zh","我叫晓云。","晓云","Сяоюнь"],
+  ["en","My name is April.","APRIL","Эйприл"],
+  ["es","Me llamo Luz.","LUZ","Лус"]
+];
+let retainedCalls=0,sceneRequests=0,freshRequests=0;
+for(const [lang,intro,name,rendered] of introductions){
+  const calls=[];
+  env.fetch=async(_,options)=>{
+    const body=JSON.parse(options.body);calls.push(body);
+    return reply(body.texts.map((_,i)=>i===0?"Меня зовут "+rendered+".":"Событие номер "+i+"."));
+  };
+  const panels=[panel(intro,lang),...Array.from({length:7},(_,i)=>panel("Panel "+i+".",lang)),
+    panel(name+"!",lang),panel("…"+name+"？",lang)];
+  let release;
+  const complete=new Promise(resolve=>release=resolve);
+  const chapter=await flow.create({title:"",comic:true,lang,items:panels},{},{finished:release});
+  chapter.select("ru","",{engine:"ai"});
+  await complete;
+  const names=chapter.doc.items.slice(-2).map(item=>item.regions[0]);
+  assert.deepEqual(Array.from(names,row=>row.translated),[rendered+"!","…"+rendered+"?"],lang);
+  assert.ok(names.every(row=>row.translationProvider==="Translation memory"&&row.chapterTerm));
+  assert.equal(calls.length,1,lang+" additional model call for a previously introduced character");
+  assert.equal(calls[0].texts.length,8);
+  assert.ok(!JSON.stringify(calls).includes(rendered));
+  assert.ok(!Object.hasOwn(chapter.header().options,"vocabulary"));
+  sceneRequests+=calls.length;retainedCalls+=names.length;
+  calls.length=0;
+  const controlDone=new Promise(resolve=>release=resolve);
+  const control=await flow.create({title:"",comic:true,lang,items:panels},{},{finished:release});
+  control.select("ru","",{engine:"ai",fresh:true});
+  await controlDone;
+  freshRequests+=calls.length;
+}
+assert.equal(sceneRequests,5);
+assert.equal(freshRequests,10);
+assert.equal(retainedCalls,10);
+const modelRow={translationProvider:"Context AI",translated:"Меня зовут Лус."};
+const introduction=(other={})=>({...panel("Me llamo Luz.","es",{...modelRow,...other}),outputTarget:"ru"});
+const callPanel=panel("¡LUZ!","es"),calling=callPanel.regions[0];
+const recall=(items,row=calling,dict)=>dialogue.chapterVocabulary(items,items.length,[{type:"image",regions:[row]}],"ru",dict)?.recall(row,row.lang);
+assert.equal(recall([introduction()]),"Лус!");
+const changedIntro=introduction(),changedLine=changedIntro.regions[0];
+assert.equal(recall([changedIntro]),"Лус!");
+changedLine.text="Me llamo Luna.";
+assert.equal(recall([changedIntro]),undefined);
+changedLine.text="Me llamo Luz.";changedLine.translated="Меня зовут Люс.";
+assert.equal(recall([changedIntro]),"Люс!");
+changedLine.edited=true;
+assert.equal(recall([changedIntro]),undefined,"A parse cache must not preserve trust after a manual edit.");
+assert.equal(recall([introduction()],{...calling,text:"Mira la luz!"}),undefined,"No substitution inside prose.");
+assert.equal(recall([introduction()],{...calling,lang:"en"}),undefined);
+assert.equal(recall([introduction()],{...calling,confidence:.52}),undefined);
+assert.equal(recall([introduction()],calling,dialogue.savedLookup([{source:"Me llamo Luz.",target:"ru",translation:"Личное."}],"ru")),undefined);
+for(const flags of [{edited:true},{manual:true},{confidence:.61},{aiIssue:"rejected"},{incomplete:true},
+  {translationIssue:"retry"},{translationProvider:"Saved translation"},{translationProvider:"Translation memory"},
+  {translated:"Меня зовут Люси. Я здесь."},{translated:"Хорошо."}]){
+  assert.equal(recall([introduction(flags)]),undefined,"Ignore doubtful evidence: "+JSON.stringify(flags));
+}
+assert.equal(recall([introduction(),introduction({translated:"Меня зовут Люс."})]),undefined,"Conflicting evidence must cancel reuse.");
+assert.equal(recall([{...introduction(),outputTarget:"uk"}]),undefined);
+const sign=(translated,digest)=>({...panel("Puerta Norte","es",{display:true,translationProvider:"On-device translation",translated}),
+  digest,outputTarget:"ru"});
+const labelRow={lang:"es",text:"Puerta Norte",confidence:.94,display:true};
+const signs=[sign("Северные ворота","A"),sign("Северные ворота","B")];
+assert.equal(recall(signs.slice(0,1),labelRow),undefined);
+assert.equal(recall([signs[0],structuredClone(signs[0])],labelRow),undefined,"Two copies of the same image are not independent evidence.");
+assert.equal(recall(signs,labelRow),"Северные ворота");
+assert.equal(recall([...signs,sign("Ворота севера","C")],labelRow),undefined);
+assert.equal(recall(signs,{...labelRow,display:false}),undefined);
+let sameBatch=0;
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);sameBatch++;
+  assert.deepEqual(body.texts,["Me llamo Sol.","¡Sol!"]);
+  return reply(["Меня зовут Соль.","Солнце!"]);
+};
+const sameScene=await env.FerryDevice.translate({comic:true,lang:"es",items:[panel("Me llamo Sol.","es"),panel("¡Sol!","es")]},
+  "ru","",()=>{},()=>true,()=>true,{engine:"ai"});
+assert.equal(sameBatch,1);
+assert.equal(sameScene.items[1].regions[0].translated,"Соль!");
+assert.equal(sameScene.items[1].regions[0].chapterTerm,true);
+assert.ok(![...memory.values()].includes("Соль!"),"A chapter-specific name is not a global cache entry.");
+console.log("Five 10-panel scenes needed five instead of ten requests: 10 name calls reused verified introductions. Weak, edited and contradictory evidence was excluded.");

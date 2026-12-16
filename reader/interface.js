@@ -410,6 +410,7 @@ const FerryUI=(()=>{
     "Import images or CBZ": "Импорт изображений или CBZ",
     "Open source": "Открыть источник",
     "Opening page": "Открываем страницу",
+    "Pages stay hidden during the scan.": "Во время сканирования страницы скрыты.",
     "Opening the website on this device…": "Открываем сайт на устройстве…",
     "This link could not be opened.": "Не удалось открыть ссылку.",
     "Panel Ferry sample translation": "Пример перевода Panel Ferry",

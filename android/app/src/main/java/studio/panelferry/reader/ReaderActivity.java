@@ -39,6 +39,14 @@ public final class ReaderActivity extends Activity {
     private boolean night;
     LinearLayout browserPane;
     WebView reader, browser;
+    private ScanCover scanCover;
+    private Button scanButton;
+    private boolean manualPublisher, scanning;
+    private final Runnable scanTimeout = () -> {
+        if (browser != null && !manualPublisher) finishCapture(message("error",
+            ui("The page took too long to open. Try again or open a direct chapter link.",
+               "Страница слишком долго загружается. Повторите попытку или откройте прямую ссылку на главу.")));
+    };
     String capture, layoutScript, publisherCleaner, token, initialURL;
     private PublisherBlocklist publisherAds;
     int generation;
@@ -245,23 +253,27 @@ public final class ReaderActivity extends Activity {
         WebView w = makeBrowser();
         // A missing window handler lets target=_blank replace the current page on some WebViews.
         w.getSettings().setSupportMultipleWindows(true);
-        if (!blockAds) {
-            w.setWebChromeClient(new WebChromeClient());
-            return w;
-        }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        w.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        if (blockAds && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(w, publisherCleaner, java.util.Collections.singleton("*"));
         }
         w.setWebChromeClient(new WebChromeClient() {
+            // A site dialog can appear above a native cover, including during a preload.
+            private boolean interactive(WebView view) {
+                return !blockAds && (view == browser ? manualPublisher : website.visible(view));
+            }
             @Override public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                if (interactive(view)) return false;
                 result.cancel();
                 return true;
             }
             @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                if (interactive(view)) return false;
                 result.cancel();
                 return true;
             }
             @Override public boolean onJsPrompt(WebView view, String url, String message, String fallback, JsPromptResult result) {
+                if (interactive(view)) return false;
                 result.cancel();
                 return true;
             }
@@ -364,60 +376,125 @@ public final class ReaderActivity extends Activity {
         address.setText(Uri.parse(url).getHost());
         address.setGravity(17);
         address.setSingleLine(true);
-        Button scan = new Button(toolbar);
+        Button scan = scanButton = new Button(toolbar);
         scan.setAllCaps(false);
         scan.setText(ui("Scan page", "Сканировать"));
         scan.setContentDescription(ui("Scan this page for text and images", "Найти текст и изображения на странице"));
-        scan.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { startScan(++generation); }});
+        scan.setOnClickListener(v -> {
+            if (scan != scanButton || scanning) return;
+            manualPublisher = false;
+            scanCover.protect(true);
+            scan.setEnabled(false);
+            handler.removeCallbacks(scanTimeout);
+            handler.postDelayed(scanTimeout, 35000);
+            int current = ++generation;
+            // Wait for the cover to be drawn first when returning from manual browsing.
+            scanCover.postOnAnimation(() -> handler.post(() -> startScan(current)));
+        });
         bar.addView(cancel);
         bar.addView(address, new LinearLayout.LayoutParams(0, -2, 1f));
         bar.addView(scan);
         browserPane.addView(bar);
         browser = makePublisherBrowser(blockAds);
         browser.setWebViewClient(new Publisher(this, blockAds));
-        browserPane.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1f));
-        if(behind){browserPane.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);root.addView(browserPane,0);}else root.addView(browserPane);
+        FrameLayout dock = new FrameLayout(this);
+        dock.addView(browser);
+        browserPane.addView(dock, new LinearLayout.LayoutParams(-1, 0, 1f));
+        if (behind) {
+            browser.setFocusable(false);
+            browserPane.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            root.addView(browserPane, 0);
+        } else {
+            scanCover = new ScanCover(this, browser, () -> {
+                if (scanButton != scan || scanning) return;
+                ++generation;
+                handler.removeCallbacks(scanTimeout);
+                manualPublisher = true;
+                scanCover.reveal();
+            });
+            dock.addView(scanCover);
+            reader.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            root.addView(browserPane);
+        }
+        handler.postDelayed(scanTimeout, 35000);
         browser.loadUrl(url);
     }
     void blockedPublisher() {
         finishCapture(message("error", ui("An advertising link was blocked. Open a direct chapter link.",
             "Рекламная ссылка заблокирована. Откройте прямую ссылку на главу.")));
     }
+    void pageStarted(WebView w) {
+        if (w != browser) return;
+        generation++;
+        scanning = false;
+        if (scanCover != null && !manualPublisher) {
+            scanButton.setEnabled(true);
+            scanCover.protect(false);
+        }
+    }
     void scanSoon() {
+        if (manualPublisher || scanning) return;
         final int current = ++generation;
-        handler.postDelayed(new Runnable() { public void run() { startScan(current); }}, 700);
+        handler.postDelayed(() -> startScan(current), 400);
     }
     void startScan(int current) {
-        if (current != generation || browser == null) return;
+        if (current != generation || browser == null || manualPublisher || scanning) return;
+        scanning = true;
+        scanButton.setEnabled(false);
+        if (scanCover != null) scanCover.protect(true);
         browser.evaluateJavascript((sourceAds ? publisherCleaner + "\n" : "") + layoutScript + "\n" + capture, null);
         poll(current, 0);
     }
+
+    // The publisher owns this DOM. Only import chapter fields, never reader
+    // state such as local file handles, saved edits or translation options.
+    private static final String[] CHAPTER_FIELDS = {"title", "publisherTitle", "lang", "warnings", "layoutVersion"};
+    private static final String[] TEXT_FIELDS = {"type", "text", "lang", "level", "secondary"};
+    private static final String[] IMAGE_FIELDS = {"type", "src", "lang", "alt", "width", "height",
+        "layout", "secondary", "promotion", "transcript"};
+    private JSONObject chapter(JSONObject input) throws JSONException {
+        String page = browser.getUrl();
+        JSONArray items = input.getJSONArray("items"), kept = new JSONArray();
+        if (!https(page) || items.length() > 4000) throw new JSONException("Invalid chapter");
+        JSONObject doc = new JSONObject(input, CHAPTER_FIELDS);
+        doc.put("url", page);
+        String next = input.optString("next");
+        if (https(next) && PublisherSafeClient.sameSite(Uri.parse(page), Uri.parse(next))
+                && !(sourceAds && publisherAd(Uri.parse(next)))) doc.put("next", next);
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            boolean image = "image".equals(item.optString("type"));
+            if (image) {
+                String src = item.optString("src");
+                if (!https(src)) {
+                    if (src.startsWith("http://")) item.put("src", "");
+                    else continue;
+                } else if (sourceAds && publisherAd(Uri.parse(src))) continue;
+            } else if (!"text".equals(item.optString("type")) || !(item.opt("text") instanceof String)) continue;
+            // These indices refer to the unfiltered publisher DOM, not to the kept subset.
+            kept.put(new JSONObject(item, image ? IMAGE_FIELDS : TEXT_FIELDS).put("ref", i));
+        }
+        return doc.put("items", kept);
+    }
+
     void poll(final int current, final int count) {
         if (browser == null || current != generation) return;
-        if (count > 50) { finishCapture(message("error", "This site did not finish opening. Try a chapter or a direct image link.")); return; }
-        browser.evaluateJavascript("window.__panelFerryScan && window.__panelFerryScan.ready ? JSON.stringify(window.__panelFerryScan) : null",
+        if (count > 80) { finishCapture(message("error", "This site did not finish opening. Try a chapter or a direct image link.")); return; }
+        browser.evaluateJavascript("(()=>{const s=window.__panelFerryScan;if(!s?.ready)return null;" +
+            "const raw=JSON.stringify(s);return raw.length<=1250000?raw:false;})()",
             new ValueCallback<String>() { public void onReceiveValue(String result) {
                 if (current != generation || browser == null) return;
                 try {
                     Object raw = new JSONTokener(result).nextValue();
+                    if (Boolean.FALSE.equals(raw)) { finishCapture(message("error", "The page is too large. Open a single chapter.")); return; }
                     if (raw instanceof String) {
                         JSONObject out = new JSONObject((String)raw);
                         if (out.has("error")) { finishCapture(message("error", out.getString("error"))); return; }
-                        JSONObject doc = out.getJSONObject("value");
-                        doc.put("url", browser.getUrl());
-                        if (sourceAds) {
-                            JSONArray items = doc.getJSONArray("items"), kept = new JSONArray();
-                            for (int i = 0; i < items.length(); i++) {
-                                JSONObject item = items.getJSONObject(i);
-                                if (!"image".equals(item.optString("type")) || !publisherAd(Uri.parse(item.optString("src")))) kept.put(item);
-                            }
-                            doc.put("items", kept);
-                        }
-                        finishCapture(message("snapshot", doc));
+                        finishCapture(message("snapshot", chapter(out.getJSONObject("value"))));
                         return;
                     }
                 } catch (Exception e) { finishCapture(message("error", "The website could not be read.")); return; }
-                handler.postDelayed(new Runnable() { public void run() { poll(current, count+1); }}, 300);
+                handler.postDelayed(() -> poll(current, count+1), 190);
             }});
     }
     void finishCapture(JSONObject result) {
@@ -429,14 +506,19 @@ public final class ReaderActivity extends Activity {
     }
     private WebView detachPublisher() {
         ++generation;
-        background = false;
+        handler.removeCallbacks(scanTimeout);
         WebView previous = browser;
         browser = null;
         if (previous != null) {
-            browserPane.removeView(previous);
             root.removeView(browserPane);
+            ((FrameLayout)previous.getParent()).removeView(previous);
+            if (!background && reader != null) reader.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             browserPane = null;
         }
+        if (scanCover != null && previous != null) scanCover.reveal();
+        scanCover = null;
+        scanButton = null;
+        manualPublisher = scanning = background = false;
         return previous;
     }
     void closePublisher() {
@@ -445,8 +527,8 @@ public final class ReaderActivity extends Activity {
     }
     void rendererClosed(WebView lost) {
         if(lost==browser){
-            ++generation;browser=null;
-            browserPane.removeView(lost);root.removeView(browserPane);browserPane=null;lost.destroy();
+            scanCover = null;
+            closePublisher();
             JSONObject reply=message("error","The website closed during import. Reopen its link to resume.");
             try{reply.put("token",token);}catch(JSONException ignored){}
             emit("panelCaptured",reply);
@@ -494,6 +576,9 @@ class PublisherSafeClient extends WebViewClient {
         String host = url.getHost();
         return host == null ? "" : host.toLowerCase(Locale.ROOT).replaceFirst("^(?:www|mobile|m)\\.", "");
     }
+    static boolean sameSite(Uri a, Uri b) {
+        return publisherHost(a).equals(publisherHost(b)) && a.getPort() == b.getPort();
+    }
     private static boolean tappedLink(WebView w, WebResourceRequest req) {
         if (!req.hasGesture()) return false;
         // A popunder can run inside a real tap on artwork. An off-site URL must
@@ -512,7 +597,7 @@ class PublisherSafeClient extends WebViewClient {
         String current = w == activity.browser ? activity.initialURL : w.getUrl();
         if (current == null) return false;
         Uri from = Uri.parse(current);
-        if (publisherHost(from).equals(publisherHost(destination)) && from.getPort() == destination.getPort()) return false;
+        if (sameSite(from, destination)) return false;
         return !tappedLink(w, req);
     }
     @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest req) {
@@ -543,7 +628,7 @@ final class Publisher extends PublisherSafeClient {
         }
         return blocked;
     }
-    @Override public void onPageStarted(WebView w, String u, android.graphics.Bitmap icon) { activity.generation++; }
+    @Override public void onPageStarted(WebView w, String u, android.graphics.Bitmap icon) { activity.pageStarted(w); }
     @Override public void onPageFinished(WebView w, String u) { if (w == activity.browser) activity.scanSoon(); }
     @Override public void onReceivedError(WebView w, WebResourceRequest req, WebResourceError err) {
         if (req.isForMainFrame() && w == activity.browser)

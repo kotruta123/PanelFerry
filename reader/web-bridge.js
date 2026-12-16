@@ -5,7 +5,7 @@ const FerryWeb=(()=>{
   const requests=new Map();
   const supportedImage=/^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i;
   const imagePath=/\.(?:png|jpe?g|gif|webp|avif|bmp)$/i;
-  const skip="script,style,noscript,template,svg,form,input,button,video,audio,canvas,iframe,object,embed,head,[hidden],[aria-hidden='true']";
+  const skip="script,style,noscript,template,svg,form,input,button,textarea,select,video,audio,canvas,iframe,object,embed,head,[hidden],[aria-hidden='true'],[contenteditable]:not([contenteditable=false i]),[role=textbox i],[role=searchbox i]";
   const policy=window.__panelFerryAdPolicy;
   const promotionalImage=(src,className,alt,id)=>{
     const value=[src,className,alt,id].join(" ");

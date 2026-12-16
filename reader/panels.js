@@ -126,6 +126,26 @@ const FerryPanels = (() => {
       if (next) add(next);
     }
     function add(line) {
+      // At thumbnail resolution an i/í following a capital can be a
+      // one-pixel stem and a detached dot. Neither piece qualifies as a
+      // component. Require both and a clean paper ring around the pair.
+      if(isolated===true&&!inverted&&!line.soft&&line.letters===1&&line.h>=6&&line.h<=10&&
+        line.r-line.l>=4&&line.l>=4&&line.t>=5&&line.b<=height-4&&line.r+8<width){
+        const dark=(x,y)=>pixels[(y*width+x)*4+1]<142;
+        for(let x=line.r+1;x<=line.r+3;x++){
+          let start=line.b;
+          while(start>line.t&&dark(x,start-1))start--;
+          if(line.b-start<line.h*.5||start<=line.t+1)continue;
+          let dot=start-2;
+          while(dot>=line.t-1&&!dark(x,dot)&&!dark(x+1,dot))dot--;
+          if(dot<line.t-1)continue;
+          const l=line.l,r=x+2,t=Math.min(line.t,dot),b=line.b;
+          const ring=(r-l+8)*(b-t+8)-(r-l)*(b-t);
+          if(borderCount(paper,l-4,t-4,r+4,b+4,l,t,r,b)<ring*.96)continue;
+          lines.push({...line,r,t,letters:2});
+          return;
+        }
+      }
       if (line.letters >= (allowBrief?2:3) && line.r - line.l >= Math.max(allowBrief?10:18, line.unit * (allowBrief?1.15:1.65))) lines.push(line);
       else if(isolated&&!line.soft&&line.unit>=8&&line.r-line.l>=line.unit*.55)singles.push(line);
     }
@@ -642,6 +662,7 @@ const FerryPanels = (() => {
       return {width,height,bytes:FerryRaster.pack(pixels,width,height)?.bytes||null, mapping:null};
     }
     const zooms=regions.map(s=>{
+      if(enlarge&&s.fineZoom)return s.fineZoom;
       if(enlarge&&s.tintedSpeech&&s.rect[2]<=540&&Math.max(...s.lines.map(line=>line[3]))<=22)return 2;
       if(!enlarge||!s.clearMargin||s.rows!==1||s.soft)return 1;
       const h=s.reflow?.height||s.lines[0][3],w=s.reflow?.width||s.rect[2];
@@ -663,6 +684,30 @@ const FerryPanels = (() => {
       const [x,y,cw,ch]=s.reflow?[0,0,s.reflow.width,s.reflow.height]:s.rect, sx=Math.floor((w-cw*zoom)/2);
       const data=s.reflow?.pixels||pixels,stride=s.reflow?.width||width;
       positions.push({x,y,sx,sy:cursor,cw,ch,zoom,group,region:s.rect,vertical:!!s.reflow});
+      if(s.fineZoom&&zoom>1){
+        // Binary contrast expansion can join adjacent one-pixel strokes.
+        // Preserve the original greys and interpolate the clean crop before
+        // OCR, never the source used by the lettering renderer.
+        const src=document.createElement("canvas"),out=document.createElement("canvas");
+        src.width=cw;src.height=ch;out.width=cw*zoom;out.height=ch*zoom;
+        const ctx=src.getContext("2d"),target=out.getContext("2d");
+        const frame=ctx.createImageData(cw,ch);
+        for(let j=0;j<ch;j++){
+          const offset=((y+j)*width+x)*4;
+          frame.data.set(data.subarray(offset,offset+cw*4),j*cw*4);
+        }
+        ctx.putImageData(frame,0,0);
+        target.imageSmoothingQuality=zoom===4?"low":"high";
+        target.drawImage(src,0,0,out.width,out.height);
+        const enlarged=target.getImageData(0,0,out.width,out.height).data;
+        for(let j=0,p=0;j<out.height;j++)for(let k=0;k<out.width;k++,p+=4){
+          const val=(77*enlarged[p]+150*enlarged[p+1]+29*enlarged[p+2])>>8;
+          bytes[header.length+(cursor+j)*w+sx+k]=s.inverted?255-val:val;
+        }
+        cursor+=ch*zoom+24;
+        src.width=src.height=out.width=out.height=1;
+        continue;
+      }
       for (let yy=0;yy<ch;yy++) {
         const shift=s.straighten?Math.round((yy-ch/2)*.16):0;
         for (let xx=0;xx<cw;xx++) {
@@ -765,5 +810,45 @@ const FerryPanels = (() => {
     if(strokes<2||right-left<width*.55||light.length<w*h*.02||light.length>w*h*.25)return null;
     return {light,mask,left,top,right,bottom};
   }
-  return {hasContent,spots,latinSpots,cjkSpots,sheet,locate,missingLines,outlinedStrokes};
+  // Verify a low-confidence one-character OCR reading against the source
+  // including its punctuation. This is a veto/confirmation, not a lexicon:
+  // don't supply a new character or accept a lone neighboring stroke.
+  function confirmReply(data,width,height,text){
+    if(width>108||height>58)return;
+    function ink(pixels,stride,alpha){
+      let x=stride,y=pixels.length,l=0,b=0;
+      const points=[];
+      for(let j=0;j<pixels.length;j+=4){
+        if(alpha?pixels[j+3]<128:pixels[j+1]>=136)continue;
+        const col=j/4%stride,row=Math.floor(j/4/stride);
+        x=Math.min(x,col);y=Math.min(y,row);l=Math.max(l,col+1);b=Math.max(b,row+1);
+        points.push(j/4);
+      }
+      return {x,y,w:l-x,h:b-y,points};
+    }
+    const src=ink(data,width,false);
+    if(src.h<10||src.h>40||src.w<src.h*.9||src.w>src.h*2.7||src.points.length<32)return;
+    const ref=document.createElement("canvas");
+    ref.width=width+42;ref.height=height+24;
+    const ctx=ref.getContext("2d",{willReadFrequently:true});
+    ctx.textAlign="center";ctx.textBaseline="middle";
+    for(const family of ["sans-serif",'"Yu Gothic",sans-serif','"SimSun",serif']){
+      for(const weight of ["bold","normal"])for(let size=src.h;size<=src.h+4;size++){
+        ctx.font=weight+" "+size+"px "+family;
+        for(const candidate of [text[0]+(text[1]==="?"?"？":"！"),text]){
+          ctx.clearRect(0,0,ref.width,ref.height);
+          ctx.fillText(candidate,Math.floor(ref.width/2),Math.floor(ref.height/2));
+          const sample=ink(ctx.getImageData(0,0,ref.width,ref.height).data,ref.width,true);
+          if(sample.h!==src.h||sample.w!==src.w)continue;
+          let same=0;
+          for(const j of sample.points){
+            const x=j%ref.width-sample.x+src.x,y=Math.floor(j/ref.width)-sample.y+src.y;
+            if(data[(y*width+x)*4+1]<136)same++;
+          }
+          if(same>=.94*(sample.points.length+src.points.length-same))return {box:[src.x,src.y,src.w,src.h]};
+        }
+      }
+    }
+  }
+  return {hasContent,spots,latinSpots,cjkSpots,sheet,locate,missingLines,outlinedStrokes,confirmReply};
 })();

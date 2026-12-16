@@ -444,14 +444,16 @@ function glowingLine(data,width,[x,y,w,h]){
 // independently. A normal two-syllable word must not be completed by guess.
 function repeatedImpact(data,width,box,reading){
   const [x,y,w,h]=box;
-  if(h<10||h>40||w<h*1.25||w>h*2.6||!/^[가-힣]{2}$/u.test(reading.text))return;
+  // Detector padding can double the printed height of a small two-beat
+  // block. The independent silhouette reader still bounds the actual ink.
+  if(h<10||h>64||w<h*1.25||w>h*2.6||!/^[가-힣]{2}$/u.test(reading.text))return;
   const [a,b]=reading.text;
   if(a===b&&FerryEffects.isSound(a))return;
   if(a!==b&&Math.floor((a.charCodeAt(0)-0xac00)/588)!==Math.floor((b.charCodeAt(0)-0xac00)/588))return;
   const split=Math.round(x+w/2);
   const left=[x,y,split-x,h],right=[split,y,x+w-split,h];
-  let first=FerryTilt.compactPrint(data,width,left,"ko",a);
-  let second=FerryTilt.compactPrint(data,width,right,"ko",b);
+  let first=FerryTilt.compactPrint(data,width,left,"ko",a,true);
+  let second=FerryTilt.compactPrint(data,width,right,"ko",b,true);
   // When OCR disagrees but one shape is nearly exact, let that syllable
   // break a visual tie on its neighbor. Never overwrite a distinct shape,
   // and require both silhouettes to independently score at least 99%.
@@ -462,10 +464,33 @@ function repeatedImpact(data,width,box,reading){
     if(!match||match.text!==peer.text||match.confidence<.99)return;
     if(first)second=match;else first=match;
   }
-  if(!first||first.confidence<.96||!FerryEffects.isSound(first.text))return;
-  if(second?.text!==first.text||second.confidence<.96)return;
+  // The sequence recognizer also makes the reverse mistake: it can
+  // duplicate a syllable across two different printed impacts. Require
+  // an almost exact visual match for *both* individual glyphs and one
+  // unchanged OCR vote before allowing the distinct beat through.
+  if(a===b&&first&&second&&first.text!==second.text&&(first.text===a||second.text===b)&&
+    (FerryEffects.isSound(first.text)||FerryEffects.isSound(second.text))&&
+    first.confidence>.995&&second.confidence>.995&&first.lead>.02&&second.lead>.02){
+    return {text:first.text+second.text,confidence:Math.min(first.confidence,second.confidence)};
+  }
+  if(!first||second?.text!==first.text||!FerryEffects.isSound(first.text))return;
   const score=Math.min(first.confidence,second.confidence);
-  if(!reading.text.includes(first.text)&&score<.99)return;
+  if(score<.96){
+    // On fractional baselines the same font can place the two beats on
+    // different subpixels. Accept that variation only with equal measured
+    // glyphs and two clear winners, one of which is a near-exact match.
+    if(score<.9||Math.max(first.confidence,second.confidence)<.96||reading.confidence>=.95||
+       !(first.lead>.22&&second.lead>.22)||!first.box||!second.box)return;
+    const [x0,y0,w0,h0]=first.box,[x1,y1,w1,h1]=second.box;
+    if(h0<18||Math.abs(w0-w1)>1||Math.abs(h0-h1)>1||Math.abs(y0-y1)>1||
+       x1-x0<w0||x1-x0>w0*1.35)return;
+    return {text:first.text.repeat(2),confidence:score};
+  }
+  if(!reading.text.includes(first.text)&&score<.995){
+    // Grey antialiasing can shift a stroke by a pixel. Only accept that
+    // variation when both shapes decisively beat their nearest rivals.
+    if(score<.97||reading.confidence>=.9||!(first.lead>.12&&second.lead>.12))return;
+  }
   return {text:first.text.repeat(2),confidence:score};
 }
 async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){

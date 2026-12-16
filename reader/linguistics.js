@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=53;
+  const recognitionVersion=54;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -78,7 +78,7 @@
   // ML Kit's Han recognizer can give a complete short impact a low score.
   // Compare the full tile and the cropped retry in source coordinates. A
   // match on a different bubble, or on just part of this line, is not a vote.
-  function corroborateCjk(row,prior,box){
+  function corroborateCjk(row,prior,box,spot){
     if(!prior||FerryDialogue.coverage(row.sourceBox,box)<.68)return;
     const [,,w,h]=row.sourceBox,ratio=w*h/(box[2]*box[3]);
     if(ratio<.5||ratio>2)return;
@@ -88,7 +88,15 @@
     if(a===b){
       const count=scriptCount(b,/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
       const weak=Math.min(prior.confidence,row.confidence),strong=Math.max(prior.confidence,row.confidence);
-      if(count>=2&&count<=5&&weak>=.17&&strong>=.31&&w>=count*h*.58&&w<=count*h*1.6&&
+      if(count===1&&spot?.clearMargin&&spot.rows===1&&!spot.soft&&/[!?]$/u.test(b)&&
+        w>=h*.85&&w<=h*2.7&&weak>=.39&&strong>=.46&&FerryDialogue.sensible(b,.95,true)){
+        // Full page and magnified native crop must agree on both the
+        // character and the question/exclamation mark on the same ink.
+        if(weak>=.52&&strong>=.64)row.confidence=prior.confidence=Math.max(strong,.95);
+        // Two weak votes only qualify for the independent source-ink
+        // verification below. Neither vote is itself evidence of certainty.
+        else row.replyAgreement=prior.replyAgreement=true;
+      }else if(count>=2&&count<=5&&weak>=.17&&strong>=.31&&w>=count*h*.58&&w<=count*h*1.6&&
         typeof FerryEffects!=="undefined"&&FerryEffects.isSound?.(b)){
         row.confidence=prior.confidence=Math.max(strong,.86);
       }else if(count>=2&&weak>=.45&&strong>=.55){
@@ -123,8 +131,12 @@
   // Require a narrow vertical stroke with a lighter neck and a separate
   // dark dot underneath. Never turn an ordinary word ending in l into a cry.
   function tinyPunctuation(pixels,width,spot,text,confidence,language){
-    if(!spot?.clearMargin||spot.inverted||spot.rows!==1||confidence<.82)return text;
+    if(!spot?.clearMargin||spot.inverted||spot.rows!==1)return text;
     const label=text.trim(),stem=label.slice(0,-1);
+    // The opening Spanish exclamation corroborates a tiny closing mark.
+    // Still require its measured stem, neck and dot; keep the OCR score.
+    const paired=language==="es"&&/^¡[A-Z]{2,6}[Il]$/u.test(label);
+    if(confidence<(paired?.7:.82))return text;
     const [[x,y,w,h]]=spot.lines;
     if(h<6||h>15)return text;
     // Spanish sí and si have different meanings. Only restore an accent
@@ -529,6 +541,28 @@
         const flat=script==="ko"&&H<W*.58&&[W+1,2*W-2,(H-2)*W+1,(H-1)*W-2].every(i=>
           Math.min(pixels[i*4],pixels[i*4+1],pixels[i*4+2])>=232);
         const normalized=([a,b,w,hh])=>[a/W,(y+b*h/H)/height,w/W,hh*h/H/height];
+        // Check the original pixels for very small printed marks. A 720px
+        // strip may already be upscaled here, turning the detached dot of a
+        // question mark into a vertical stroke or blurring a Han radical.
+        const compact=(spot,guess)=>{
+          if(!cjk||spot.inverted||spot.reflow||spot.rows!==1||!spot.clearMargin||
+             spot.soft||typeof FerryTilt==="undefined")return;
+          const [l,t,w,b]=spot.rect;
+          if(w>166||b>86||w<b*.5)return;
+          const sx=width/W,sy=h/H;
+          const x0=Math.floor(l*sx),y0=Math.floor(t*sy);
+          const cw=Math.ceil((l+w)*sx)-x0,ch=Math.ceil((t+b)*sy)-y0;
+          const thumb=document.createElement("canvas");thumb.width=cw;thumb.height=ch;
+          const context=thumb.getContext("2d",{willReadFrequently:true});
+          context.fillStyle="white";context.fillRect(0,0,cw,ch);
+          context.drawImage(img,x0,y+y0,cw,ch,0,0,cw,ch);
+          const source=context.getImageData(0,0,cw,ch).data;
+          const hit=guess?FerryPanels.confirmReply(source,cw,ch,guess):FerryTilt.compactPrint?.(source,cw,[0,0,cw,ch],language);
+          thumb.width=thumb.height=1;
+          if(!hit)return;
+          const [a,d,u,v]=hit.box;
+          return {...hit,box:[(x0+a)/sx,(y0+d)/sy,u/sx,v/sy]};
+        };
         const clearSpot=spot=>spot.clearMargin&&!(script==="ko"&&spot.soft&&
           (spot.rect[2]<W*.14||spot.rows===1&&!hasCrossbars(pixels,W,spot.lines[0])))&&
           !(spot.comic&&spot.soft&&spot.lines.every(([,,w,h])=>w<Math.max(3*h,W*.12)));
@@ -570,7 +604,7 @@
               // crops and preserve the original spot ids across this subset.
               const retry=prospects.map((_,i)=>i).filter(i=>native[i].missing||
                 native[i].score<prospects[i].letters*(script==="ko"?.22:.41)||
-                cjk&&bySpot[i].some(row=>row.confidence<.7)||
+                cjk&&bySpot[i].some(row=>row.confidence<.7||!FerryDialogue.sensible(row.text,row.confidence,true))||
                 prospects[i].reflow&&bySpot[i].length>1);
               if(retry.length){
                 ws=FerryPanels.sheet(pixels,W,H,retry.map(i=>prospects[i]),true,true);
@@ -586,12 +620,12 @@
                     if(shape?.group===undefined)continue;
                     const n=grouped.get(shape.group)||[];
                     const [a,b,r,d]=shape.box;
-                    n.push({...row,sheet:true,sourceBox:[a,b,r-a,d-b]});grouped.set(shape.group,n);
+                    n.push({...row,sheet:true,spot:shape.group,sourceBox:[a,b,r-a,d-b]});grouped.set(shape.group,n);
                   }
                   for(const [spot,rows] of grouped){
                     if(cjk&&!prospects[spot].reflow){
                       for(const row of rows)for(const prior of bySpot[spot]){
-                        corroborateCjk(row,prior,inPixels(prior.box));
+                        corroborateCjk(row,prior,inPixels(prior.box),prospects[spot]);
                       }
                     }
                     const missing=coverage(prospects[spot],rows,row=>row.sourceBox);
@@ -611,6 +645,24 @@
                   mapping=ws.mapping;
                 }
               }
+              // Mobile Han/Kana readers can repeatedly return only the
+              // first character of a compact impact. Use the same on-device
+              // stroke check as portable OCR, never replacing confident text.
+              if(cjk&&typeof FerryTilt!=="undefined")for(const i of retry.slice(0,6)){
+                const spot=prospects[i];
+                if(spot.reflow||spot.inverted||spot.soft||!spot.clearMargin||spot.rows!==1)continue;
+                const [[x,y,w,h]]=spot.lines;
+                if(h<9||h>42||w<h*.58||w>h*2.85)continue;
+                const current=raws.filter(row=>row.spot===i);
+                if(current.some(row=>row.confidence>=.78&&FerryDialogue.sensible(row.text,row.confidence,true)))continue;
+                const hit=compact(spot);
+                if(!hit||hit.confidence<.91||FerryDialogue.coverage(spot.lines[0],hit.box)<.75)continue;
+                const hasVote=bySpot[i].some(row=>row.text.includes(hit.text[0])&&row.confidence>.12);
+                if(!hasVote&&hit.confidence<.98)continue;
+                const [l,t,a,b]=hit.box;
+                raws=raws.filter(row=>row.spot!==i);
+                raws.push({spot:i,text:hit.text,confidence:hit.confidence,box:[l/W,t/H,a/W,b/H]});
+              }
             }
           }else nativeError=true;
         }
@@ -618,12 +670,15 @@
           // Give genuinely tiny replies the same readable size as nearby
           // dialogue on the first pass, before a larger line can set the
           // segmenter's scale. Do not inflate decorations or long captions.
-          const small=(latin||script==="ja")&&prospects.filter(s=>s.clearMargin&&s.rows===1&&
-            s.lines[0][3]<=16&&s.lines[0][2]<=140&&!s.glowing&&!s.reflow).length>=Math.max(2,prospects.length*.65);
+          const small=(latin||cjk)&&prospects.filter(s=>s.clearMargin&&s.rows===1&&
+            s.lines[0][3]<=(script==="zh"?10:16)&&s.lines[0][2]<=140&&!s.glowing&&!s.reflow).length>=Math.max(2,prospects.length*.65);
           const crops=small?prospects.map(s=>{
             if(!s.clearMargin||s.rows!==1||s.reflow||s.glowing)return s;
             const [[x,y,w,h]]=s.lines;
             if(h>16||w>140)return s;
+            if((script==="zh"||language==="es")&&h>=6&&h<=9&&!s.soft&&w<=h*5&&s.rect[3]<=27){
+              return {...s,fineZoom:w<h*1.35?2:3};
+            }
             // A detached accent in a two-letter reply can become a dot
             // during enlargement. Keep its original native resolution.
             if(language==="es"&&w<h*1.4)return {...s,clearMargin:false};
@@ -691,9 +746,10 @@
                 const x=Math.max(0,l-gap),y=Math.max(0,t-Math.round(h*.46));
                 const rect=[x,y,Math.min(W,l+w+gap)-x,Math.min(H,t+h+Math.round(h*.46))-y];
                 retrySpot={...spot,rect,comic:false,cleanEdges:true};
+                if(script==="zh"&&h<=10&&w<=h*4)retrySpot.fineZoom=4;
               }
               if(cjk&&!spot.inverted&&!spot.reflow&&typeof FerryTilt!=="undefined"){
-                const hit=FerryTilt.compactPrint?.(pixels,W,retrySpot.rect,language);
+                const hit=compact(spot)||FerryTilt.compactPrint?.(pixels,W,retrySpot.rect,language);
                 if(hit?.confidence>=.85&&!rows.some(r=>r.confidence>=.8&&FerryDialogue.sensible(r.text,r.confidence,true))){
                   const [l,t,w,h]=hit.box;
                   raws=raws.filter(r=>!rows.includes(r));
@@ -892,6 +948,14 @@
             if(clipped&&!recoveredLine)continue;
           }
           let reading={text:raw.text,box:shape.box,confidence:raw.confidence},recovered=false,uncertain=false;
+          if(cjk&&spot&&(raw.replyAgreement||raw.confidence>=.58)&&raw.confidence<.95){
+            const text=raw.text.normalize("NFKC").replace(/\s/gu,"");
+            if(/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}][!?]$/u.test(text)&&
+               FerryDialogue.sensible(text,.95,true)&&compact(spot,text)){
+              reading.confidence=.95;
+              recovered=true;
+            }
+          }
           if(spot?.cleanEdges){
             const [left,top,right,bottom]=shape.box;
             const line=spot.lines.find(([,t,,h])=>Math.min(t+h,bottom)-Math.max(top,t)>.5*h);

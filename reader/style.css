@@ -1320,6 +1320,28 @@ details.settings-group {
   margin:25px 0 14px;
 }
 
+dialog.scan-popup {
+  margin:auto;
+  width:min(390px,calc(100% - 32px));
+  max-height:calc(100% - 32px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  background:var(--panel);
+  color:var(--ink);
+  border:1px solid var(--line);
+  border-radius:24px;
+  text-align:center;
+  padding:clamp(18px,5vw,32px);
+  box-shadow:0 12px 40px rgb(15 31 54 / .08);
+}
+.scan-popup::backdrop {background:var(--bg)}
+.scan-popup .tileicon {margin:auto;position:relative;width:52px;height:52px;border-radius:16px}
+.scan-popup .tileicon svg {width:28px;height:28px}
+.scan-popup h1 {font-size:clamp(1.35rem,5vw,1.65rem);margin-bottom:6px}
+.scan-popup p {margin:0}
+.scan-popup .btn {margin-top:20px;min-width:9rem}
+.scan-popup .progress-track {margin:20px auto 10px}
+
 .footline {
   border-top:1px solid var(--line);
   padding-top:18px;
@@ -1581,6 +1603,24 @@ details.settings-group {
 }
 
 @media(prefers-reduced-motion:no-preference) {
+  @keyframes scan-sweep {
+    0%,100% {transform:translateY(-13px);opacity:0}
+    22%,78% {opacity:1}
+    50% {transform:translateY(13px)}
+  }
+  @keyframes scan-enter {
+    from {opacity:.55;transform:translateY(8px) scale(.98)}
+  }
+  .scan-popup[open],.loading:not(dialog) .tileicon {animation:scan-enter .2s ease-out}
+  .scan-popup[open] .tileicon::after {
+    content:"";
+    position:absolute;
+    background:var(--coral);
+    width:32px;height:2px;
+    border-radius:2px;
+    animation:scan-sweep 1.8s ease-in-out infinite;
+  }
+  .scan-details[open]>:not(summary),.quick-langs {animation:reveal .16s ease-out}
   @keyframes reveal {
     from {opacity:0;translate:0 6px;}
   }

@@ -61,9 +61,10 @@ const FerryCloudAI=(()=>{
     if(!Array.isArray(result?.regions)||result.regions.length>12)return {status:422,error:"Context AI returned incomplete image results."};
     return {...reply,regions:result.regions.filter(row=>validBox(row?.box)&&
       typeof row.text==="string"&&row.text.trim()&&row.text.length<=680&&
-      typeof row.translated==="string"&&row.translated.trim()&&row.translated.length<=2500&&
+      (row.translated==null||typeof row.translated==="string"&&row.translated.length<=2500)&&
       typeof row.lang==="string"&&/^[a-z]{2,3}(?:-[A-Za-z]{4})?$/.test(row.lang)&&
-      Number.isFinite(row.confidence)&&row.confidence>=0&&row.confidence<=1)};
+      Number.isFinite(row.confidence)&&row.confidence>=0&&row.confidence<=1&&
+      (row.translated?.trim()||row.confidence>=.9&&FerryDialogue.isEffect({text:row.text,confidence:row.confidence})))};
   }
   function tiles(width,height,regions,trim){
     const top=Math.floor(height*trim),length=height-top;
@@ -134,14 +135,16 @@ const FerryCloudAI=(()=>{
     let added=0;
     const area=box=>box[2]*box[3];
     for(const row of found){
+      if(!validBox(row?.box)||!Number.isFinite(row.confidence)||row.confidence>1||typeof row.text!=="string"||
+        row.translated!=null&&typeof row.translated!=="string")continue;
       const text=FerryDialogue.normalize(row.text),lang=FerryLanguage.detect(text,row.lang);
-      let translated=row.translated.trim();
+      let translated=row.translated?.trim()||"";
       const short=(text.match(/\p{L}/gu)||[]).length<4;
       if(row.confidence<.45||!FerryDialogue.sensible(text,short?row.confidence:.95,true))continue;
       const copied=FerryLanguage.base(lang)!==FerryLanguage.base(to)&&FerryDialogue.equivalent(text,translated);
-      if(copied||!FerryDevice.usableDialogue(translated,text,lang,to)){
-        // Keep a strong localization when the image model copied a known
-        // sound, or returned the exact question without punctuation. Never
+      if(!translated||copied||!FerryDevice.usableDialogue(translated,text,lang,to)){
+        // Keep a strong localization when the model omitted or copied a
+        // known sound, or returned the exact question without punctuation. Never
         // invent a location, reinterpret free prose or rescue a weak reading.
         if(row.confidence<.9)continue;
         const intent=FerryDialogue.directQuestion(text,lang);
@@ -153,14 +156,14 @@ const FerryCloudAI=(()=>{
       }
       const matches=regions.filter(prior=>validBox(prior.box)&&FerryDialogue.coverage(prior.box,row.box)>=.65&&
         Math.min(area(prior.box),area(row.box))/Math.max(area(prior.box),area(row.box))>=.4);
-      if(matches.some(prior=>prior.edited||prior.manual||prior.translationProvider==="Saved translation"||prior.seam||prior.visionTarget===to))continue;
+      if(matches.some(prior=>prior.edited||prior.manual||prior.chapterTerm||prior.translationProvider==="Saved translation"||prior.seam||prior.visionTarget===to))continue;
       const exact=matches.filter(prior=>FerryDialogue.equivalent(prior.text,text));
       if(matches.length>1&&exact.length!==1)continue;
       if(!exact.length){
         const unplaced=regions.findIndex(r=>r.unplaced&&r.visionTarget!==to&&FerryDialogue.equivalent(r.text,text));
         if(unplaced>=0){
           const entry=regions[unplaced];
-          if(!entry.edited&&!entry.manual&&entry.translationProvider!=="Saved translation"){
+          if(!entry.edited&&!entry.manual&&!entry.chapterTerm&&entry.translationProvider!=="Saved translation"){
             // A rough model rectangle on a bottle or sign cannot safely erase
             // painted details. Retain the transcript line and its own order.
             regions[unplaced]={...entry,translated,visionTarget:to,translationProvider:imageProvider};

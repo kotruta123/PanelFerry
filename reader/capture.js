@@ -8,7 +8,7 @@
   function http(base, v) {
     try {
       const u = new URL(v, base);
-      return ["https:", "http:"].includes(u.protocol) ? u.href : "";
+      return ["https:", "http:"].includes(u.protocol) && !u.username && !u.password && u.href.length <= 8192 ? u.href : "";
     } catch {
       return "";
     }
@@ -52,7 +52,8 @@
       if (t === "CANVAS" || t === "IFRAME") {
         if (!warnings.includes("Embedded frames and canvas content are outside this reader view."))warnings.push("Embedded frames and canvas content are outside this reader view.");
       }
-      if (skip.has(t) || node.hidden || node.getAttribute("aria-hidden") === "true"||node.matches?.("#toonLayer .viewerGnb"))return;
+      if (skip.has(t) || node.hidden || node.isContentEditable || node.getAttribute("aria-hidden") === "true"||
+          node.matches?.("#toonLayer .viewerGnb,[contenteditable]:not([contenteditable=false i]),[role=textbox i],[role=searchbox i]"))return;
       const style = getComputedStyle(node);
       if (style.display === "none" || style.visibility === "hidden")return;
       const outside=peripheral||["NAV","FOOTER","ASIDE"].includes(t)||!!(story&&!story.contains(node)&&!node.contains(story));
@@ -69,6 +70,7 @@
         for (const v of values) {
           if (v && (src = http(document.baseURI, v)))break;
         }
+        if (!src) return;
         const r=node.getBoundingClientRect(),root=story?.getBoundingClientRect();
         const contentWidth=root&&root.width>0?Math.min(root.width,viewport):viewport;
         const height=node.naturalHeight||Number(node.getAttribute("height"))||0;
@@ -84,7 +86,7 @@
             Math.min(1,(r.top-previous.bottom)/contentWidth):0,
         }:null;
         if(bodyArt&&layout)previous=r;
-        emit({type:"image",src,width,height,layout,secondary:outside||marked||promotion,promotion,lang:node.lang||hint,alt:node.alt||""},{node});
+        emit({type:"image",src,width,height,layout,secondary:outside||marked||promotion,promotion,lang:node.lang||hint,alt:(node.alt||"").slice(0,300)},{node});
         return;
       }
       if (block.has(t) || t === "BR")flush();
@@ -118,29 +120,38 @@
     const publisherTitle=document.querySelector('meta[property="og:title"]')?.content?.trim();
     const comicTitle=document.querySelector("#toonLayer")&&publisherTitle?.slice(0,200);
     return {
-      url:location.href,title:comicTitle||document.title,publisherTitle:publisherTitle?.slice(0,200),lang:document.documentElement.lang||"",items,next:next?.href||"",warnings,layoutVersion:1
+      url:location.href,title:comicTitle||document.title.slice(0,200),publisherTitle:publisherTitle?.slice(0,200),lang:document.documentElement.lang||"",items,next:next?.href||"",warnings,layoutVersion:1
     };
   }
   (async() => {
     try {
-      const start = window.scrollY;
       const notes = [];
-      let p = 0, prev = -1;
       document.querySelectorAll("img[loading=lazy]").forEach(i => i.loading = "eager");
-      await sleep(650);
-      const deadline=performance.now()+4900;
-      while (performance.now()<deadline) {
-        const bottom = Math.max(0, document.documentElement.scrollHeight-innerHeight);
-        if (p >= bottom && bottom === prev)break;
-        prev = bottom;
-        p = Math.min(bottom, p + Math.max(innerHeight * .86, 200));
-        window.scrollTo({top : p, behavior : "auto"});
-        await sleep(78);
+      // Static chapters already declare every panel. Only a scripted publisher
+      // can insert additional rows as the viewport advances.
+      if (document.scripts?.length || document.querySelector("[onscroll],[onload]")) {
+        const top = window.scrollY, left = window.scrollX;
+        let p = 0, prev = -1;
+        try {
+          await sleep(450);
+          const deadline=performance.now()+4900;
+          while (performance.now()<deadline) {
+            const bottom = Math.max(0, document.documentElement.scrollHeight-innerHeight);
+            if (p >= bottom && bottom === prev)break;
+            prev = bottom;
+            p = Math.min(bottom, p + Math.max(innerHeight * .86, 200));
+            window.scrollTo({top:p, behavior:"instant"});
+            await sleep(78);
+          }
+          if(p<document.documentElement.scrollHeight-innerHeight-2)
+            notes.push("This long page may still have content that loads only when scrolled. A direct chapter or image link can give a more complete import.");
+        } finally {
+          window.scrollTo({top, left, behavior:"instant"});
+          await sleep(100);
+        }
+      } else if (Array.from(document.images||[]).some(img=>!img.complete)) {
+        await sleep(400);
       }
-      if(p<document.documentElement.scrollHeight-innerHeight-2)
-        notes.push("This long page may still have content that loads only when scrolled. A direct chapter or image link can give a more complete import.");
-      window.scrollTo({top : start, behavior : "auto"});
-      await sleep(150);
       window.__panelFerryClean?.clean();
       const hiddenAds=window.__panelFerryClean?.hidden||0;
       if(hiddenAds)notes.push("Filtered "+hiddenAds+" identified advertising elements.");

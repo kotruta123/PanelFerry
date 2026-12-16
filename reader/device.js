@@ -390,7 +390,10 @@
       return FerryLanguage.detect(rec.text,doc.lang||"und");
     };
     const lookup=FerryDialogue.savedLookup(options.savedPhrases,to);
+    const vocabulary=options.fresh||options.retrying?undefined:
+      Object.hasOwn(options,"vocabulary")?options.vocabulary:FerryDialogue.chapterVocabulary([],0,doc.items,to,lookup);
     const ordered=all.filter(rec=>{
+      delete rec.chapterTerm;
       if((rec.edited||rec.manual)&&rec.translated?.trim()&&(!page.target||page.target===to)){
         engines.add("Manual correction");
         return false;
@@ -401,6 +404,14 @@
       if(saved){
         rec.translated=saved;rec.translationProvider="Saved translation";delete rec.translationIssue;delete rec.aiIssue;
         engines.add(rec.translationProvider);return false;
+      }
+      if(vocabulary&&speech.has(rec)){
+        const recalled=vocabulary.recall(rec,sourceOf(rec));
+        if(recalled){
+          rec.translated=recalled;rec.translationProvider="Translation memory";rec.chapterTerm=true;
+          delete rec.translationIssue;delete rec.aiIssue;delete rec.visionTarget;
+          engines.add(rec.translationProvider);return false;
+        }
       }
       if(options.cloudVision&&contextAvailable&&speech.has(rec)&&rec.visionTarget===to&&rec.translated?.trim()&&rec.translationProvider){
         engines.add(rec.translationProvider);return false;
@@ -413,7 +424,7 @@
         const drawn=FerryDialogue.isEffect(rec);
         const sound=typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(rec.text,to,drawn,rec.graphic,effects);
         if(drawn)effects.push(rec.text);
-        const local=sound||(!cloud&&!drawn&&FerryDialogue.localReply(rec.text,sourceOf(rec),to,previous.get(rec)))||
+        const local=sound||(!cloud&&!drawn&&FerryDialogue.localReply(rec.text,sourceOf(rec),to,previous.get(rec),rec))||
           (scenes.has(rec)&&typeof FerryHorde!=="undefined"&&FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec)));
         if(local){
           if(community&&!drawn)reactions.push(rec.text);
@@ -436,7 +447,7 @@
         lines.every(line=>FerryDialogue.clean(line,from)===lines[0]);
       const contextual=cloud&&!repetition?(ai?"ai":true):false;
       const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",contextual,lines):[rec.text];
-      const backup=assisted&&lettering&&!FerryDialogue.isEffect(rec)?FerryDialogue.localReply(rec.text,from,to,previous.get(rec)):undefined;
+      const backup=assisted&&lettering&&!FerryDialogue.isEffect(rec)?FerryDialogue.localReply(rec.text,from,to,previous.get(rec),rec):undefined;
       const caption=lettering&&FerryDialogue.caption(rec)&&(!FerryDialogue.isEffect(rec)||!!rec.graphic?.print);
       return {rec,from,lettering,caption,voice:voices.get(rec),backup,parts:units.flatMap(split)};
     });
@@ -460,7 +471,7 @@
     const lanes=new Map(),windows=new Map();
     // Future OCR lines can already match a private phrase but not have a
     // provider label yet. Keep them out of every model's reference window.
-    const publicRows=rows=>rows?.filter(r=>!r.edited&&!r.manual&&r.translationProvider!=="Saved translation"&&
+    const publicRows=rows=>rows?.filter(r=>!r.edited&&!r.manual&&!r.chapterTerm&&r.translationProvider!=="Saved translation"&&
       r.translationProvider!=="Manual correction"&&!lookup?.has(r.text));
     const adjacent=cloud&&options.neighbors?{before:publicRows(options.neighbors.before),after:publicRows(options.neighbors.after)}:undefined;
     if(ai&&!community)for(const e of ordered){
@@ -789,6 +800,19 @@
       if(!stalled)rec.translationProvider=[...new Set(refs.map(job=>job.provider))].join(" · ");
       const issue=refs.find(job=>job.aiIssue)?.aiIssue;
       if(issue)rec.aiIssue=issue;
+    }
+    // A name can be introduced on one page and called out on the next
+    // within the same request. Compare only after validating both pages;
+    // never store this chapter-specific spelling as a global phrase.
+    if(vocabulary)for(const item of doc.items){
+      for(const row of item.regions||[]){
+        if(row.translationProvider==="Saved translation"||row.translationProvider==="Translation memory")continue;
+        const value=vocabulary.recall(row,row.lang);
+        if(!value||value===row.translated)continue;
+        row.translated=value;row.translationProvider="Translation memory";row.chapterTerm=true;
+        engines.add(row.translationProvider);
+      }
+      vocabulary.learn(item);
     }
     doc.aiIssue=options.cloudFallback||all.find(rec=>rec.aiIssue)?.aiIssue||"";
     doc.translatedTitle=title.translated||doc.title;

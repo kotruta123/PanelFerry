@@ -130,12 +130,16 @@ const FerryEffects=(()=>{
       .replace(/^S+PLOP$/u,"SPLOP").replace(/^BLE+R+GH+$/u,"BLERGH").replace(/^PUA+J$/u,"PUAJ")
       .replace(/^ME+O+W+$/u,"MEOW").replace(/^MIA+U+$/u,"MIAU").replace(/^ニャー+$/u,"ニャー")
       .replace(/^ACHO{2,}$/u,"ACHOO").replace(/^BOI+NG$/u,"BOING").replace(/^ZZZ+$/u,"ZZZ");
+    // Punctuated beats should select the same entry as continuous lettering
+    // (e.g. 咚、咚 and 咚咚). Do not fuse unlike words or ignore questions.
+    const separated=key.match(/^([\p{Script=Han}\p{Script=Hangul}\p{Script=Katakana}ー]{1,6}?)(?:[.!。・,、]+\1){1,5}$/u);
+    if(separated)key=key.replace(/[.!。・,、]/gu,"");
     let hit=sounds.get(key),beats=1;
     if(!hit){
       // Repeated beats must be the same complete word, not just similar OCR.
-      const repeated=key.match(/^((?:\p{L}\p{M}*){1,10}?)(?:[.!¡,、]*\1){1,5}$/u);
+      const repeated=key.match(/^((?:\p{L}\p{M}*){1,10}?)(?:[.!¡,、。]*\1){1,5}$/u);
       if(!repeated)return;
-      beats=key.replace(/[.!¡,、]/gu,"").length/repeated[1].length;
+      beats=key.replace(/[.!¡,、。]/gu,"").length/repeated[1].length;
       key=repeated[1];
       hit=sounds.get(key);
     }
@@ -149,6 +153,15 @@ const FerryEffects=(()=>{
     return {words:hit.words,beats,ending};
   }
   const isSound=text=>!!soundMatch(text,false);
+  // Two or more exact, distinctive East Asian beats are stronger evidence
+  // than a single low-confidence glyph. Do not repair a similar-looking OCR
+  // guess (e.g. 광광 or 콩콩) or treat repeated spoken words as sound effects.
+  function isRepeatedSound(text){
+    if(typeof text!=="string"||text.length<2||text.length>24||!isSound(text))return false;
+    const value=text.normalize("NFKC").replace(/[\s.!~。・,、·‐‑–—-]+/gu,"");
+    const beat=value.match(/^([\p{Script=Han}\p{Script=Hangul}\p{Script=Katakana}ー]{1,5}?)\1{1,5}$/u)?.[1];
+    return !!beat&&!!(sounds.get(beat)?.distinct||sounds.get(value)?.distinct);
+  }
   function soundEffect(text,to){
     const index=targets.get(to);
     if(index===undefined)return;
@@ -1657,5 +1670,5 @@ const FerryEffects=(()=>{
     ctx.fillText(text,x,y);
     return canvas;
   }
-  return {detect,crossesBrush,contour,layer,paint,isSound,soundEffect,readPrint};
+  return {detect,crossesBrush,contour,layer,paint,isSound,isRepeatedSound,soundEffect,readPrint};
 })();
