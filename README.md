@@ -1,16 +1,16 @@
 # Panel Ferry: Manga Translator 2.13.3
 
-Panel Ferry reads translated websites, manga and webtoons from supported publisher links and opens local images or ZIP/CBZ comics.
+Panel Ferry 2.13.3 targets Android (build 44) and the web. It reads translated websites, manga and webtoons from supported publisher links and opens local images or ZIP/CBZ comics.
 
 Guests can translate offline for free without registering or a daily chapter limit. Download the required language packs once while online; opening a website also needs the internet. Sign in for online AI translation that uses story context, with up to two free chapters per UTC day. Retries and language changes on the same chapter that day count once. Panel Ferry Plus removes the AI chapter cap and app ads. Translation services have their own capacity limits. The Android store price is configured in Google Play. [Google Play setup and store listing](store/GOOGLE-PLAY.md)
 
 The first visit opens a skippable interactive guide in English and Russian. Replay it from the home screen or Settings. The verified admin uses the same sign-in and can open **Settings → Reading plan → Admin dashboard → Manage readers** to search by reader ID, record a reason for a block or restore access. The server pins the admin identity and protects it against in-app deletion. [Rules and appeals](store/TERMS.md) · [Privacy](store/PRIVACY.md)
 
-Try the [Panel Ferry web reader](https://kotruta123.github.io/PanelFerry/). It uses the same reader, account, and library sync as the mobile apps. Choose **Open Korean test chapter** to exercise browser import, OCR, ad filtering, and translation with a same-origin fixture. See the [web deployment guide](web/README.md) for supported sites and cloud configuration.
+Try the [Panel Ferry web reader](https://kotruta123.github.io/PanelFerry/). It uses the same reader, account and library sync as the Android app. Choose **Open Korean test chapter** to exercise browser import, OCR, ad filtering, and translation with a same-origin fixture. See the [web deployment guide](web/README.md) for supported sites and cloud configuration.
 
 ## Repository layout
 
-The source code is checked in directly using its project folder structure. Android is in android/, iOS is in ios/PanelFerry/, the reader application is in reader/, backend sources are in backend/, and tests, build tools, and store documents are in tests/, tools/, and store/. Generated build outputs, Gradle caches, and node_modules are excluded.
+Android is in `android/`, the shared reader in `reader/`, browser packaging in `web/` and backend services in `backend/`. Tests, build tools and store documents are in `tests/`, `tools/` and `store/`. The legacy `ios/` source is retained but excluded from current builds and publishing. Generated build outputs, Gradle caches, and node_modules are excluded.
 
 ## Install and use
 
@@ -21,7 +21,7 @@ The source code is checked in directly using its project folder structure. Andro
 - Use **Review sections** to locate and correct missing dialogue. **Retry remaining** runs a detailed scan on affected panels. In the online modes, use **Edit dialogue → Translate this line again** to preview a correction in context.
 - In supported Pepper & Carrot editions, the scanner matches the publisher's page transcript to detected words. Look under **Text on this page** or **Dialogue** for translated signs, labels and sounds without a reliable position. These appear after their original page in the PDF, without erasing unverified areas.
 - **Download or share** prepares a translated PDF or a text transcript. Check the preview and review warnings before saving. **Save offline** keeps the chapter available inside the app.
-- Comics open in the shared reader on web, Android and iOS. Use **Website layout** on mobile to switch to the publisher’s view. Tap **Reader** for the chapter tools or **Show original** to switch lettering while staying in place. The **Website layout** setting controls this preference. **Retry remaining** runs just the passages that need attention.
+- Comics open in the shared reader on Android and the web. Use **Website layout** on Android to switch to the publisher’s view. Tap **Reader** for the chapter tools or **Show original** to switch lettering while staying in place. The **Website layout** setting controls this preference. **Retry remaining** runs just the passages that need attention.
 - **Settings → Reading → Website ad blocker** controls ad requests and identifiable website banners. **Hide promotional images** controls recognized promotional panels and strips in the comic reader. Switch to **Original** or **Compare** to see the complete source image.
 - Open an older chapter and tap **Reprocess chapter** to run the new recognizer on its original images. Use **Page details & source language** to set the chapter’s artwork language when its lettering was misdetected. Earlier models and saved chapters are retained.
 - **More → Prepare next** queues the next chapter after the current translation. Choose **Prepare one more** for each additional chapter (up to five per queue). Progress appears above and below the chapter, on the home screen and on **Shelf**. Preparation follows publisher links one chapter at a time and stops on a missing link, loop or access limit. Each new online AI chapter needs its own allowance.
@@ -31,7 +31,7 @@ The source code is checked in directly using its project folder structure. Andro
 
 ## Language models and optional cloud translation
 
-**On-device** manages language-pack downloads. Typical ML Kit language models are about 30 MB per language. Offline translation uses cached packs without signing in, checking a plan or spending an AI chapter allowance. Only online AI translation requires sign-in and a short online plan check. System translation on iOS uses Apple’s installed or on-demand languages. **Offline language packs** prepares larger portable OPUS-MT models automatically where available.
+**On-device** manages language-pack downloads. Typical ML Kit language models are about 30 MB per language. Offline translation uses cached packs without signing in, checking a plan or spending an AI chapter allowance. Only online AI translation requires sign-in and a short online plan check. **Offline language packs** prepares larger portable OPUS-MT models automatically where available.
 
 Sign in to Panel Ferry and choose **Translation options → AI translation** for online translation. **Standard** uses the preferred available model. **Fast** lets the queue assign one request to the first available compatible model. In **Second opinion**, a second available model checks dialogue against the source, with the original draft as a fallback. External model operators can read the chapter title, recognized text, nearby dialogue and earlier translations. Model availability, queue times and provider rate limits vary. **Retry remaining** requests unfinished passages again. [AI Horde chat API](https://haidra-org.github.io/AI-Horde/how-to/send_chat_completions/)
 
@@ -45,12 +45,12 @@ Sign in under **Settings → Account**. A verified account can sync catalog prog
 
 - Android uses application ID `studio.panelferry.reader`, version 2.13.3, build 44, minimum Android 9 (API 28), target API 36 and build tools 36.0.0. Use JDK 17 and Android SDK 36. Run `gradlew.bat :app:assembleDebug :app:bundleRelease` from `android` to build locally.
 - Set PANELFERRY_KEYSTORE and PANELFERRY_STORE_PASSWORD to the existing private release credentials. Use :app:bundleRelease for the Play bundle and :app:assembleRelease for a universal APK. Pass -PpanelFerryInstallerAbi=arm64-v8a to build only the ARM64 installer.
-- The iOS and iPadOS 18 project is in ios/PanelFerry.xcodeproj. Build and sign it with your Apple Developer team in Xcode, then test on a phone or tablet before distribution.
+- Web: from the repository root, run `node tools/build_pages.mjs` with Node.js 22. Serve `outputs/pages/` over HTTP for local testing. The Pages workflow builds the web reader and Android downloads from one commit.
 - See [store/RELEASE.md](store/RELEASE.md) and [backend/README.md](backend/README.md) for store and Firebase details.
 
 ## Checks
 
-See the [verification report](store/VERIFICATION.md) for the screenshot benchmark, provider checks, emulator results, and release gaps. Store distribution requires release signing for each platform.
+See the [verification report](store/VERIFICATION.md) for the screenshot benchmark, provider checks, emulator results, and release gaps. Google Play distribution requires a signed Android App Bundle.
 
 ```sh
 node tests/lettering.mjs

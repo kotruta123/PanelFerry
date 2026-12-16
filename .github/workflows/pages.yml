@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths:
       - "android/**"
-      - "ios/**"
       - "reader/**"
       - "store/PRIVACY*.md"
       - "store/TERMS*.md"
@@ -22,10 +21,11 @@ permissions:
 
 concurrency:
   group: panel-ferry-pages
-  cancel-in-progress: false
+  # Supersede an older build before it can publish outdated packages.
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
 jobs:
-  mobile:
+  android:
     uses: ./.github/workflows/mobile.yml
 
   web:
@@ -46,12 +46,13 @@ jobs:
           PANELFERRY_IMPORT_ORIGIN: ${{ vars.PANELFERRY_IMPORT_ORIGIN }}
           PANELFERRY_AI_ORIGIN: ${{ vars.PANELFERRY_AI_ORIGIN }}
           PANELFERRY_MEMBERSHIP_ORIGIN: ${{ vars.PANELFERRY_MEMBERSHIP_ORIGIN }}
+      - run: node tests/platform-parity.mjs --built-web
       - uses: actions/upload-pages-artifact@v3
         with:
           path: outputs/pages
 
   deploy:
-    needs: [mobile, web]
+    needs: [android, web]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -68,10 +69,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: PanelFerry-*-ci-${{ github.sha }}
+          name: PanelFerry-android-ci-${{ github.sha }}
           path: packages
-          merge-multiple: true
-      - name: Stage matching mobile builds before deploying the reader
+      - name: Stage matching Android builds before deploying the reader
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -82,30 +82,26 @@ jobs:
           cd packages
           mv PanelFerry-debug.apk "PanelFerry-$version-debug.apk"
           mv PanelFerry-unsigned.aab "PanelFerry-$version-unsigned.aab"
-          mv PanelFerry-iOS-unsigned.ipa "PanelFerry-$version-iOS-unsigned.ipa"
-          for file in *.apk *.aab *.ipa PanelFerry-iOS-simulator.app.tar.gz; do test -s "$file"; done
-          tar -xzf PanelFerry-iOS-simulator.app.tar.gz
-          # Check every tracked reader file so new models and modules cannot
-          # be missed by a hand-maintained list of mobile assets.
+          for file in *.apk *.aab; do test -s "$file"; done
+          # Check every tracked reader file, including new models and modules.
           set -o pipefail
           git -C .. ls-files -z -- reader | while IFS= read -r -d '' path; do
             source="${path#reader/}"
             unzip -p *.apk "assets/$source" | cmp - "../reader/$source"
-            unzip -p *.ipa "Payload/PanelFerry.app/reader/$source" | cmp - "../reader/$source"
-            cmp "PanelFerry.app/reader/$source" "../reader/$source"
+            unzip -p *.aab "base/assets/$source" | cmp - "../reader/$source"
           done
-          sha256sum *.apk *.aab *.ipa *.tar.gz > SHA256SUMS.txt
+          sha256sum *.apk *.aab > SHA256SUMS.txt
           if gh release view "$tag" --json isDraft >/dev/null 2>&1; then
             test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
             test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
           else
             gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
-              --title "Panel Ferry $version test build" --notes "Web, Android and iOS built from $GITHUB_SHA. See store/RELEASE.md for changes. The test APK uses a CI debug certificate which may differ from earlier builds. The AAB and device IPA require signing. The simulator archive runs in Xcode."
+              --title "Panel Ferry $version test build" --notes "Web and Android built from $GITHUB_SHA. See store/RELEASE.md for changes. The APK uses a CI debug certificate which may differ from earlier builds. The AAB requires signing."
           fi
-          gh release upload "$tag" *.apk *.aab *.ipa *.tar.gz SHA256SUMS.txt --clobber
+          gh release upload "$tag" *.apk *.aab SHA256SUMS.txt --clobber
       - uses: actions/deploy-pages@v4
         id: deploy
-      - name: Publish the matching mobile downloads
+      - name: Publish the matching Android downloads
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "$RELEASE_TAG" --draft=false --prerelease

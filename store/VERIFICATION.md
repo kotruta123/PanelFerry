@@ -1,10 +1,10 @@
 # Panel Ferry verification
 
-## 2.13.3 synchronized test release · December 16, 2026
+## 2.13.3 Android and web test release · December 16, 2026
 
-Android and iOS declare version 2.13.3 (44). The previous local candidate below supplied the shared scanner and cloud changes. This release adds a per-file check of every tracked reader asset in the APK, iPhone/iPad IPA and simulator before web deployment. The Android package verifier checks the AAB against the APK.
+Android 2.13.3 (build 44) and the web reader use the same source revision. The release workflow checks each tracked reader asset in the APK before web deployment. No iOS build or publication is part of this release. The Android package verifier checks the AAB against the APK.
 
-The local build 44 passed Android release lint (0 errors, 7 warnings), APK/AAB verification, package alignment and an in-place debug update on the API 35 emulator. All 83 reader assets matched the local APK, and the static site matched all files except the two intentional build transforms (browser entry point and deployment endpoints). The emulator again passed the 15 generated recognition, translation and lettering cases and five reverse translations. The GitHub Actions run for this commit is the record of the macOS and public deployment checks. No app-store submission or physical iPhone test is implied.
+The local build 44 passed Android release lint (0 errors, 7 warnings), APK/AAB verification, package alignment and an in-place debug update on the API 35 emulator. All 83 reader assets matched the local APK, and the static site matched all files except the two intentional build transforms (browser entry point and deployment endpoints). The emulator again passed the 15 generated recognition, translation and lettering cases and five reverse translations. Check the GitHub Actions run for the release commit to confirm web deployment and Android downloads. These local checks do not establish Google Play publication.
 
 ## Cloud and scanner follow-up · December 16, 2026
 
@@ -90,13 +90,13 @@ The real OPUS-MT Korean → English model took 38.06 seconds to prepare on deskt
 - `tools/android_smoke.py` passed on the Android API 35 emulator. It exercised app launch, chapter discovery entry, the pretranslated Russian sample, bookmarking, the shelf, and the guest account screen.
 - An in-place update from the 2.8.1 debug APK to 2.9.0 preserved the bookmark and its Russian sample edition on the emulator. Release-signed updates and live cloud accounts require separate verification.
 
-## Reader architecture
+## Historical reader architecture
 
 Both apps load the shared reader from bundled assets and open publisher pages in a separate WebView. The shared pipeline recognizes image regions in overlapping tiles, groups dialogue using pixel and OCR evidence, and translates accepted passages through the configured provider. Layout code verifies the loaded image and atomically commits the lettering for each image after the publisher WebView reports readiness. When an area cannot be safely lettered, the reader keeps the original artwork and makes recognized text available under **Dialogue**.
 
 The reader holds chapter progress in local storage between sessions. Firebase sync covers reading metadata for the supported built-in catalog. ML Kit on Android and Apple Translation on supported iOS versions are the no-key default. The optional DeepL relay stores server-side credentials and limits usage by verified Firebase identity.
 
-## Release limits
+## Historical release limits
 
 The benchmark covers one reported screenshot and has no comparable timing baseline from the old APK. Chapter-wide OCR error rates, bilingual fluency scores, memory use, battery draw and time to first panel on a physical mobile device remain to be measured. Live DeepL, live Firebase account deletion, iOS WebKit, and publishing through either app store require separate verification. The app keeps unfamiliar artwork and ambiguous responsive image variants in their original form where it cannot safely link a translation. Visually embedded ads are handled separately in the comic reader. A site can insert new chapter images after the initial capture.
 

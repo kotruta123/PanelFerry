@@ -4,6 +4,14 @@ import vm from "node:vm";
 import {chrome,openChromium} from "./chromium.mjs";
 import {fixtureServer} from "./fixture-server.mjs";
 
+// Keep runner-specific differences in the generated text visible in CI's
+// annotations as well as the raw log. This does not handle or suppress errors.
+if(process.env.GITHUB_ACTIONS==="true")process.on("uncaughtExceptionMonitor",error=>{
+  const detail=[error.message,JSON.stringify(error.actual),error.stack?.split("\n").find(s=>s.includes("recognition.mjs:"))]
+    .filter(Boolean).join(" ").replaceAll("%","%25").replace(/[\r\n]/g," ").slice(0,600);
+  console.log("::error file=tests/recognition.mjs::"+detail);
+});
+
 const env=vm.createContext({TextEncoder});
 for(const name of ["raster","dialogue","panels"]){
   vm.runInContext(readFileSync(new URL("../reader/"+name+".js",import.meta.url),"utf8"),env);
@@ -224,12 +232,16 @@ if(chrome){
 
     // Opt in to downloading the same pinned Japanese and Chinese language
     // packs as the app. No artwork is sent to any service.
+    // Arial falls back to different glyphs on Linux. Await the bundled face
+    // before painting tiny Latin replies, including punctuation and accents.
+    const rubik=await browser.evaluate('document.fonts.load("bold 42px Rubik","¿Dónde? ¡Sí!").then(faces=>faces.length)');
+    assert.ok(rubik,"The shipped Rubik face must be loaded before rendering OCR fixtures.");
     const languages=process.env.PANELFERRY_OCR_MODELS==="1"?["en","es","ja","zh","ko"]:["en","es"];
     for(const lang of languages){
       const generate=async lang=>{
         const [font,line,reply,sound]={
-          en:["Arial","Where is my sister?","No!","WHOOSH"],
-          es:["Arial","¿Dónde está mi hermana?","¿Yo?","¡PUM!"],
+          en:["Rubik","Where is my sister?","No!","WHOOSH"],
+          es:["Rubik","¿Dónde está mi hermana?","¿Yo?","¡PUM!"],
           ja:["Yu Gothic","妹はどこにいるの","いや","ドキ"],
           zh:["SimSun","我的妹妹在哪里","不要","哗啦"],
           ko:["Malgun Gothic","여동생이 어디에 있어요","아니","두근"]
@@ -260,7 +272,7 @@ if(chrome){
     if(process.env.PANELFERRY_OCR_MODELS==="1"){
       const chapter=async lang=>{
         const [font,line,reply]={
-          en:["Arial","Where did my sister go?","Please wait for me!"],
+          en:["Rubik","Where did my sister go?","Please wait for me!"],
           ja:["Yu Gothic","妹はどこにいるの","少し待って"],
           zh:["SimSun","我的妹妹在哪里","请等一下"]
         }[lang];

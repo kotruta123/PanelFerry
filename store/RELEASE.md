@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.13.3 (build 44) is a synchronized test release. GitHub Actions prepares the Android test APK, unsigned Android App Bundle, unsigned iPhone and iPad IPA and iOS Simulator app from the same commit as the web reader. The device IPA requires signing and provisioning. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.13.3 (build 44) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -17,25 +17,18 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
 
-## App Store
+## Web release
 
-1. Register the bundle ID with your Apple Developer team. Set your team and the registered ID in ios/PanelFerry.xcodeproj. Use the current supported Xcode and SDK.
-2. Verify the file picker, Apple Vision OCR, Apple Translation downloads, Firebase account verification and account deletion on an iPhone and an iPad. Run a signed archive through TestFlight before review.
-3. Include your privacy and support addresses, content rating and actual device screenshots. Declare the linked email address, account ID, synced reading progress and other usage shown in the privacy manifest. Review the optional Context AI data flow.
-4. An Apple developer certificate or App Store upload is separate from the Android signing kit.
-
-[Upload builds to App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)  
-[Apple privacy manifests](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest)
-[Apple submission requirements](https://developer.apple.com/app-store/submitting/)
+Run `node tools/build_pages.mjs` from the repository root with Node.js 22 to build `outputs/pages/`. For a synchronized release, run the Pages workflow on `main`. Verify the deployed reader and the matching Android downloads in the GitHub prerelease. This workflow does not submit to Google Play.
 
 ## 2.13.3 release notes
 
-- Web, Android, iPhone and iPad share the same reader and translation workflow. Cloud first is an opt-in for verified accounts: it translates with nearby dialogue and falls back locally when offline or out of allowance. Cloud image review is a separate choice. Guests can still translate offline.
+- Android and the web share the same reader and translation workflow. Cloud first is an opt-in for verified accounts: it translates with nearby dialogue and falls back locally when offline or out of allowance. Cloud image review is a separate choice. Guests can still translate offline.
 - Prepare Next queues up to five chapters, reports progress and retries failed imports. Prepared chapters can reuse scanned artwork for offline reading. Enable chapter sync under Settings → Account to save new editions and corrections for 90 days. The private shelf stores up to 50 editions or 5 MiB. It does not store image files.
 - The scanner reads small replies, vertical text, tinted balloons and tilted sounds. It reuses identical images and limits expensive retries. Lettering repairs protect colored details and remove more of the original outlines. Supported publisher transcripts provide labels and sounds when OCR cannot locate the letters safely.
 - English and Russian onboarding, reader controls, translation presets and saved phrases are included. Updates to settings and the public privacy pages explain which features send text or image crops online.
 
-The Android APK is for testing. The Android bundle and iPhone/iPad IPA are unsigned, and the simulator archive is for Xcode. Before installing over a previous APK, check the signing certificate and preserve local reading data.
+Install the debug APK on a test device or open the [web reader](https://kotruta123.github.io/PanelFerry/). The unsigned AAB is for signing before Play distribution, not direct installation.
 
 ## 2.13.2 release notes
 
