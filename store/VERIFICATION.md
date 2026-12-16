@@ -1,5 +1,11 @@
 # Panel Ferry verification
 
+## 2.15.1 · Early shelf opening · December 17, 2026
+
+The deployed 2.15.0 sample could beat the initial IndexedDB shelf read in a fresh Chromium profile. With the shelf opening deliberately delayed, `node tests/shelf-startup.mjs` reproduced the lost entry before this fix and passed afterward, including a reload and an existing bookmark. The on-device guest shelf is independent of account startup. The scanner, lettering and model data are identical to 2.15.0.
+
+The 2.15.0 progressive translation pipeline also completed the same 50-strip fixture below with OPUS Best in 67.47 seconds after pack installation, with first draft at 2.80 seconds, 47 ready, three partial and zero failed strips. The local Android emulator independently produced the complete captions, correctly spelled uniform label and four translated diagonal impacts. These test results do not guarantee fluent handling of slang or effects across all art styles.
+
 ## 2.15.0 · Continuous comics and offline packs · December 17, 2026
 
 Android build 49 and web, scanner 55. Baseline 2.14.1 (71711411). Numbers below describe specific fixtures, not a human translation score, a comprehensive security review or a guarantee that every word was detected.

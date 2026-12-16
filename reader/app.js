@@ -107,6 +107,7 @@
         return;
       }
       const r = indexedDB.open("panel-ferry-v1", 1);
+      r.onblocked = () => reject(new Error("Device storage is unavailable."));
       r.onupgradeneeded = () => r.result.createObjectStore("reads", {keyPath : "key"});
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
@@ -674,6 +675,9 @@
     await scan(data.snapshot,stamp);
   };
   async function originalArtwork() {
+    const opening=epoch;
+    await shelfLoad;
+    if(opening!==epoch||!page)return;
     const doc = {...page, target : "original", originalOnly : true, translatedTitle : page.title};
     const rec = {
       key : "original|" + doc.url, doc, time : Date.now(), progress : 0, offline : false, blobs : {}, bookmark : false
@@ -712,6 +716,12 @@
       FerryDevice.prepareBrowser(source,target);
     }
     if(live&&captured===live.flow.doc)return edition(live,target);
+    // The sample and cached editions can be opened before IndexedDB has
+    // returned the old shelf. Do not lose a first save or overwrite an
+    // existing bookmark/translation with defaults from an empty list.
+    const opening=epoch;
+    await shelfLoad;
+    if(opening!==epoch||page!==captured)return;
     prefs.target=target;savePrefs();
     const options=translationOptions(chapterNotes(captured));
     const signature=JSON.stringify([compactOptions(options),captured.sourceRevision||""]);
@@ -1639,6 +1649,7 @@
     try{
       const permit=approved?.permit||await membership.permit(doc,opts,background);
       if(!permit){if(background)failNext(ctx.batch,"Check your reading plan before resuming.");return;}
+      await shelfLoad;
       if(live!==ctx||(!background&&stamp!==epoch)||(background&&ctx.batch!==preparation))return;
       const prior=records.find(r=>r.key===target+"|"+doc.url);
       const resume=ctx.restored||readingSync.get(safeCatalogChapter(doc.catalog));doc.recipe=JSON.stringify([compactOptions(opts),doc.sourceRevision||""]);doc.target=target;doc.originalOnly=false;
@@ -2469,13 +2480,14 @@
     return false;
   };
   render();
-  connectDB().then(async d => {
+  const shelfLoad=connectDB().then(async d => {
     db = d;
     records = (await transact("readonly", s => s.getAll())).sort((a, b) => b.time-a.time);
     recordsReady=true;
     if (screen === "home" || screen === "shelf")render();
     resumeInterrupted();
-  }).catch (() => { }).finally(()=>FerryAccount.connect({protectDeletion:FerryAccess.protectDeletion,removeMembership:FerryAccess.remove,
+  }).catch (() => { });
+  shelfLoad.then(()=>FerryAccount.connect({protectDeletion:FerryAccess.protectDeletion,removeMembership:FerryAccess.remove,
     closeChapters:token=>FerryChapters.close(token),collect:collectSync,apply:applySync,changed:()=>{
     if(cloudProfile!==FerryAccount.profile()){
       if(modal.querySelector("[data-cloud]"))closeModal();

@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.0 (build 49) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.1 (build 50) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -20,6 +20,11 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 ## Web release
 
 Run `node tools/build_pages.mjs` from the repository root with Node.js 22 to build `outputs/pages/`. For a synchronized release, run the Pages workflow on `main`. Verify the deployed reader and the matching Android downloads in the GitHub prerelease. This workflow does not submit to Google Play.
+
+## 2.15.1 release notes
+
+- Fixes a startup ordering issue found in the deployed reader. If an edition was opened before the shelf database returned its initial contents, the first save could disappear or an existing bookmark could reset. The reader now loads prior editions before choosing what to open or save. This does not wait for account or cloud services.
+- Includes the same scanner, translation and lettering updates as 2.15.0. The sample, progressive chapters, prepared editions and original artwork use the same local shelf.
 
 ## 2.15.0 release notes
 
