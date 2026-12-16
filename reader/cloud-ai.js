@@ -135,20 +135,32 @@ const FerryCloudAI=(()=>{
     const area=box=>box[2]*box[3];
     for(const row of found){
       const text=FerryDialogue.normalize(row.text),lang=FerryLanguage.detect(text,row.lang);
-      const translated=row.translated.trim();
+      let translated=row.translated.trim();
       const short=(text.match(/\p{L}/gu)||[]).length<4;
-      if(row.confidence<.45||!FerryDialogue.sensible(text,short?row.confidence:.95,true)||!FerryDevice.usableDialogue(translated,text,lang,to))continue;
-      if(FerryLanguage.base(lang)!==FerryLanguage.base(to)&&FerryDialogue.equivalent(text,translated))continue;
+      if(row.confidence<.45||!FerryDialogue.sensible(text,short?row.confidence:.95,true))continue;
+      const copied=FerryLanguage.base(lang)!==FerryLanguage.base(to)&&FerryDialogue.equivalent(text,translated);
+      if(copied||!FerryDevice.usableDialogue(translated,text,lang,to)){
+        // Keep a strong localization when the image model copied a known
+        // sound, or returned the exact question without punctuation. Never
+        // invent a location, reinterpret free prose or rescue a weak reading.
+        if(row.confidence<.9)continue;
+        const intent=FerryDialogue.directQuestion(text,lang);
+        const fixed=FerryDialogue.isEffect({text,confidence:row.confidence})&&typeof FerryHorde!=="undefined"?
+          FerryHorde.soundEffect(text,to,true):
+          intent&&(copied||intent===FerryDialogue.directQuestion(translated,to))&&FerryDialogue.localReply(text,lang,to);
+        if(!fixed||FerryDialogue.equivalent(text,fixed)||!FerryDevice.usableDialogue(fixed,text,lang,to))continue;
+        translated=fixed;
+      }
       const matches=regions.filter(prior=>validBox(prior.box)&&FerryDialogue.coverage(prior.box,row.box)>=.65&&
         Math.min(area(prior.box),area(row.box))/Math.max(area(prior.box),area(row.box))>=.4);
-      if(matches.some(prior=>prior.edited||prior.seam||prior.visionTarget===to))continue;
+      if(matches.some(prior=>prior.edited||prior.manual||prior.translationProvider==="Saved translation"||prior.seam||prior.visionTarget===to))continue;
       const exact=matches.filter(prior=>FerryDialogue.equivalent(prior.text,text));
       if(matches.length>1&&exact.length!==1)continue;
       if(!exact.length){
         const unplaced=regions.findIndex(r=>r.unplaced&&r.visionTarget!==to&&FerryDialogue.equivalent(r.text,text));
         if(unplaced>=0){
           const entry=regions[unplaced];
-          if(!entry.edited){
+          if(!entry.edited&&!entry.manual&&entry.translationProvider!=="Saved translation"){
             // A rough model rectangle on a bottle or sign cannot safely erase
             // painted details. Retain the transcript line and its own order.
             regions[unplaced]={...entry,translated,visionTarget:to,translationProvider:imageProvider};

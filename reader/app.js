@@ -697,7 +697,7 @@
     if(live&&captured===live.flow.doc)return edition(live,target);
     prefs.target=target;savePrefs();
     const options=translationOptions(chapterNotes(captured));
-    const signature=JSON.stringify([options,captured.sourceRevision||""]);
+    const signature=JSON.stringify([compactOptions(options),captured.sourceRevision||""]);
     const key = target + "|" + captured.url;
     let prior = records.find(r => r.key === key);
     if (prior && !prior.doc.aiIssue && !prior.doc.visionIssue && !needsReview(prior.doc) && (captured.id===sample.id||prior.doc.recognition===captured.recognition&&prior.doc.recipe===signature) && (prior.doc.sourceOverride||"")===sourceOverride && (prior.doc.id === captured.id || prior.offline && !navigator.onLine)) {
@@ -723,7 +723,7 @@
         await draftWrite({stage:"translation",page:captured,target,override:sourceOverride,options});
         if(stamp!==epoch)return;
         d=await FerryDevice.translate(captured,target,sourceOverride,(...args)=>{if(stamp===epoch)step(...args);},approvePacks,()=>stamp===epoch,{...options,...permit});
-        d.sourceOverride=sourceOverride;d.recipe=JSON.stringify([options,captured.sourceRevision||""]);
+        d.sourceOverride=sourceOverride;d.recipe=signature;
         d.translationNotes=options.translationNotes;
       }
       if (!d || stamp !== epoch)return;
@@ -809,6 +809,14 @@
     return '<canvas class="ink-repair" hidden aria-hidden="true" data-ink-line="'+index+'"></canvas><button hidden class="overlay" dir="auto" lang="'+
       esc(current.doc.target)+'" data-do="line" data-item="'+itemIndex+'" data-line="'+index+'" aria-label="'+esc(text)+'">'+esc(text)+'</button>';
   }
+  function panelScript(notes,i){
+    if(!notes.length)return "";
+    return '<figcaption><details class="panel-script"><summary>Text on this page</summary>'+
+      notes.map(({region:r,index})=>'<button class="find-hit" data-do="line" data-item="'+i+'" data-line="'+index+'">'+
+        '<span dir="auto" lang="'+esc(r.lang)+'">'+esc(r.text)+'</span>'+
+        (r.translated&&r.translated!==r.text?'<span dir="auto" lang="'+esc(current.doc.target)+'">'+esc(r.translated)+'</span>':"")+
+        '</button>').join("")+'</details></figcaption>';
+  }
   function figure(item, i, mode, retained) {
     const src=retained?.getAttribute("src")||artSrc(item,i),local=item.localImage;
     if(!src&&!local)return '<p class="notice warn">'+esc(item.error||"Image unavailable.")+'</p>';
@@ -822,11 +830,7 @@
       return trim?'<div class="art-crop" style="aspect-ratio:'+Number(item.width)+' / '+(item.height*(1-item.promotionTop)).toFixed(2)+'">'+art+'</div>':art;
     };
     const notes=mode==="original"?[]:lines.filter(({region})=>region.unplaced);
-    const script=notes.length?'<figcaption><details class="panel-script"><summary>Text on this page</summary>'+
-      notes.map(({region:r,index})=>'<button class="find-hit" data-do="line" data-item="'+i+'" data-line="'+index+'">'+
-        '<span dir="auto" lang="'+esc(r.lang)+'">'+esc(r.text)+'</span>'+
-        (r.translated&&r.translated!==r.text?'<span dir="auto" lang="'+esc(current.doc.target)+'">'+esc(r.translated)+'</span>':"")+
-        '</button>').join("")+'</details></figcaption>':"";
+    const script=panelScript(notes,i);
     return '<figure>'+(mode==="compare"?'<div class="compare"><div><div class="eyebrow">Original</div>'+panel(false)+
       '</div><div><div class="eyebrow">'+esc(lang(current.doc.target))+'</div>'+panel(true)+'</div></div>':panel(mode!=="original"))+script+'</figure>';
   }
@@ -848,8 +852,8 @@
     return mode === "compare" ? '<div class="compare"><div><div class="eyebrow">Original</div>' + orig + '</div><div><div class="eyebrow">' +
     esc(lang(current.doc.target)) + '</div>' + tr + '</div></div>' : mode === "original" ? orig : tr;
   }
-  let fitPending=false,fitAll=false;
-  const pendingPieces=new Set();
+  let fitPending=false,fitAll=false,fontRevision=0;
+  const pendingPieces=new Set(),fittedArt=new WeakMap();
   function fit(piece) {
     // Panel updates arrive one at a time. Avoid forcing layout for every
     // earlier speech balloon as each image or draft arrives.
@@ -859,21 +863,48 @@
     fitPending = true;
     requestAnimationFrame(() => {
       fitPending = false;
-      const overlays=fitAll?main.querySelectorAll(".overlay"):
-        [...pendingPieces].filter(piece=>main.contains(piece)).flatMap(piece=>[...piece.querySelectorAll(".overlay")]);
-      pendingPieces.clear();fitAll=false;
-      const placements=new Map();
-      for(const el of overlays){
-        const i=Number(el.dataset.item);
-        if(!current?.doc.items[i])continue;
-        const art=el.parentElement,img=art.querySelector("img");
-        FerryLettering.fit(el,FerryLettering.panelRegions(current.doc.items,i));
-        if(img?.complete&&img.naturalWidth&&art.clientWidth&&renderedMode==="translated")
-          placements.set(i,placements.get(i)||el.hidden);
+      const panels=fitAll?main.querySelectorAll(".read-piece .art"):
+        [...pendingPieces].filter(piece=>main.contains(piece)).flatMap(piece=>[...piece.querySelectorAll(".art")]);
+      // Measure once per loaded panel, before any text writes. A browser toolbar
+      // or keyboard resize often leaves every panel exactly the same size.
+      const jobs=[];
+      for(const art of panels){
+        const img=art.querySelector("img");
+        if(!img?.complete||!img.naturalWidth||!art.querySelector(".overlay"))continue;
+        const {width,height}=art.getBoundingClientRect();
+        if(!width||!height)continue;
+        const size=width+":"+height+":"+fontRevision;
+        if(fittedArt.get(art)===size&&!pendingPieces.has(art.closest(".read-piece")))continue;
+        jobs.push({art,size});
       }
+      pendingPieces.clear();fitAll=false;
       let updated=false;
-      for(const [i,failed] of placements){
-        const item=current.doc.items[i];
+      for(const {art,size} of jobs){
+        const overlays=art.querySelectorAll(".overlay");
+        const i=Number(overlays[0].dataset.item),item=current?.doc.items[i];
+        if(!item)continue;
+        const regions=FerryLettering.panelRegions(current.doc.items,i);
+        const missing=[];
+        for(const el of overlays){
+          FerryLettering.fit(el,regions);
+          if(el.hidden)missing.push(Number(el.dataset.line));
+        }
+        fittedArt.set(art,size);
+        // A trustworthy translation can still lack a safe erasure mask. Keep
+        // it accessible beside the art, once per line, even after resizing.
+        const failed=!!missing.length;
+        if((art.dataset.missing||"")!==missing.join(",")){
+          art.dataset.missing=missing.join(",");
+          const figure=art.closest("figure"),caption=figure.querySelector("figcaption");
+          const expanded=caption?.querySelector("details")?.open;
+          const rows=regions.map((region,index)=>({region,index})).filter(({region:r,index})=>
+            r.unplaced?FerryDialogue.visible(r):missing.includes(index)&&r.continued===undefined&&!r.incomplete);
+          const next=panelScript(rows,i);
+          if(caption)caption.outerHTML=next;
+          else if(next)figure.insertAdjacentHTML("beforeend",next);
+          if(next&&expanded)figure.querySelector(".panel-script").open=true;
+        }
+        if(renderedMode!=="translated")continue;
         if(!!item.placementReview===failed)continue;
         item.placementReview=failed;updated=true;
       }
@@ -1125,6 +1156,7 @@
       '<p class="small muted">Leave the translation blank to translate the line on this device.</p><button class="btn primary" type="submit">Save dialogue</button></form>');
     attachLocal($("#missingForm"));
     const form=$("#missingForm"),img=form.querySelector("img"),mark=form.querySelector(".bubble-picker span");
+    offerMemory(form,$("#missingText"),$("#missingTarget"),()=>$("#missingLang").value);
     let first=null;
     img.addEventListener("click",e=>{
       const b=img.getBoundingClientRect();
@@ -1154,7 +1186,7 @@
         if(!permit||current!==rec||!form.isConnected)return;
         const result=await FerryDevice.translate({lang:source,items:[{type:"image",regions:[region]}]},
             rec.doc.target,"",()=>{},approvePacks,()=>current===rec&&form.isConnected,
-            {...options,...permit,...FerryFlow.lineContext(rec.doc,i,region)});
+            {...options,...permit,...FerryFlow.lineContext(rec.doc,i,region,options.savedPhrases)});
         const line=result.items[0].regions[0];
         if(line.translationIssue)throw Error("Enter the translation, or try again when the language model is available.");
         region.translated=line.translated;
@@ -1162,7 +1194,8 @@
       if(current!==rec||!form.isConnected)return;
       const index=item.regions.findIndex(r=>Array.isArray(r.box)&&FerryDialogue.coverage(r.box,box)>.70);
       await storeCorrection(rec,i,index,region);
-      closeModal();refreshRead();toast("Dialogue saved.");
+      const message=rememberLine(form,region,rec.doc.target,"Dialogue saved.");
+      if(form.isConnected){closeModal();refreshRead();toast(message);}
     }catch(e){if(form.isConnected)toast(e.message);}
     finally{if(form.isConnected)button.disabled=false;}
   }
@@ -1208,6 +1241,35 @@
     if(live?.rec===rec)for(const section of previous.keys())live.flow.saveItem(section);
     syncChapter(rec);
   }
+  function offerMemory(form,source,translation,language){
+    if(!localReader()||!FerryTargets[current.doc.target])return;
+    const submit=form.querySelector("[type=submit]");
+    const label=document.createElement("label");
+    label.className="reader-filter";
+    label.innerHTML='<input type="checkbox" id="rememberTranslation"><span>Remember this translation for exact matches in future chapters on this device</span>';
+    const check=label.querySelector("input");
+    const owner=localReader();
+    const refresh=()=>{
+      const text=FerryReaderTools.normalize(source.value),result=FerryReaderTools.normalize(translation.value);
+      const from=language();
+      check.disabled=label.hidden=!text||!result||!from||from==="und"||text.length>240||result.length>400||
+        from===current?.doc.target||owner!==localReader();
+      if(check.disabled)check.checked=false;
+    };
+    check.confirmed=()=>check.checked&&!check.disabled&&owner===localReader();
+    (submit.closest(".actions")||submit).before(label);
+    form.addEventListener("input",refresh);form.addEventListener("change",refresh);refresh();
+  }
+  function rememberLine(form,region,target,fallback){
+    if(!form.querySelector("#rememberTranslation")?.confirmed())return fallback;
+    try{
+      FerryReaderTools.savePhrase({source:region.text,sourceLang:region.lang,translation:region.translated,target});
+      return "Dialogue saved. Translation remembered on this device.";
+    }catch(error){
+      return error.message?.includes("80 phrases")?"Dialogue saved. Remove a saved phrase to remember another.":
+        "Dialogue saved. Could not remember this translation on this device.";
+    }
+  }
   function editLine(i,j){
     const r=current?.doc.items[i]?.regions?.[j];if(!r)return;
     const repeats=matchingLines(current,r).length;
@@ -1216,6 +1278,7 @@
       '<div class="actions">'+(!current.inFlight&&current.doc.id!==sample.id?
         '<button class="btn" type="button" data-do="translateLine">Translate this line again</button>':"")+
       '<button class="btn primary" type="submit">Save correction</button></div></form>');
+    offerMemory($("#dialogueForm"),$("#lineSource"),$("#lineTarget"),()=>r.lang);
   }
   async function translateLine(button){
     const form=button.form,rec=current;
@@ -1233,11 +1296,12 @@
       if(!permit||current!==rec||!form.isConnected)return;
       const request={lang:row.lang,items:[{type:"image",regions:[{lang:row.lang,text,effect:row.effect,graphic:row.graphic}]}]};
       const result=await FerryDevice.translate(request,rec.doc.target,"",p=>status.textContent=FerryUI.engine(p),approvePacks,
-        ()=>current===rec&&form.isConnected,{...options,...permit,...FerryFlow.lineContext(rec.doc,i,row),fresh:true});
+        ()=>current===rec&&form.isConnected,{...options,...permit,...FerryFlow.lineContext(rec.doc,i,row,options.savedPhrases),fresh:true});
       if(!form.isConnected)return;
       const line=result.items[0].regions[0];
       if(line.translationIssue||!line.translated)throw Error(line.translationIssue||"Translation was unavailable for this passage.");
       target.value=line.translated;
+      target.dispatchEvent(new Event("input",{bubbles:true}));
       status.textContent="Check the suggestion before saving.";
     }catch(error){status.textContent=FerryUI.engine(error.message);}
     finally{button.disabled=submit.disabled=source.readOnly=target.readOnly=false;}
@@ -1250,13 +1314,30 @@
     if(button.disabled)return;
     button.disabled=true;
     try{
+      const target=current.doc.target;
       await storeCorrection(current,item,line,{...r,text,translated,edited:true,incomplete:false,
         translationProvider:"Manual correction",translationIssue:"",aiIssue:""},!!$("#repeatCorrection")?.checked);
-      if(form.isConnected){closeModal();refreshRead();toast("Dialogue correction saved.");}
+      const message=rememberLine(form,{text,translated,lang:r.lang},target,"Dialogue correction saved.");
+      if(form.isConnected){closeModal();refreshRead();toast(message);}
     }catch{if(form.isConnected)toast("Your correction could not be saved. Check device storage.");}
     finally{if(form.isConnected)button.disabled=false;}
   }
+  // Store a revision, not a copy of the dictionary in every chapter and
+  // every progress checkpoint. Resolve it only against the current reader.
+  const phraseRevisions=new WeakMap();
+  function compactOptions(options){
+    const rows=options?.savedPhrases;
+    if(!Array.isArray(rows))return options;
+    if(!phraseRevisions.has(rows)){
+      const data=JSON.stringify(rows);
+      let n=2166136261;
+      for(let i=0;i<data.length;i++)n=Math.imul(n^data.charCodeAt(i),16777619);
+      phraseRevisions.set(rows,"phrases:"+data.length+":"+(n>>>0).toString(36));
+    }
+    return {...options,savedPhrases:phraseRevisions.get(rows)};
+  }
   function draftWrite(value){
+    if(value?.options?.savedPhrases)value={...value,options:compactOptions(value.options)};
     draft=value;const version=++draftVersion;
     draftWrites=draftWrites.catch(()=>{}).then(()=>FerryData.setDraft(value)).then(()=>{if(version===draftVersion&&screen==="home")home();});
     return draftWrites;
@@ -1269,7 +1350,7 @@
     const token=window.PanelHost?.interruptedTranslation?.()||window.interruptedTranslation;
     const {chapterKey,...options}=draft.options||{};
     if(!FerryAccess.offline(options)&&!FerryAccount.profile())return;
-    if(token!==draft.token||JSON.stringify(options)!==JSON.stringify(translationOptions(options.translationNotes)))return;
+    if(token!==draft.token||JSON.stringify(compactOptions(options))!==JSON.stringify(compactOptions(translationOptions(options.translationNotes))))return;
     if(allowEngine(draft.options.engine,true))resumeDraft();
   }
   async function resumeDraft(){
@@ -1471,6 +1552,11 @@
         liveStatus();
       }};
     const originals=Object.keys(cached).length?cached:(saved&&records.find(r=>r.doc.url===snapshot.url&&r.doc.target===saved.target)?.blobs)||{};
+    if(saved?.options?.savedPhrases){
+      const active=translationOptions(saved.options.translationNotes);
+      const match=compactOptions(saved.options).savedPhrases===compactOptions(active).savedPhrases;
+      saved={...saved,options:{...saved.options,savedPhrases:match?active.savedPhrases:undefined}};
+    }
     ctx.flow=await FerryFlow.create(snapshot,scanOptions,events,saved,originals);
     if(saved)ctx.restored=(await FerryData.read("session",[ctx.flow.token+"/position"]))[0]||saved;
     if(request!==liveRequest||(background?ctx.batch!==preparation:stamp!==epoch))return null;
@@ -1488,7 +1574,7 @@
       if(!permit){if(background)failNext(ctx.batch,"Check your reading plan before resuming.");return;}
       if(live!==ctx||(!background&&stamp!==epoch)||(background&&ctx.batch!==preparation))return;
       const prior=records.find(r=>r.key===target+"|"+doc.url);
-      const resume=ctx.restored||readingSync.get(safeCatalogChapter(doc.catalog));doc.recipe=JSON.stringify([opts,doc.sourceRevision||""]);doc.target=target;doc.originalOnly=false;
+      const resume=ctx.restored||readingSync.get(safeCatalogChapter(doc.catalog));doc.recipe=JSON.stringify([compactOptions(opts),doc.sourceRevision||""]);doc.target=target;doc.originalOnly=false;
       ctx.rec={key:target+"|"+doc.url,doc,time:Date.now(),progress:resume?.progress??prior?.progress??0,anchor:resume?resume.anchor:prior?.anchor,bookmark:resume?.bookmark??prior?.bookmark??false,offline:!!doc.local||ctx.flow.offline,blobs:ctx.flow.initialBlobs,inFlight:true};
       ctx.background=background;
       if(!background)showLive(ctx);else showNext();
@@ -1872,7 +1958,7 @@
     dialog("Saved translations",'<p>Use your preferred translation when a complete original line matches. Matches preserve case and punctuation. These phrases stay on this device and are not synced.</p>'+
       '<form id="phraseForm"><label class="field" for="phraseSource">Original phrase</label><input id="phraseSource" maxlength="240" required dir="auto"><label class="field" for="phraseTranslation">Your translation</label><input id="phraseTranslation" maxlength="400" required dir="auto">'+
       '<label class="field" for="phraseLanguage">Translation language</label><select id="phraseLanguage">'+targetOptions(prefs.target)+'</select><p class="error" id="toolError" role="alert"></p><button type="submit" class="btn primary">Save phrase</button></form>'+
-      '<ul class="tool-list">'+rows.map((p,i)=>'<li><div><strong dir="auto">'+esc(p.source)+'</strong><span dir="auto">'+esc(p.translation)+'</span><small>'+esc(lang(p.target))+'</small></div><button class="linkbtn" data-do="removePhrase" data-index="'+i+'">Remove</button></li>').join("")+'</ul>');
+      '<ul class="tool-list">'+rows.map((p,i)=>'<li><div><strong dir="auto">'+esc(p.source)+'</strong><span dir="auto">'+esc(p.translation)+'</span><small>'+(p.sourceLang?esc(lang(p.sourceLang))+" → ":"")+esc(lang(p.target))+'</small></div><button class="linkbtn" data-do="removePhrase" data-index="'+i+'">Remove</button></li>').join("")+'</ul>');
     $("#phraseForm").onsubmit=e=>{
       e.preventDefault();if(!FerryAccount.profile())return authDialog("signIn");
       try{FerryReaderTools.savePhrase({source:$("#phraseSource").value,translation:$("#phraseTranslation").value,target:$("#phraseLanguage").value});phrasesDialog();toast("Phrase saved on this device.");}
@@ -2243,6 +2329,7 @@
     progressTimer = setTimeout(flushProgress, 400);
   }, {passive : true});
   window.addEventListener("resize", fit);
+  document.fonts?.addEventListener?.("loadingdone",()=>{fontRevision++;if(screen==="read")fit();});
   main.addEventListener("load",event=>{
     const piece=event.target.closest?.(".read-piece");
     if(piece?.querySelector(".overlay"))fit(piece);

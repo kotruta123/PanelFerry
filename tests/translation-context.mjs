@@ -428,3 +428,146 @@ for(const [lang,source,to,missing,fixed,wrong] of [
 assert.equal(env.FerryDevice.usableDialogue("What for?","¿Por qué?","es","en"),true,
   "Allow natural alternatives outside the exact standalone question vocabulary.");
 console.log("Direct questions retain meaning and target punctuation across the five source languages.");
+
+const whoAnswers={en:"Who?",es:"¿Quién?",ja:"誰？",ko:"누구?","zh-Hans":"谁？","zh-Hant":"誰？",
+  ru:"Кто?",ro:"Cine?",de:"Wer?",fr:"Qui\u202f?",it:"Chi?",pt:"Quem?",uk:"Хто?",pl:"Kto?",
+  tr:"Kim?",ar:"من؟",vi:"Ai?",th:"ใคร?",id:"Siapa?",hi:"कौन?"};
+const small={
+  ja:["誰？","ありがとう！","はい。","いいえ！","ごめん。","助けて！","急いで！","どこにいるの？"],
+  ko:["누구?","고마워!","네.","아니!","미안.","살려 줘!","빨리!","어디 있어?"],
+  zh:["谁？","谢谢！","是的。","不！","对不起。","救命！","快点！","你在哪儿？"],
+  en:["Who?","Thanks!","Yes.","No!","Sorry.","Help!","Hurry!","Where are you?"],
+  es:["¿Quién?","¡Gracias!","Sí.","¡No!","Lo siento.","¡Socorro!","¡Date prisa!","¿Dónde estás?"]
+};
+const exactModes=["device","portable"];
+const savedNative=native.length,savedPacks=packs.length;
+const installedTargets=vm.runInContext("Object.keys(FerryTargets)",env);
+let tinyCount=0;
+for(const to of installedTargets){
+  const first=to==="en"?"es":"en";
+  const targetLines=small[to]||small[first].map(text=>dialogue.localReply(text,first,to));
+  assert.equal(targetLines[0],whoAnswers[to],to);
+  env.fetch=async()=>reply([whoAnswers[to].replace(/[¿?？؟\u202f]/gu,"")]);
+  const [restored]=await translate(first,[small[first][0]],to,"ai",{fresh:true});
+  assert.equal(restored.translated,whoAnswers[to],"Restore a dropped question mark in "+to);
+  for(const [lang,rows] of Object.entries(small)){
+    if(lang===to)continue;
+    for(const mode of exactModes){
+      const result=await translate(lang,rows,to,mode);
+      assert.deepEqual(lines(result),targetLines,lang+" → "+to+" via "+mode);
+      assert.ok(result.every(row=>row.translationProvider==="Translation memory"&&!row.translationIssue));
+      tinyCount+=result.length;
+    }
+  }
+}
+assert.equal(native.length,savedNative);
+assert.equal(packs.length,savedPacks);
+assert.equal(dialogue.localReply("네?","ko","en"),"Huh?");
+assert.equal(dialogue.localReply("네.","ko","en"),"Yes.");
+assert.equal(dialogue.localReply("¿Que?","es","ru"),"Что?");
+assert.equal(dialogue.localReply("Si","es","en"),undefined);
+assert.equal(dialogue.localReply("Para","es","en"),undefined);
+assert.equal(dialogue.localReply("¡Para!","es","en"),"Stop!");
+assert.equal(dialogue.localReply("My name is April.","en","it"),undefined);
+for(const text of ["من؟","हाँ!","Ừ!","Où ?","ใคร?","Co?","لا","Tak!"])
+  assert.equal(dialogue.sensible(text,.98,true),true,text);
+console.log(tinyCount+" exact short replies across all 20 targets and both offline modes needed no model call.");
+
+const corrections=[
+  {source:"One.",target:"ru",translation:"Общий вариант."},
+  {source:"One.",target:"ru",sourceLang:"en",translation:"Первый вариант."},
+  {source:"One.",target:"ru",sourceLang:"es",translation:"Второй вариант."},
+  {source:"秘密",target:"ru",sourceLang:"zh",translation:"Секрет."},
+  {source:"秘密",target:"ru",sourceLang:"zh-Hant",translation:"Тайна."},
+  {source:"Secret heading",target:"ru",sourceLang:"en",translation:"Скрытое название"},
+  {source:"Private phrase",target:"ru",sourceLang:"en",translation:"Личное выражение"}
+];
+const lookup=dialogue.savedLookup(corrections,"ru");
+assert.equal(lookup("One.","en"),"Первый вариант.");
+assert.equal(lookup("One.","es"),"Второй вариант.");
+assert.equal(lookup("One.","it"),"Общий вариант.");
+assert.equal(lookup("ONE.","en"),undefined);
+assert.equal(lookup("One!","en"),undefined);
+assert.equal(lookup("秘密","zh-Hans"),"Секрет.");
+assert.equal(lookup("秘密","zh-Hant"),"Тайна.");
+assert.equal(lookup("秘密","ja"),undefined);
+assert.equal(dialogue.savedLookup(corrections,"es"),undefined);
+const privateRequests=[];
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);
+  privateRequests.push(body);
+  return reply(body.texts.map(()=>"Нам пора идти."));
+};
+const personalSpeech={lang:"en",title:"Secret heading",comic:true,items:[
+  {type:"image",ocr:"ready",regions:[
+    {lang:"en",text:"One."},{lang:"en",text:"Private phrase"},
+    {lang:"en",text:"Manual original",translated:"Моя правка.",edited:true}
+  ]},
+  {type:"image",ocr:"ready",regions:[{lang:"en",text:"We should go."}]},
+  {type:"image",ocr:"ready",regions:[{lang:"en",text:"Private phrase"}]}
+]};
+let finishPrivate;
+const privateDone=new Promise(resolve=>finishPrivate=resolve);
+const personal=await flow.create(personalSpeech,{}, {finished:finishPrivate});
+personal.select("ru","",{engine:"ai",savedPhrases:corrections,fresh:true});
+await privateDone;
+assert.equal(personal.doc.translatedTitle,"Скрытое название");
+assert.equal(personal.header().privateTitle,true);
+assert.deepEqual(Array.from(personal.doc.items[0].regions,r=>r.translated),["Первый вариант.","Личное выражение","Моя правка."]);
+assert.equal(privateRequests.length,1);
+assert.deepEqual(privateRequests[0].texts,["We should go."]);
+const retryContext=flow.lineContext(personal.doc,1,personal.doc.items[1].regions[0],corrections);
+assert.doesNotMatch(JSON.stringify([privateRequests,retryContext]),/Private|Manual|One\.|Secret|Скрытое|правка|Личное|вариант/u);
+console.log("Language-specific corrections override generic matches without putting private titles, saved phrases or edits into AI requests.");
+
+for(const [lang,intro,returning] of [
+  ["ja","私はミレナです。","今日は学校で先生がミレナを待っている。"],
+  ["zh","我叫小铃。","今天老师说小铃在学校。"],
+  ["fr","Je m’appelle Élodie.","où est élodie ?"],
+  ["de","Ich heiße Mila.","wo ist mila?"],
+  ["ru","Меня зовут Вера.","где вера?"],
+  ["es","Me llamo Ana.","ya está aquí ana."],
+  ["en","My name is Mei.","where is mei?"]
+]){
+  const rows=Array.from({length:24},(_,i)=>({type:"image",outputTarget:"ro",regions:[{
+    lang,text:i===6?intro:i===23?returning:["今日の話です。","学校に行った。","先生と老师。"][i%3]+i,
+    translated:i===6?"Numele meu este …":"Exemplu de context mai vechi. ".repeat(4)+i
+  }]}));
+  const reference={target:"ro",comic:true,items:rows};
+  const scene=()=>flow.lineContext(reference,23,rows[23].regions[0]).chapter;
+  assert.ok(scene().includes(intro+" → Numele meu este …"),lang+" introduction must precede incidental word overlaps");
+  assert.ok(scene().length<=1050);
+  rows[6].regions[0].edited=true;
+  assert.ok(!scene().includes("Numele meu este"),"An edited introduction must not be used by a provider.");
+}
+console.log("Long scenes preserve name introductions across seven source languages, without including later manual corrections.");
+
+const repeatedFrames=["Estoy cansada.","Yo lo sabía.","Yo lo sabía.","Yo lo sabía.",
+  "Estoy cansado.","Yo lo sabía.","Yo lo sabía.","Yo lo sabía."].map(text=>({text,outlined:true}));
+const fallbackCalls=[];
+let positions;
+env.fetch=async(_,options)=>{
+  const body=JSON.parse(options.body);positions=body.positions;
+  return reply(body.texts.map(()=>null));
+};
+env.PanelHost.compact=raw=>{
+  const {id,texts}=JSON.parse(raw);
+  fallbackCalls.push(texts);
+  env.panelDeviceReply({id,texts:texts.map(text=>text.startsWith("Estoy")?"Я устал.":"Я знал.")});
+};
+const repeatedRows=await translate("es",repeatedFrames,"ru","device",{contextAI:true,fresh:true});
+assert.deepEqual(positions,[0,1,2,3,4,5,6,7],"A contextual model still sees all eight positions.");
+assert.deepEqual(fallbackCalls,[["Estoy cansada.","Yo lo sabía.","Estoy cansado."]]);
+assert.deepEqual(lines(repeatedRows),["Я устала.","Я знала.","Я знала.","Я знала.","Я устал.","Я знал.","Я знал.","Я знал."]);
+console.log("Eight separate AI positions needed three local fallback inputs and retained both narrators’ voices.");
+
+const visionHit={box:[.12,.26,.38,.09],confidence:.96,text:"ドキドキ",translated:"ドキドキ",lang:"ja"};
+assert.equal(cloud.mergePanel([], [visionHit],"ru").regions[0].translated,"Тук-тук");
+assert.equal(cloud.mergePanel([], [{...visionHit,text:"¡PUM!",translated:"¡PUM!",lang:"es"}],"th").regions[0].translated,"ปัง!");
+assert.equal(cloud.mergePanel([], [{...visionHit,text:"誰？",translated:"Quién"}],"es").regions[0].translated,"¿Quién?");
+assert.equal(cloud.mergePanel([], [{...visionHit,text:"誰？",translated:"¿Dónde?"}],"es").added,0);
+assert.equal(cloud.mergePanel([], [{...visionHit,confidence:.62}],"ru").added,0);
+assert.equal(cloud.mergePanel([], [{...visionHit,text:"TAP",translated:"TAP",lang:"en"}],"ru").added,0);
+const customEffect={...visionHit,translated:"Мой вариант",translationProvider:"Saved translation"};
+assert.equal(cloud.mergePanel([customEffect],[visionHit],"ru").added,0);
+console.log("Image review recovers only well-localized known sounds or unambiguous questions; weak and private matches stay untouched.");

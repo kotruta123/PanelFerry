@@ -11,39 +11,30 @@ const FerryPanels = (() => {
     }
     return false;
   }
-  function spots(pixels, width, height, inverted=false, short=false, allowBrief=short, whitePaper=false, comic=false, {glowing=false,isolated=false}={}) {
-    if (width < 36 || height < 25) return [];
-    const stride = width + 1;
-    const paper = new Uint32Array(stride * (height + 1));
-    const tinted = (short || comic) && !inverted ? new Uint32Array(paper.length) : null;
-    const dark = new Uint8Array(width * height);
-    for (let y = 0; y < height; y++) {
-      let inRow = 0, tintedInRow = 0;
-      for (let x = 0, j = y * width; x < width; x++, j++) {
-        const i = j * 4, r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
-        const raw = (77*r+150*g+29*b)>>8;
-        const light=inverted?255-raw:raw;
-        if(glowing?raw>=224&&Math.min(r,g,b)>=201&&pixels[i+3]>=248:
-          light<(short&&tinted?132:comic?146:168)&&pixels[i+3]>=248&&(!whitePaper&&!comic||Math.max(r,g,b)-Math.min(r,g,b)<48))dark[j]=1;
-        // A red glow around white letters is dark in luminance even when its red channel is bright.
-        const paperPixel=inverted?raw<=(glowing?210:62):light>=226&&Math.min(r,g,b)>=(whitePaper?242:201);
-        if(paperPixel&&pixels[i+3]>=248)inRow++;
-        const seen = (y + 1) * stride + x + 1;
-        paper[seen] = paper[seen - stride] + inRow;
-        if(tinted){
-          if(light>=144&&Math.min(r,g,b)>=118&&pixels[i+3]>=248)tintedInRow++;
-          tinted[seen] = tinted[seen - stride] + tintedInRow;
-        }
+  // Only the narrow rings around plausible glyphs and the shortlisted
+  // balloons need paper counts. One byte carries both paper masks, instead
+  // of building two full-page 32-bit summed-area tables for each polarity.
+  function components(pixels,width,height,inverted,short,whitePaper,comic,glowing){
+    const tinted=(short||comic)&&!inverted;
+    const limit=short&&tinted?132:comic?146:168;
+    const paperLimit=glowing?210:62,whiteLimit=whitePaper?242:201;
+    const mask=new Uint8Array(width*height),dark=new Uint8Array(mask.length);
+    for(let j=0,i=0;j<dark.length;j++,i+=4){
+      if(pixels[i+3]<248)continue;
+      const r=pixels[i],g=pixels[i+1],b=pixels[i+2],raw=(77*r+150*g+29*b)>>8;
+      if(inverted){
+        if(glowing?raw>=224&&Math.min(r,g,b)>=201:255-raw<limit)dark[j]=1;
+        if(raw<=paperLimit)mask[j]=1;
+      }else{
+        const low=Math.min(r,g,b);
+        if(raw<limit&&(!whitePaper&&!comic||Math.max(r,g,b)-low<48))dark[j]=1;
+        mask[j]=(raw>=226&&low>=whiteLimit?1:0)|(tinted&&raw>=144&&low>=118?2:0);
       }
     }
-    const paperCount = (plane, l, t, r, b) => plane[b * stride + r] - plane[b * stride + l]
-      - plane[t * stride + r] + plane[t * stride + l];
     // Flood horizontal runs, not individual pixels. Large regions of paper
     // are a single component in the opposite polarity; a pixel queue used
     // to reserve another four bytes per pixel on every scan and retry.
-    const glyphs = [], runs = [];
-    const tallest = Math.min(115, width * (short ? .23 : .15), height * (short ? .52 : .39));
-    const smallest = whitePaper?3:Math.max(5, Math.floor(width * .006));
+    const boxes=[],runs=[];
     for (let i = 0; i < dark.length; i++) {
       if (!dark[i]) continue;
       let l = width, r = 0, t = height, b = 0, end = 0;
@@ -65,11 +56,41 @@ const FerryPanels = (() => {
           if(y+1<height)runs.push(y+1,a,d);
         }
       }
+      // These exclusions hold for both horizontal and vertical projections.
+      if(l>=2&&t>=2&&r<=width-2&&b<=height-2&&r-l>=2&&b-t>=2&&end>=(r-l)*(b-t)*.1&&
+        (r-l>=5||b-t>=(whitePaper?3:5)))boxes.push(l,t,r,b,end);
+    }
+    return {mask,boxes};
+  }
+  function spots(pixels, width, height, inverted=false, short=false, allowBrief=short, whitePaper=false, comic=false,
+    {glowing=false,isolated=false,transpose=false,source}={}) {
+    if(width<36||height<25)return [];
+    const stride=transpose?height:width;
+    const {mask,boxes}=source||components(pixels,stride,transpose?width:height,inverted,short,whitePaper,comic,glowing);
+    const glyphs=[],paper=1,tinted=(short||comic)&&!inverted?2:0;
+    function count(bit,l,t,r,b){
+      let total=0;
+      for(let y=t;y<b;y++){
+        const end=y*stride+r;
+        for(let i=y*stride+l;i<end;i++)if(mask[i]&bit)total++;
+      }
+      return total;
+    }
+    const paperCount=transpose?(bit,l,t,r,b)=>count(bit,t,l,b,r):count;
+    function borderCount(bit,l,t,r,b,x,y,a,d){
+      return paperCount(bit,l,t,r,y)+paperCount(bit,l,d,r,b)+paperCount(bit,l,y,x,d)+paperCount(bit,a,y,r,d);
+    }
+    const tallest=Math.min(115,width*(short?.23:.15),height*(short?.52:.39));
+    const smallest=whitePaper?3:Math.max(5,Math.floor(width*.006));
+    const horizontal=transpose?1:0,vertical=1-horizontal;
+    for(let i=0;i<boxes.length;i+=5){
+      const l=boxes[i+horizontal],t=boxes[i+vertical];
+      const r=boxes[i+2+horizontal],b=boxes[i+2+vertical],end=boxes[i+4];
       const w = r - l, h = b - t, margin = Math.max(2, Math.min(6, Math.round(h * .16)));
       if (l < margin || t < margin || r + margin > width || b + margin > height ||
           h < smallest || h > tallest || w < 2 || w > 3.9 * h || end < w * h * .1) continue;
       const ring = (w + 2 * margin) * (h + 2 * margin) - w * h;
-      const ringCount=plane=>paperCount(plane,l-margin,t-margin,r+margin,b+margin)-paperCount(plane,l,t,r,b);
+      const ringCount=plane=>borderCount(plane,l-margin,t-margin,r+margin,b+margin,l,t,r,b);
       const clear = ringCount(paper) / ring;
       const soft = clear < .59;
       const dot=short&&w>=h*.78&&w<=h*1.22&&end>=w*h*.63&&h<=width*.02&&
@@ -164,7 +185,7 @@ const FerryPanels = (() => {
         const r = Math.min(width, g.r+pad), b = Math.min(height, g.b+pad);
         const lines=g.lines.map(({l,t,r,b})=>[l,t,r-l,b-t]);
         const surface=g.soft&&tinted?tinted:paper;
-        const surround=paperCount(surface,l,t,r,b)-paperCount(surface,g.l,g.t,g.r,g.b);
+        const surround=borderCount(surface,l,t,r,b,g.l,g.t,g.r,g.b);
         const border=(r-l)*(b-t)-(g.r-g.l)*(g.b-g.t);
         return {rect:[l,t,r-l,b-t],rows:lines.length,lines,letters:g.letters,inverted,soft:g.soft,
           ...(lines.length===1&&g.ellipsisEnd?{ellipsisLeft:g.l,ellipsisEnd:g.ellipsisEnd}:{}),
@@ -176,10 +197,13 @@ const FerryPanels = (() => {
     for(const {l,t,r,b} of singles){
       if(found.length>=14)break;
       const w=r-l,h=b-t,pad=Math.max(4,Math.round(h*.38));
-      if(l<pad||t<pad||r+pad>width||b+pad>height||w<7||w>h*1.65||h>96)continue;
+      // On very small CJK type two ideographs may touch at a single pixel.
+      // Keep that compact pair when it is on completely clear paper.
+      const maxAspect=isolated==="cjk"&&h<=16?2.45:1.65;
+      if(l<pad||t<pad||r+pad>width||b+pad>height||w<7||w>h*maxAspect||h>96)continue;
       const inside=paperCount(paper,l,t,r,b);
       if(inside<w*h*.21||inside>w*h*.82)continue;
-      const around=paperCount(paper,l-pad,t-pad,r+pad,b+pad)-inside;
+      const around=borderCount(paper,l-pad,t-pad,r+pad,b+pad,l,t,r,b);
       if(around<((w+pad*2)*(h+pad*2)-w*h)*.97)continue;
       if(found.some(s=>s.lines.some(([x,y,a,d])=>l<x+a&&r>x&&t<y+d&&b>y)))continue;
       found.push({rect:[l-pad,t-pad,w+2*pad,h+2*pad],lines:[[l,t,w,h]],rows:1,
@@ -278,9 +302,9 @@ const FerryPanels = (() => {
     return {rect,lines:[rect],letters:cells.length,rows:1,inverted:spot.inverted,clearMargin:true,
       reflow:{pixels:row,width:rowWidth,height:side}};
   }
-  function verticalColumns(transposed,height,width,inverted){
+  function verticalColumns(pixels,height,width,inverted,source){
     const groups=[];
-    for(const spot of spots(transposed,height,width,inverted,true)){
+    for(const spot of spots(pixels,height,width,inverted,true,true,false,false,{transpose:true,source})){
       if(!spot.clearMargin||spot.soft)continue;
       const [y,x,h,w]=spot.rect,prior=groups.at(-1);
       if(prior){
@@ -348,11 +372,13 @@ const FerryPanels = (() => {
     // Two-character replies such as いや, 응, 不要 and 你好 are common
     // dialogue. Let the later language-aware OCR confidence check decide
     // whether these short crops are text.
-    const horizontal=[false,true].flatMap(inverted=>spots(pixels,width,height,inverted,false,true,false,false,{isolated:true}));
-    const transposed=new Uint8ClampedArray(pixels.length);
-    const source=new Uint32Array(pixels.buffer,pixels.byteOffset,width*height),target=new Uint32Array(transposed.buffer);
-    for(let y=0;y<height;y++)for(let x=0;x<width;x++)target[x*height+y]=source[y*width+x];
-    const proposals=[...verticalColumns(transposed,height,width,false),...verticalColumns(transposed,height,width,true)]
+    // Both white-on-dark passes use identical pixels and contrast limits.
+    // Project the same connected components down the page without copying
+    // and rescanning a transposed bitmap. Normal ink uses different limits.
+    const reverse=components(pixels,width,height,true,false,false,false,false);
+    const horizontal=[...spots(pixels,width,height,false,false,true,false,false,{isolated:"cjk"}),
+      ...spots(pixels,width,height,true,false,true,false,false,{isolated:"cjk",source:reverse})];
+    const proposals=[...verticalColumns(pixels,height,width,false),...verticalColumns(pixels,height,width,true,reverse)]
       .map(spot=>verticalSpot(pixels,width,spot)).filter(v=>v&&(v.letters>2||
         !horizontal.some(h=>h.rect[2]>v.rect[2]*2&&FerryDialogue.coverage(h.rect,v.rect)>.48)));
     const vertical=[];

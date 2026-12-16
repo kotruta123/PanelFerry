@@ -181,8 +181,8 @@ const FerryTilt=(()=>{
     const height=bottom-top;
     if(plain&&(height<9||height>64||right-left>height*2.7))return;
     // At thumbnail sizes font hinting moves a whole stroke by a pixel.
-    // Compare the candidate at neighboring em sizes, keeping a bounded cache.
-    const refs=plain?[1,2,3,4].flatMap(d=>referenceImpacts(language,Math.min(64,height+d))):referenceImpacts(language);
+    // Include the measured height: hinted CJK ink can fill the full em.
+    const refs=plain?[0,1,2,3,4].flatMap(d=>referenceImpacts(language,Math.min(64,height+d))):referenceImpacts(language);
     const scores=new Map();
     const turns=plain?0:10;
     for(let n=-turns;n<=turns;n++){

@@ -1175,6 +1175,94 @@ if(chrome){
     }
     for(const {rim,residue} of cleanup.impacts)assert.equal(residue,0,"Remove all "+rim+"px outline corners.");
     console.log("Five balloon scripts preserve decoration and revalidate geometry; all three impact rims clear completely.");
+    // Narrow blue fringes on dark ink are part of the text, not colored
+    // illustrations. Use known pen widths and slants, not installed fonts.
+    const styles=await browser.evaluate(`(async()=>{
+      const results=[];
+      for(const italic of [false,true])for(const bold of [false,true]){
+        const panel=document.createElement("canvas");
+        panel.width=720;panel.height=460;
+        const ctx=panel.getContext("2d");
+        ctx.fillStyle="#fff";ctx.fillRect(0,0,720,460);
+        ctx.strokeStyle="#181818";ctx.lineWidth=2;
+        ctx.beginPath();ctx.ellipse(360,230,146,56,0,0,2*Math.PI);ctx.stroke();
+        for(let x=282;x<=429;x+=13)for(let y=0;y<26;y++){
+          const l=x-(italic?Math.round(.22*y):0);
+          ctx.fillStyle="#39334a";ctx.fillRect(l,216+y,bold?5:2,1);
+          ctx.fillStyle="#3c5986";ctx.fillRect(l-1,216+y,1,1);
+        }
+        const img=new Image();img.src=panel.toDataURL();await img.decode();
+        const box=[272/720,214/460,164/720,30/460];
+        const row={text:"WAIT HERE!",lang:"en",box,ink:[box],confidence:.99,cropped:true,translated:"If we run, I think so."};
+        const rows=[row],layer=FerryLettering.inspect(img,row,rows);
+        const painted=[],fill=CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+          painted.push([text,this.font,this.fillStyle]);
+          return fill.call(this,text,...args);
+        };
+        let output;
+        try{output=FerryLettering.artwork(img,row,rows);}
+        finally{CanvasRenderingContext2D.prototype.fillText=fill;}
+        const art=document.createElement("div"),button=document.createElement("button"),mask=document.createElement("canvas");
+        button.dataset.line=mask.dataset.inkLine="0";button.textContent=row.translated;
+        art.style.cssText="position:relative;width:720px";
+        button.style.cssText="position:absolute;line-height:1.1";
+        art.append(img,mask,button);document.body.append(art);
+        FerryLettering.fit(button,rows);
+        const pixels=ctx.getImageData(Math.round(layer.box[0]*720),Math.round(layer.box[1]*460),layer.w,layer.h).data;
+        let residue=0;
+        for(let i=0;i<pixels.length;i+=4)if(pixels[i+1]<180&&layer.rgba[i+3]!==255)residue++;
+        const corner=canvas=>canvas.getContext("2d").getImageData(0,0,1,1).data[3];
+        const patch=FerryLettering.patch(img,row,rows),decoded=new Image();
+        decoded.src="data:image/png;base64,"+patch.data;await decoded.decode();
+        ctx.clearRect(0,0,720,460);ctx.drawImage(decoded,0,0);
+        const x=Math.round((layer.box[0]-patch.box[0])*720),y=Math.round((layer.box[1]-patch.box[1])*460);
+        const publisher=ctx.getImageData(x,y,1,1).data[3];
+        results.push({italic,bold,residue,painted,alpha:[corner(mask),corner(output.canvas),publisher,corner(panel)],
+          dom:[button.style.fontStyle,button.style.fontWeight,button.style.color]});
+        art.remove();
+      }
+      return results;
+    })()`);
+    for(const {italic,bold,residue,painted,dom,alpha} of styles){
+      assert.equal(residue,0,"No colored fragments of the original lettering survive.");
+      assert.deepEqual(alpha,[255,0,255,0],"Only verified CSS-scaled crops are opaque; PDF and outer margins stay transparent.");
+      assert.deepEqual(dom,[italic?"italic":"normal",bold?"700":"400","rgb(57, 51, 74)"]);
+      assert.equal(painted.map(([line])=>line).join(" "),"If we run, I think so.");
+      assert.notEqual(painted.at(-1)[0],"so.","Balance a short final line inside the oval.");
+      for(const [,font,color] of painted){
+        assert.equal(font.includes("italic"),italic);
+        assert.equal(/bold|700/.test(font),bold);
+        assert.equal(color,"#39334a");
+      }
+    }
+    const tips=await browser.evaluate(`(()=>{
+      const results=[];
+      for(const color of ["#171717","#555555","#000d5a","#909090"]){
+        const panel=document.createElement("canvas");
+        panel.width=panel.naturalWidth=720;panel.height=panel.naturalHeight=460;panel.complete=true;
+        const ctx=panel.getContext("2d",{willReadFrequently:true});
+        ctx.fillStyle="#fff";ctx.fillRect(0,0,720,460);
+        ctx.strokeStyle=color;ctx.lineWidth=2;
+        ctx.beginPath();ctx.moveTo(173,125);ctx.lineTo(244,192);ctx.lineTo(281,121);ctx.stroke();
+        const original=ctx.getImageData(170,120,120,73).data;
+        ctx.fillStyle="#181818";
+        for(let i=0;i<8;i++)ctx.fillRect(230+i*18,193,6,30);
+        const box=[224/720,183/460,154/720,53/460];
+        const row={text:"ANTES",lang:"es",box,ink:[box],confidence:.99,cropped:true,translated:"Минутку!"};
+        const out=FerryLettering.artwork(panel,row,[row]);
+        ctx.drawImage(out.canvas,Math.round(out.box[0]*720),Math.round(out.box[1]*460));
+        const changed=ctx.getImageData(170,120,120,73).data;
+        let worst=0;
+        for(let i=0;i<original.length;i+=4){
+          if(original[i+1]<255)worst=Math.max(worst,Math.abs(original[i+1]-changed[i+1]));
+        }
+        results.push(worst);
+      }
+      return results;
+    })()`);
+    assert.ok(tips.every(delta=>delta<=2),"Neither the erasure nor the replacement may obscure a pointed balloon tail.");
+    console.log("Colored fringes erased; slant, weight, tint and pointed speech balloon tails preserved.");
   }finally{
     await browser?.close();
     await new Promise(resolve=>server.close(resolve));

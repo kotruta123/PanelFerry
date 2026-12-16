@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.13.3 (build 44) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.13.4 (build 45) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -20,6 +20,14 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 ## Web release
 
 Run `node tools/build_pages.mjs` from the repository root with Node.js 22 to build `outputs/pages/`. For a synchronized release, run the Pages workflow on `main`. Verify the deployed reader and the matching Android downloads in the GitHub prerelease. This workflow does not submit to Google Play.
+
+## 2.13.4 release notes
+
+- The guide and reader remove colored fragments left by antialiased letters and scaling on small screens. Replacement lettering adapts to the original weight, slant, ink color and balloon shape. Both sample balloons and the narration are available offline in all 20 reading languages.
+- Scanner revision 53 improves tiny words, repeated sounds and East Asian lettering. The reader skips unchanged panel layouts and reuses duplicate local translations while retaining separate speakers in AI requests.
+- The sound dictionary covers 59 sound families and the short-reply dictionary covers 33 intents in 20 target languages. Chapter context remembers more introductions. Verified readers can choose to remember a correction for the same language pair on this device.
+- When a line would damage the drawing, open **Text on this page** below the picture. Mixed illustrated PDF exports keep these translations after the panel; the text-only fallback is still available.
+- The existing Prepare Next queue, cloud shelf, consent controls and free offline translation remain available. No change to cloud quotas or billing.
 
 ## 2.13.3 release notes
 

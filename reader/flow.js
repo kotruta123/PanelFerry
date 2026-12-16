@@ -40,42 +40,67 @@ const FerryFlow=(()=>{
     return !item.detailedRetry&&needsReview(item);
   }
   const knownSound=region=>typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(region.text,"en",FerryDialogue.isEffect(region),region.graphic);
-  const personal=row=>row.edited||row.manual||row.translationProvider==="Saved translation"||row.translationProvider==="Manual correction";
-  function contextRows(items){
+  const personal=(row,lookup)=>row.edited||row.manual||row.translationProvider==="Saved translation"||
+    row.translationProvider==="Manual correction"||lookup?.has(row.text);
+  function contextRows(items,lookup){
     return items.flatMap(it=>{
       const lettering=it.type==="image";
-      return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete&&!personal(r)&&r.text?.trim()&&!knownSound(r))
+      return (lettering?it.regions||[]:[it]).filter(r=>!r.incomplete&&!personal(r,lookup)&&r.text?.trim()&&!knownSound(r))
         .map(r=>({lang:r.lang,text:r.text,lettering,caption:lettering&&FerryDialogue.caption(r)}));
     });
   }
   function effectHistory(items){
     return items.flatMap(item=>item.regions||[]).filter(r=>FerryDialogue.isEffect(r)&&!r.incomplete).map(r=>r.text).slice(-5);
   }
-  function chapterContext(doc,first,target,scene,limit=1050){
-    const title=(doc.title||"").slice(0,160);
-    const heading=doc.translatedTitle&&doc.translatedTitle!==doc.title?
+  // Keep the original bilingual line as the evidence for a name. Never
+  // manufacture a word alignment or apply substring substitutions to prose.
+  const term=word=>word.replace(/^([가-힣]{2,5})(?:에게|한테|이|가|을|를|의|아|야|은|는|도|만|와|과|잖아)$/u,"$1").toLowerCase();
+  const nameIntro=/(?:^|\s)(?:me llamo|mi nombre es|soy|my name is|call me|i am|i['’]m|je m['’]appelle|mon nom est|ich hei(?:ße|sse)|mi chiamo|me chamo|meu nome é|mă numesc|меня зовут|мене звати|nazywam się|benim adım|اسمي|tôi tên là|nama saya)\s+([\p{L}\p{M}]{2,})(?![\p{L}\p{M}])/iu;
+  const introductionsCJK=/(?:^|[、。！？「，,\s])(?:(?:私|僕|俺)(?:の名前)?は|(?:我的名字(?:叫|是)|我叫))\s*([\p{Script=Han}\p{Script=Katakana}ー]{2,10})(?=です|だ|と(?:言|い)い|[.。！!？?、，…」,\s]|$)/u;
+  const memoryTerms=new WeakMap();
+  function termsFor(row){
+    const text=row.text;
+    const prior=memoryTerms.get(row);
+    if(prior?.text===text)return prior;
+    const words=(text.match(/[\p{L}\p{M}]{2,}/gu)||[]).map(term);
+    const name=nameIntro.exec(text)?.[1],cjk=introductionsCJK.exec(text)?.[1];
+    const info={text,words,name:name&&term(name),cjk};
+    memoryTerms.set(row,info);
+    return info;
+  }
+  // Walk Unicode code points. A rare ideograph may occupy two UTF-16
+  // units, but just one character in a recurring name or place.
+  function glyphPairs(text,visit){
+    for(const run of text.match(/[\p{Script=Han}\p{Script=Katakana}ー]{2,}/gu)||[]){
+      let prev="";
+      for(const glyph of run){if(prev)visit(prev+glyph);prev=glyph;}
+    }
+  }
+  function chapterContext(doc,first,target,scene,limit=1050,lookup){
+    const title=doc.privateTitle||lookup?.has(doc.title)?"":(doc.title||"").slice(0,160);
+    const heading=title&&doc.translatedTitle&&doc.translatedTitle!==doc.title?
       title+" → "+doc.translatedTitle.slice(0,160):title;
     // Keep website paragraphs in the same voice, without mixing publisher
     // navigation into a comic's dialogue or vice versa.
     const prose=!doc.comic&&scene.every(it=>it.type==="text");
     const previous=doc.items.slice(0,first).filter(it=>it.outputTarget===target)
       .flatMap(it=>prose?(it.type==="text"?[it]:[]):it.regions||[])
-      .filter(r=>r.text&&r.translated&&!r.translationIssue&&!r.incomplete&&!personal(r)&&r.text!==r.translated&&
+      .filter(r=>r.text&&r.translated&&!r.translationIssue&&!r.incomplete&&!personal(r,lookup)&&r.text!==r.translated&&
         (!FerryDialogue.isEffect(r)||r.graphic?.print&&!knownSound(r)));
     // Keep an earlier translation of a recurring name or term even when it
     // last appeared many panels ago. Korean particles vary with a name's role.
-    const dialogue=contextRows(scene);
-    const term=word=>word.replace(/^([가-힣]{2,5})(?:에게|한테|이|가|을|를|의|아|야|은|는|도|만|와|과|잖아)$/u,"$1").toLowerCase();
-    const terms=new Set(dialogue.flatMap(row=>row.text.match(/\p{L}{2,}/gu)||[])
-      .filter(word=>/^[가-힣]{2,8}$|^\p{Lu}\p{L}{2,}$/u.test(word)).map(term));
-    const references=previous.slice(0,-10).filter(r=>(r.text.match(/\p{L}{2,}/gu)||[])
-      .some(word=>terms.has(term(word))));
-    // Lettering is often all caps. Recover an earlier self-introduction
-    // even if the current speaker spells the name in a different case.
-    const named=references.filter(row=>{
-      const name=row.text.match(/(?:^|\s)(?:me llamo|mi nombre es|soy|my name is|call me|i am|i['’]m)\s+(\p{L}{3,})(?!\p{L})/iu)?.[1];
-      return name&&terms.has(term(name));
-    });
+    const dialogue=contextRows(scene,lookup);
+    const current=dialogue.map(row=>row.text.replace(/\s/gu,"")).join("\n");
+    const words=dialogue.flatMap(row=>row.text.match(/[\p{L}\p{M}]{2,}/gu)||[]);
+    const terms=new Set(words.filter(word=>/^[가-힣]{2,8}$|^\p{Lu}\p{L}{2,}$/u.test(word)).map(term));
+    const names=new Set(words.map(term));
+    const references=[],named=[];
+    for(let i=0;i<previous.length;i++){
+      const row=previous[i],entry=termsFor(row);
+      if(i<previous.length-10&&entry.words.some(word=>terms.has(word)))references.push(row);
+      // Prioritize an actual introduction over coincidental common bigrams.
+      if(entry.name&&names.has(entry.name)||entry.cjk&&current.includes(entry.cjk))named.push(row);
+    }
     // A one-syllable noun with a particle or an unspaced possessive
     // can recur after a long scene change. Prefer its earlier complete usage.
     const shortNouns=text=>Array.from(text.matchAll(/(?:^|\s|의)([가-힣])[을를만](?![가-힣])/gu),m=>m[1]);
@@ -98,7 +123,6 @@ const FerryFlow=(()=>{
     // A name can recur inside a compound long after the introduction.
     // Keep the original exchange even when OCR omitted spaces or a title
     // or a school name now follows the name instead of a particle.
-    const current=dialogue.map(row=>row.text.replace(/\s/gu,"")).join("\n");
     // Japanese and Chinese frequently have no space on either side of a
     // name. Keep the first earlier use of a recurring two-glyph
     // term even when it appeared well before the current exchange.
@@ -106,21 +130,20 @@ const FerryFlow=(()=>{
     const recurring=[];
     if(characters.test(current)){
       const terms=new Set();
-      for(const token of current.match(/[\p{Script=Han}\p{Script=Katakana}ー]{2,}/gu)||[]){
-        for(let i=0;i<token.length-1;i++)terms.add(token.slice(i,i+2));
-      }
+      glyphPairs(current,pair=>terms.add(pair));
       for(const row of previous){
+        if(!terms.size)break;
         if(!characters.test(row.text))continue;
-        const shared=[...terms].filter(term=>row.text.includes(term));
-        if(!shared.length)continue;
+        const before=terms.size;
+        glyphPairs(row.text,pair=>terms.delete(pair));
+        if(before===terms.size)continue;
         recurring.push(row);
-        shared.forEach(term=>terms.delete(term));
-        if(recurring.length===3||!terms.size)break;
+        if(recurring.length===3)break;
       }
     }
     const addressed=dialogue.flatMap(row=>Array.from(row.text.matchAll(/([가-힣]{2,5})\s+(?:[가-힣]{1,4})?님/gu),m=>m[1]));
     const introductions=[],namedReferences=new Map();
-    for(const row of previous){
+    if(/[가-힣]/u.test(current))for(const row of previous){
       const name=row.text.match(/(?:^|\s)(?:나는|저는|난|전)\s*([가-힣]{2,4})(?:이다|입니다|이네|이라네|올시다)\s*[.!…]*$/u)?.[1]||
         row.text.match(/(?:^|[^가-힣])([가-힣]{2,5}?)이?라고\s*소개/u)?.[1]||
         row.text.match(/(?:내|제)\s*이름은\s*([가-힣]{2,5}?)(?:이다|입니다)?[.!…]*$/u)?.[1]||
@@ -160,18 +183,19 @@ const FerryFlow=(()=>{
     }
     return [heading,...timeline.map(row=>row.text+" → "+row.translated)].filter(Boolean).join("\n");
   }
-  function lineContext(doc,index,region){
+  function lineContext(doc,index,region,savedPhrases){
+    const lookup=FerryDialogue.savedLookup(savedPhrases,doc.target);
     const lines=doc.items[index].regions||[];
     const j=lines.indexOf(region);
     const split=j>=0?j:lines.filter(r=>r.box?.[1]<region.box?.[1]).length;
     const before={type:"image",regions:lines.slice(0,split)};
     const after={type:"image",regions:lines.slice(split+Number(j>=0))};
     return {
-      chapter:chapterContext(doc,index,doc.target,[{type:"image",regions:[region]}]),
+      chapter:chapterContext(doc,index,doc.target,[{type:"image",regions:[region]}],1050,lookup),
       neighbors:{
         effects:effectHistory([...doc.items.slice(Math.max(0,index-5),index),before]),
-        before:contextRows([...doc.items.slice(Math.max(0,index-4),index),before]),
-        after:contextRows([after,...doc.items.slice(index+1,index+5)])
+        before:contextRows([...doc.items.slice(Math.max(0,index-4),index),before],lookup),
+        after:contextRows([after,...doc.items.slice(index+1,index+5)],lookup)
       }
     };
   }
@@ -182,6 +206,7 @@ const FerryFlow=(()=>{
     const retryEdits=new Map(),visionAttempts=new Set(),busyRetries=new Set();
     const artworkEdition=doc.comic||doc.items.length===1&&doc.items[0].type==="image";
     let target=saved?.target||"",options=saved?.options||{},override=saved?.override||"",priority=saved?.priority??0;
+    let lookup=FerryDialogue.savedLookup(options.savedPhrases,target);
     let running=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",phase="",complete=false,bytes=0;
     let firstArtwork=false,visionAbort,visionIssue="",visionPausedUntil=0,scanPhase="";
     let writes=Promise.resolve(),timer=null,revision=0,disposed=false,sceneWait;
@@ -198,6 +223,7 @@ const FerryFlow=(()=>{
         if(doc.items[i]?.ocr==="pending")rememberCorrections(i,row,row.target);
       }
       doc.translatedTitle=saved.translatedTitle||"";doc.sourceRevision=saved.sourceRevision||"";
+      if(saved.privateTitle)doc.privateTitle=true;
       const providers=[...engines].flatMap(name=>name.split(" · "));
       engines.clear();for(const name of providers)engines.add(name);
       doc.engine=[...engines].join(" · ");doc.target=target;doc.sourceOverride=override;
@@ -308,13 +334,13 @@ const FerryFlow=(()=>{
       const recent=effectHistory(doc.items.slice(Math.max(0,i-5),i));
       for(const row of item.regions){
         if(row.incomplete||row.edited||!FerryDialogue.isEffect(row))continue;
-        const text=FerryHorde.soundEffect(row.text,target,true,row.graphic,recent);
+        const text=lookup?.(row.text,row.lang)||FerryHorde.soundEffect(row.text,target,true,row.graphic,recent);
         recent.push(row.text);
         if(text)row.translated=text;
       }
     }
     function header(){return {stage:"live",token,snapshot,scanOptions,recognition:doc.recognition,target,options,override,priority,titleDone,translatedTitle:doc.translatedTitle||"",sourceRevision:doc.sourceRevision||"",engines:[...engines],
-      pendingEdits:retryEdits.size?[...retryEdits]:undefined};}
+      privateTitle:doc.privateTitle,pendingEdits:retryEdits.size?[...retryEdits]:undefined};}
     const valid=stamp=>!disposed&&running&&pass===stamp;
     function saveBlob(i,blob){
       events.blob?.(i,blob);
@@ -371,7 +397,7 @@ const FerryFlow=(()=>{
       visionAttempts.add(i);visionAbort={controller,i};
       phase="Reading panels with Context AI";events.status?.();
       try{
-        const context=contextRows(doc.items.slice(Math.max(0,i-1),i+2).filter(it=>it.type==="image"))
+        const context=contextRows(doc.items.slice(Math.max(0,i-1),i+2).filter(it=>it.type==="image"),lookup)
           .map(row=>row.text).join("\n").slice(0,1600);
         const blob=images.get(i)||initialBlobs[item.src]||await events.image?.(item,controller.signal);
         if(!valid(stamp)||!blob)return;
@@ -458,7 +484,7 @@ const FerryFlow=(()=>{
             let lines=0,characters=0;
             for(const [index,id] of selected.entries()){
               for(const region of doc.items[id].regions||[]){
-                if(region.incomplete||!region.text?.trim()||knownSound(region))continue;
+                if(region.incomplete||!region.text?.trim()||personal(region,lookup)||knownSound(region))continue;
                 lines++;characters+=region.text.length;
               }
               if(index&&(lines>limit||horde&&characters>horde.maxCharacters(lines))){
@@ -498,8 +524,10 @@ const FerryFlow=(()=>{
             ![...selected.map(i=>doc.items[i]),...lookahead].some(it=>it.regions?.some(r=>r.text==="말")))break;
           // Use spare capacity when scanning is ahead, but never hold a
           // full eight-line scene waiting for extra panels.
-          if(!intro&&!heldFragment&&vision<0&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")&&
-            contextRows(selected.map(i=>doc.items[i])).length<(firstArtwork?8:4)&&waitForScene(first,stamp))break;
+          if(!intro&&!heldFragment&&vision<0&&contextAI&&recognizing&&lookahead.some(it=>it.ocr==="pending")){
+            const count=contextRows(selected.map(i=>doc.items[i]),lookup).length;
+            if(count&&count<(firstArtwork?8:4)&&waitForScene(first,stamp))break;
+          }
           clearSceneWait();
           const includeTitle=imageAI===undefined&&(openingPanel===undefined||contextAI)&&!titleDone&&!!fallback&&fallback!=="und";
           if(imageAI!==undefined){
@@ -515,12 +543,12 @@ const FerryFlow=(()=>{
             titleDone=true;doc.translatedTitle=doc.translatedTitle||doc.title;break;
           }
           const subset={title:includeTitle?doc.title:"",lang:fallback,items:selected.map(i=>doc.items[i])};
-          const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-(contextAI?16:6)),first)),
+          const neighbors={before:contextRows(doc.items.slice(Math.max(0,first-(contextAI?16:6)),first),lookup),
             effects:effectHistory(doc.items.slice(Math.max(0,first-5),first)),
-            after:contextRows(lookahead)};
+            after:contextRows(lookahead,lookup)};
           // Keep the title and relevant introductions in the cloud budget,
           // instead of letting the transport trim away older turns blindly.
-          const chapter=contextAI?chapterContext(doc,first,target,subset.items,horde?1050:550):"";
+          const chapter=contextAI?chapterContext(doc,first,target,subset.items,horde?1050:550,lookup):"";
           const retrying=subset.items.some(it=>it.translationIssue||it.detailedRetry);
           phase="Translating text and dialogue";events.status?.();
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{
@@ -530,7 +558,11 @@ const FerryFlow=(()=>{
           }});
           if(!valid(stamp))return;
           phase="";
-          if(includeTitle){doc.translatedTitle=result.translatedTitle||doc.title;titleDone=true;events.header?.();}
+          if(includeTitle){
+            doc.translatedTitle=result.translatedTitle||doc.title;
+            if(result.privateTitle)doc.privateTitle=true;else delete doc.privateTitle;
+            titleDone=true;events.header?.();
+          }
           if(!result.engine.startsWith("Page is already")&&!result.engine.startsWith("Original where")){
             for(const provider of result.engine.split(" · "))engines.add(provider);
           }
@@ -594,9 +626,10 @@ const FerryFlow=(()=>{
           if(it.ocr==="failed")resetPanel(i);else changed(i);
         }
         titleDone=false;firstArtwork=false;engines.clear();visionAttempts.clear();visionIssue="";visionPausedUntil=0;
-        doc.translatedTitle="";doc.aiIssue="";doc.visionIssue="";
+        doc.translatedTitle="";delete doc.privateTitle;doc.aiIssue="";doc.visionIssue="";
       }
       target=to;doc.target=to;doc.sourceOverride=source;options=settings;override=source;complete=false;
+      lookup=FerryDialogue.savedLookup(options.savedPhrases,target);
       doc.translationNotes=settings.translationNotes;
       doc.items.forEach((item,i)=>{
         if(item.ocr==="ready"&&!item.outputTarget&&item.regions?.some(FerryDialogue.isEffect)){showSounds(i);events.item?.(i);}

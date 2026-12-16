@@ -69,6 +69,34 @@ const FerryLettering=(()=>{
   const luminance=color=>(77*color[0]+150*color[1]+29*color[2])/256;
   const median=list=>list.sort((a,b)=>a-b)[Math.floor(list.length/2)];
   const deviation=(a,b)=>Math.max(Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1]),Math.abs(a[2]-b[2]));
+
+  // Subpixel lettering and compressed images often have a one- or two-pixel
+  // colored fringe on otherwise neutral ink. Do not mistake every fringe for
+  // an illustration. Keep saturated marks and colors with a solid core, then
+  // follow their edges so even the pointed end of a little heart survives.
+  function decorations(data,w,h){
+    const marks=new Uint8Array(w*h),queue=[];
+    for(let i=0;i<marks.length;i++){
+      const j=i*4,tint=chroma(data[j],data[j+1],data[j+2]);
+      if(tint<=52)continue;
+      marks[i]=1;
+      if(tint>=100){marks[i]=2;queue.push(i);}
+    }
+    for(let y=1;y<h-1;y++)for(let i=y*w+1;i<(y+1)*w-1;i++){
+      if(marks[i]!==1)continue;
+      let n=0;
+      for(let j=i-w;j<=i+w;j+=w)for(let k=j-1;k<=j+1;k++)if(marks[k])n++;
+      if(n>=7){marks[i]=2;queue.push(i);}
+    }
+    for(let k=0;k<queue.length;k++){
+      const i=queue[k],x=i%w;
+      for(let j=i>=w?i-w:i;j<=i+w&&j<marks.length;j+=w){
+        const left=x?j-1:j,right=x<w-1?j+1:j;
+        for(let p=left;p<=right;p++)if(marks[p]===1){marks[p]=2;queue.push(p);}
+      }
+    }
+    return marks;
+  }
   function backdrop(data,w,h){
     if(w<10||h<8)return null;
     const ring=[],corners=[[],[],[],[]];
@@ -233,11 +261,12 @@ const FerryLettering=(()=>{
     // A colored heart can sit inside the OCR rectangle or even touch the
     // last glyph. Protect it only on neutral paper with neutral lettering.
     const protect=bg.mean>=215&&chroma(...bg.central)<25&&color&&chroma(...color)<30;
+    let accents;
     const rgba=new Uint8ClampedArray(w*h*4);
     let flat=!!bg.gradients,reserve=0;
     for(let i=0;i<marked.length;i++){
       const k=i*3,j=i*4;
-      if(protect&&marked[i]&&chroma(data[j],data[j+1],data[j+2])>52){
+      if(protect&&marked[i]&&chroma(data[j],data[j+1],data[j+2])>52&&(accents??=decorations(data,w,h))[i]===2){
         flat=false;
         if(i%w<w*.25||i%w>w*.75)reserve=Math.max(reserve,Math.min(i%w+1,w-i%w));
         continue;
@@ -574,6 +603,20 @@ const FerryLettering=(()=>{
         }
       }
     }
+    // Keep the soft edge of the connected rule as well as its dark core.
+    // Do this only after tracing, and for one pixel: a faint fill must not
+    // become a bridge to the first actual letter inside the balloon.
+    for(const p of queue){
+      const x=p%w;
+      for(let j=p>=w?p-w:p;j<=p+w&&j<mask.length;j+=w){
+        const left=x?j-1:j,right=x<w-1?j+1:j,bg=luminance(rows[Math.floor(j/w)]);
+        for(let i=left;i<=right;i++){
+          if(!mask[i]||mask[i]===255)continue;
+          const contrast=luminance(sample(data,4*i))-bg;
+          if((white?contrast:-contrast)>2&&Math.abs(contrast)<52)mask[i]=255;
+        }
+      }
+    }
     return Math.min(inset,Math.floor(w*.12));
   }
   // White handwriting over art has a dark outline around each stroke.
@@ -684,13 +727,13 @@ const FerryLettering=(()=>{
     const boundary=!uniform&&rows.some((row,y)=>y&&deviation(row,rows[y-1])>120&&
       Math.max(luminance(row),luminance(rows[y-1]))>235);
     if(outline&&!boundary)bridgeEdges(data,w,h,mask,limit,rgba);
-    let flat=uniform&&rows.every(row=>deviation(row,central)<=10),reserve=0;
+    let flat=uniform&&rows.every(row=>deviation(row,central)<=10),reserve=0,accents;
     for(let i=0;i<mask.length;i++){
       const x=i%w,y=Math.floor(i/w);
       if((lightBalloon||bright)&&!tint){
         // Keep colored decorations beside black ink, including hearts that touch punctuation.
         const [r,g,b]=sample(data,i*4);
-        if(chroma(r,g,b)>52){
+        if(chroma(r,g,b)>52&&(accents??=decorations(data,w,h))[i]===2){
           flat=false;
           if(mask[i]<limit&&(x<w*.25||x>w*.75))reserve=Math.max(reserve,Math.min(x+1,w-x));
           continue;
@@ -857,6 +900,59 @@ const FerryLettering=(()=>{
     for(let i=3;i<rgba.length;i+=4)rgba[i]=255;
     return {rgba,inset:4,foreground:color(.5),tint:[color(.18),color(.88)],darkTitle:true};
   }
+
+  // Sample one long, verified baseline before erasing it. A right-leaning
+  // stem concentrates in fewer columns when we undo its slant. Comparing
+  // both directions keeps rounded letters and random diagonals upright.
+  function printStyle(data,w,h,lines,layer,text){
+    if(!layer?.background||(!layer.flat&&!layer.uniform)||layer.tint||layer.textured)return;
+    const letters=text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu);
+    if(!letters||letters.length<4||letters.length<text.replace(/\s/gu,"").length*.58)return;
+    const [x,y,a,b]=lines.reduce((longest,line)=>line[2]>longest[2]?line:longest);
+    if(b<12||b>100||a<b*2||a*b>120000)return;
+    const left=Math.max(0,Math.floor(x)),right=Math.min(w,Math.ceil(x+a));
+    const start=Math.max(0,Math.floor(y)),end=Math.min(h,Math.ceil(y+b));
+    const width=right-left,pad=Math.ceil(b*.25)+2;
+    const upright=new Uint16Array(width),lean=new Uint16Array(width+2*pad),reverse=new Uint16Array(lean.length);
+    const above=new Uint8Array(width);
+    const colors=new Uint32Array(16*4);
+    const paper=luminance(layer.background),dark=paper>=143;
+    const threshold=(dark?paper:255-paper)*.42;
+    let runs=0,count=0,top=end,bottom=start;
+    for(let row=start;row<end;row++){
+      const shift=Math.round((row-start)*.22);
+      let prior=0;
+      for(let col=0;col<width;col++){
+        const i=4*(row*w+left+col);
+        const value=(77*data[i]+150*data[i+1]+29*data[i+2])/256;
+        if(layer.rgba[i+3]<224||(dark?paper-value:value-paper)<threshold){above[col]=prior=0;continue;}
+        top=Math.min(top,row);bottom=row;count++;
+        runs+=2-above[col]-prior;above[col]=prior=1;
+        upright[col]++;lean[col+pad+shift]++;reverse[col+pad-shift]++;
+        const bin=(Math.floor(dark?value:255-value)>>4)*4;
+        colors[bin]++;for(let c=0;c<3;c++)colors[bin+c+1]+=data[i+c];
+      }
+    }
+    const height=bottom-top+1;
+    if(height<10||count<width*height*.08||count>width*height*.57||runs<18)return;
+    const score=cols=>cols.reduce((sum,n)=>sum+n*n,0);
+    const italic=score(lean)>Math.max(score(upright)*1.035,score(reverse)*1.10);
+    // Ink area divided by the number of horizontal and vertical stroke
+    // runs estimates pen width independently of the size of the print.
+    const caps=letters.every(l=>l===l.toUpperCase());
+    const stroke=count/runs/height,normal=caps?.12:.087;
+    const weight=stroke>normal*1.60?850:stroke>=normal?700:400;
+    const cap=Math.round(height*(caps?1.5:1.28));
+    // Favor the solid ink over the antialiased boundary. Unlike a generic
+    // black fallback, this preserves muted navy, gray and sepia dialogue.
+    for(let i=0;i<colors.length;i+=4){
+      if(colors[i]<count*.09)continue;
+      const rgb=[1,2,3].map(c=>Math.round(colors[i+c]/colors[i]));
+      if(Math.abs(luminance(rgb)-paper)>105)layer.foreground=hexColor(rgb);
+      break;
+    }
+    return {italic,weight,cap};
+  }
   function sampleRepair(img,region,box,wide=false,foil=false){
     const W=img.naturalWidth,H=img.naturalHeight;
     const x=Math.floor(box[0]*W),y=Math.floor(box[1]*H),w=Math.ceil((box[0]+box[2])*W)-x,h=Math.ceil((box[1]+box[3])*H)-y;
@@ -935,7 +1031,8 @@ const FerryLettering=(()=>{
       // exclamation point. Preserve that emphasis on verified uniform paper.
       const enlarged=burst||region.paddle&&!region.outlined&&layer?.uniform&&lines.length===1&&
         (region.display||lines[0][3]>=W*.22);
-      return layer&&{box:[x/W,y/H,w/W,h/H],w,h,burst:enlarged,...layer};
+      const style=!enlarged&&printStyle(pixels,w,h,lines,layer,region.text);
+      return layer&&{box:[x/W,y/H,w/W,h/H],w,h,burst:enlarged,style,...layer};
     }finally{canvas.width=canvas.height=1;}
   }
   function balloonSpace(img,layer,region,others){
@@ -1002,6 +1099,22 @@ const FerryLettering=(()=>{
     // Constrain the text independently of the wider canvas needed to erase the source.
     // Keep the new text off the same decoration we spared in the mask.
     let inset=layer.reserve?left-l+layer.reserve+3:0;
+    // At full width a curved balloon often has no room above a single
+    // source line. Try a few narrower columns before shrinking the type.
+    // Keep the erasure canvas wide enough for all the original ink.
+    if(layer.flat&&!inset&&!region.display&&r-l>2*(b-t)){
+      const span=r-l;
+      let area=span*(b-t);
+      for(const ratio of [.05,.10,.15]){
+        const pad=Math.ceil(span*ratio);
+        let a=t,d=b;
+        while(clear(l+pad,a-3,r-pad,a)&&clear(l+pad,d,r-pad,d+3)){a-=2;d+=2;}
+        if((span-2*pad)*(d-a)>area){
+          area=(span-2*pad)*(d-a);
+          inset=pad;t=a;b=d;
+        }
+      }
+    }
     if(l===left&&layer.rows&&region.ink?.length>1){
       for(let row=0;row<layer.h;row++){
         const rim=col=>{
@@ -1015,7 +1128,8 @@ const FerryLettering=(()=>{
       }
     }
     const frame=[l/W,t/H,(r-l)/W,(b-t)/H];
-    if((region.lang==="es"||region.paddle)&&layer.uniform&&layer.rows&&region.ink?.length>1){
+    if(layer.uniform&&layer.rows&&region.ink?.length&&
+       (layer.inset||(region.lang==="es"||region.paddle)&&region.ink.length>1)){
       // Only the text needs to move below a tail. Keep the repair at the
       // original coordinates and use the same safe area for DOM and canvas.
       let first=0,last=layer.h;
@@ -1133,12 +1247,13 @@ const FerryLettering=(()=>{
     }finally{canvas.width=canvas.height=1;}
   }
 
-  function fitLines(ctx,text,width,height,min,max,title=false){
+  function fitLines(ctx,text,width,height,min,max,title=false,style){
     if(width<=0||height<=0||min>max)return;
     // Break unspaced CJK dialogue between glyphs, keeping closing punctuation
     // with the previous glyph and an opening quote with the next one.
     const tokens=String(text).trim().match(/[「『（【“‘]*(?:[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}][\p{M}ーァィゥェォッャュョぁぃぅぇぉっゃゅょ]*[、。！？…。，：；」』）】”’!?]*|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+)|\s+/gu)||[];
-    const font=size=>title?"900 "+size+"px Georgia, serif":"650 "+size+"px system-ui, sans-serif";
+    const font=size=>title?"900 "+size+"px Georgia, serif":
+      (style?.italic?"italic ":"")+(style?.weight||650)+" "+size+"px system-ui, sans-serif";
     function layout(size){
       const step=size*1.12,lines=[];
       if(step>height)return;
@@ -1158,10 +1273,31 @@ const FerryLettering=(()=>{
       lines.push(line);
       return {lines,step,size};
     }
+    // A lone word on the final line looks out of place in an oval. Balance
+    // the last couple of lines once, at the winning size, only at explicit
+    // word boundaries. Never invent a space where a CJK line was broken.
+    function balance(result){
+      const {lines}=result;
+      if(lines.length<2||!text.includes(" ")||/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u.test(text))return result;
+      for(let i=lines.length-1;i>=Math.max(1,lines.length-2);i--){
+        let diff=ctx.measureText(lines[i-1]).width-ctx.measureText(lines[i]).width;
+        for(let n=0;n<5&&diff>0;n++){
+          const end=lines[i-1].lastIndexOf(" ");
+          if(end<1)break;
+          const first=lines[i-1].slice(0,end).trimEnd(),next=lines[i-1].slice(end+1)+" "+lines[i];
+          const length=ctx.measureText(next).width;
+          if(length>width)break;
+          const delta=ctx.measureText(first).width-length;
+          if(Math.abs(delta)>=diff)break;
+          lines[i-1]=first;lines[i]=next;diff=delta;
+        }
+      }
+      return result;
+    }
     // A short line usually fits immediately. On longer translations search
     // by whole font sizes and abandon a layout as soon as it runs out of rows.
     let result=layout(max);
-    if(result)return result;
+    if(result)return balance(result);
     let lo=min,hi=max-1;
     while(lo<=hi){
       const size=(lo+hi)>>1,trial=layout(size);
@@ -1169,7 +1305,7 @@ const FerryLettering=(()=>{
       else hi=size-1;
     }
     if(result)ctx.font=font(result.size);
-    return result;
+    return result&&balance(result);
   }
 
   // Verify a continuous white margin around the lines, allowing the corners to follow an oval.
@@ -1317,15 +1453,16 @@ const FerryLettering=(()=>{
     }
     return data&&data.length<=148000?{box,data,width:img.naturalWidth,height:img.naturalHeight}:null;
   }
-  function artwork(img,region,others){
+  function artwork(img,region,others,publisher=false){
     if(!FerryDialogue.needsLettering(region))return null;
     const layer=region.seam?null:inspect(img,region,others);
     if(!region.seam&&!layer)return null;
     const canvas=region.seam?seamCanvas(img,region):letteredCanvas(img,layer,region.translated.trim());
+    if(canvas&&publisher)backing(canvas.getContext("2d"),img,layer,layer?.frame,true);
     return canvas?{canvas,box:layer?.frame||region.box}:null;
   }
   function patch(img,region,others){
-    const repair=artwork(img,region,others);
+    const repair=artwork(img,region,others,true);
     return repair&&encodePatch(repair.canvas,img,repair.box);
   }
   function letteredCanvas(img,layer,text){
@@ -1367,12 +1504,12 @@ const FerryLettering=(()=>{
         return c;
       }
       const scale=layer.darkTitle?.13:(layer.burst||layer.tint)?.115:.056;
-      const max=Math.min(100,Math.floor(c.height*.80),Math.max(12,Math.round(W*scale)));
+      const max=Math.min(layer.style?.cap||100,Math.floor(c.height*.80),Math.max(12,Math.round(W*scale)));
       // Narrow replies can contain a single long inflected word. Use the
       // actual printable width as well as the page scale for the lower bound.
-      const available=c.width-5-2*layer.inset;
+      const available=c.width-5-2*layer.inset-(layer.style?.italic?Math.ceil(max*.18):0);
       const min=Math.max(5,Math.min(Math.ceil(W*.013),Math.floor(textHeight*H*.52),Math.floor(available/9)));
-      const layout=fitLines(ctx,text,available,Math.round(textHeight*H)-4,min,max,layer.darkTitle);
+      const layout=fitLines(ctx,text,available,Math.round(textHeight*H)-4,min,max,layer.darkTitle,layer.style);
       if(layout){
         const {lines,size,step:lineHeight}=layout;
         image.data.set(layer.rgba);
@@ -1407,12 +1544,14 @@ const FerryLettering=(()=>{
   function fitText(el,layer,width){
     const [x,y,w,h]=layer.textFrame||layer.frame,inset=layer.inset/width;
     const box=[x+inset,y,w-2*inset,h],color=layer.foreground;
-    Object.assign(el.style,position(box),{color,visibility:"hidden"});
+    Object.assign(el.style,position(box),{color,visibility:"hidden",fontWeight:layer.style?.weight||680,
+      fontStyle:layer.style?.italic?"italic":"normal"});
     el.hidden=false;
     const W=el.clientWidth,H=el.clientHeight;
     // A scroll measurement forces layout. Search the size range instead
     // of forcing a separate layout for every intervening pixel.
-    let fits=0,lo=5,hi=Math.min(layer.burst?80:32,Math.floor(H/1.12),Math.floor(W));
+    const cap=layer.style?Math.max(12,Math.round(layer.style.cap*W/(box[2]*width))):Infinity;
+    let fits=0,lo=5,hi=Math.min(layer.burst?80:32,cap,Math.floor(H/1.12),Math.floor(W));
     while(lo<=hi){
       const px=(lo+hi)>>1;
       el.style.fontSize=px+"px";
@@ -1422,6 +1561,27 @@ const FerryLettering=(()=>{
     if(fits)el.style.fontSize=fits+"px";
     el.hidden=!fits;el.style.visibility="";
     return !!fits;
+  }
+
+  // CSS can downsample the image and the transparent stroke mask on
+  // slightly different pixel grids. At phone widths this lets the source
+  // peek through the antialiased edge even when every ink pixel is covered.
+  // Composite the verified flat crop at native resolution first. Do not
+  // extend it into the larger text frame or change PDF artwork alpha.
+  function backing(ctx,img,layer,frame,publisher=false){
+    if(!layer?.flat||layer.reserve||layer.effect||layer.tint)return;
+    const W=img.naturalWidth,H=img.naturalHeight;
+    const left=Math.round(layer.box[0]*W),top=Math.round(layer.box[1]*H);
+    const x=left-Math.round(frame[0]*W),y=top-Math.round(frame[1]*H);
+    ctx.save();
+    ctx.globalCompositeOperation="destination-over";
+    if(publisher){
+      // Reusing the verified paper color compresses better than sending
+      // the source crop through the size-limited native bridge.
+      ctx.fillStyle=hexColor(layer.background);
+      ctx.fillRect(x,y,layer.w,layer.h);
+    }else ctx.drawImage(img,left,top,layer.w,layer.h,x,y,layer.w,layer.h);
+    ctx.restore();
   }
   function fit(el,regions){
     const region=regions[Number(el.dataset.line)],art=el.parentElement,img=art.querySelector("img");
@@ -1444,7 +1604,9 @@ const FerryLettering=(()=>{
         const canvas=region.seam?seamCanvas(img,region,maxSize):letteredCanvas(img,layer,text);
         if(!canvas)return;
         mask.width=canvas.width;mask.height=canvas.height;
-        mask.getContext("2d").drawImage(canvas,0,0);
+        const ctx=mask.getContext("2d");
+        ctx.drawImage(canvas,0,0);
+        backing(ctx,img,layer,layer?.frame);
         painted.set(mask,{text,src:img.src,layer,maxSize});
       }
       const box=position(layer?.frame||region.box);
@@ -1456,7 +1618,9 @@ const FerryLettering=(()=>{
       try{
         mask.width=layer.w;mask.height=layer.h;
         const ctx=mask.getContext("2d"),image=ctx.createImageData(layer.w,layer.h);
-        image.data.set(layer.rgba);ctx.putImageData(image,0,0);painted.set(mask,layer);
+        image.data.set(layer.rgba);ctx.putImageData(image,0,0);
+        backing(ctx,img,layer,layer.box);
+        painted.set(mask,layer);
       }catch{return;}
     }
     Object.assign(mask.style,position(layer.box));mask.hidden=false;

@@ -15,7 +15,7 @@ const FerryWelcome=(()=>{
     const harbor=()=>'<div class="tour-harbor"><img alt="" width="720" height="520" src="'+asset("ferry-hero.svg")+'"></div>';
     const picture=icon=>'<div class="tour-symbol" aria-hidden="true">'+ic(icon)+'</div>';
     const note=(en,ru)=>'<p class="tour-note">'+t(en,ru)+'</p>';
-    const preview=()=>'<div class="tour-preview"><article><strong></strong><p dir="auto"></p></article></div>';
+    const preview=()=>'<div class="tour-preview"><article dir="auto"><strong></strong><p dir="auto"></p></article></div>';
     const themes=()=>'<fieldset><legend>'+t("Appearance","Оформление")+'</legend><div class="tour-themes">'+
       [["system",t("System","Как на устройстве")],["paper",t("Light","Светлая")],["night",t("Dark","Тёмная")]].map(([value,label])=>
         '<label><input type="radio" name="tourTheme" data-setting="theme" value="'+value+'"'+(prefs.theme===value?' checked':'')+'><span>'+label+'</span></label>').join("")+'</div></fieldset>';
@@ -44,7 +44,7 @@ const FerryWelcome=(()=>{
         text:()=>t("If words are missing, open Page details & source language and set Artwork language. Use Review sections and Retry remaining to check unfinished passages.","Если часть текста пропущена, откройте «Сведения о странице и язык оригинала» и укажите «Язык на изображениях». Проверьте фрагменты и нажмите «Перевести оставшееся»."),
         extra:()=>note("Use clear original images. Detailed recognition can recover more lettering, but takes longer on the first scan.","Используйте чёткие оригиналы. Детальное распознавание может найти больше текста, но первый запуск займёт больше времени.")},
       {id:"compare",title:()=>t("Check and edit dialogue","Проверьте и исправьте перевод"),
-        art:()=>'<button type="button" class="tour-panel" data-tour="compare" aria-pressed="false"><span class="tour-art"><img alt="" src="'+asset("last-ferry.webp")+'"></span><span class="tour-line"><span dir="auto"></span><strong></strong></span></button>',
+        art:()=>'<button type="button" class="tour-panel" data-tour="compare" aria-pressed="false"><span class="tour-art"><img alt="" width="1200" height="668" src="'+asset("last-ferry.webp")+'"></span><span class="tour-line"><span dir="auto" aria-live="polite"></span><strong></strong></span></button>',
         text:()=>t("Tap the example to compare it with the original. In a chapter, tap a speech bubble to check or edit its translation. You can apply a correction to matching lines.","Нажмите на пример, чтобы сравнить его с оригиналом. В главе нажмите на реплику, чтобы проверить или исправить перевод. Исправление можно применить к совпадающим репликам.")},
       {id:"bookmarks",icon:"bookmark",title:()=>t("Keep your place","Сохраните место чтения"),
         text:()=>t("Tap the bookmark at the top of a chapter. Open Shelf → Bookmarks to return to it. Reading progress is saved automatically on this device.","Нажмите на закладку вверху главы. Чтобы вернуться к ней, откройте «Полка → Закладки». Место чтения сохраняется на устройстве автоматически.")},
@@ -66,20 +66,31 @@ const FerryWelcome=(()=>{
       article.querySelector("strong").textContent=sample["title_"+language];article.querySelector("p").textContent=sample.items.find(item=>item.type==="text")[language];
     }
     function previewPanel(){
-      const language=previewLanguage(),art=guide.querySelector(".tour-art"),image=art.querySelector("img");
+      // When reading Japanese, compare the original with the interface language.
+      const language=previewLanguage()===sample.lang?FerryUI.language:previewLanguage();
+      const art=guide.querySelector(".tour-art"),image=art.querySelector("img");
       const regions=sample.items.find(item=>item.type==="image").regions.map(region=>({...region,translated:region[language]}));
       function draw(){
-        if(!image.isConnected)return;
+        if(!image.isConnected||!image.naturalWidth)return;
+        // Composite at source resolution before scaling. Independent fractional
+        // CSS positions on a phone can expose ink underneath a transparent mask.
+        const page=document.createElement("canvas");
+        page.width=image.naturalWidth;page.height=image.naturalHeight;
+        const ctx=page.getContext("2d");if(!ctx)return;
+        ctx.drawImage(image,0,0);
         for(const region of regions){
-          const repair=FerryLettering.artwork(image,region,regions);if(!repair)continue;const [x,y,w,h]=repair.box;
-          Object.assign(repair.canvas.style,{left:x*100+"%",top:y*100+"%",width:w*100+"%",height:h*100+"%"});art.append(repair.canvas);
+          const repair=FerryLettering.artwork(image,region,regions);
+          if(!repair)return;
+          ctx.drawImage(repair.canvas,Math.round(repair.box[0]*page.width),Math.round(repair.box[1]*page.height));
         }
+        art.append(page);
       }
       if(image.complete&&image.naturalWidth)draw();else image.addEventListener("load",draw,{once:true});
       const toggle=guide.querySelector("[data-tour=compare]");
       function display(original){
         toggle.setAttribute("aria-pressed",String(original));const line=guide.querySelector(".tour-line span");line.lang=original?sample.lang:language;
-        line.textContent=original?regions[0].text:regions[0].translated;guide.querySelector(".tour-line strong").textContent=original?t("See translation","Перевод"):t("See original","Оригинал");
+        line.textContent=regions.map(r=>original?r.text:r.translated).join("\n");
+        guide.querySelector(".tour-line strong").textContent=original?t("See translation","Перевод"):t("See original","Оригинал");
       }
       display(false);toggle.addEventListener("click",()=>display(toggle.getAttribute("aria-pressed")!=="true"));
     }

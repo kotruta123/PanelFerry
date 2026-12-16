@@ -81,7 +81,9 @@ const FerryPaddle=(()=>{
             if(data.error)reject(Error(data.error));else resolve(data.rows);
           };
           worker.onerror=event=>{clearTimeout(timer);reject(Error(event.message));};
-          try{worker.postMessage({image,detail,artwork:targeted?[]:retained.get(index)},[image]);}catch(error){image.close();reject(error);}
+          const target=targeted&&focus[index];
+          const area=target&&[target[0]*width-left,target[1]*height-tile.top,target[2]*width,target[3]*height];
+          try{worker.postMessage({image,detail,area,artwork:targeted?[]:retained.get(index)},[image]);}catch(error){image.close();reject(error);}
           });
           if(closed)return;
           if(!targeted)retained.set(index,rows.filter(r=>r.isolated||["illustrated","glow","rose"].includes(r.effect)));

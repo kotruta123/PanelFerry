@@ -7,6 +7,10 @@ const FerryUI=(()=>{
   if(accountLocale)locale=accountLocale[1];
   const ru={
     "Reader tools":"Инструменты читателя",
+    "Remember this translation for exact matches in future chapters on this device":"Запомнить перевод на этом устройстве для точно таких же реплик в следующих главах",
+    "Dialogue saved. Translation remembered on this device.":"Реплика сохранена. Перевод запомнен на этом устройстве.",
+    "Dialogue saved. Remove a saved phrase to remember another.":"Реплика сохранена. Чтобы запомнить новую фразу, удалите одну из сохранённых.",
+    "Dialogue saved. Could not remember this translation on this device.":"Реплика сохранена. Не удалось запомнить перевод на этом устройстве.",
     "Text on this page":"Текст на этой странице",
     "Cloud chapter":"Глава из облака",
     "Cloud chapters":"Главы в облаке",

@@ -95,12 +95,13 @@ console.log("Tiny text, vertical CJK, textured captions and inverse coordinate m
 
 // A focused Korean retry must only replace the requested line, even when
 // the padding around the crop also contains a neighboring bubble.
-const calls=[];
+const calls=[],areas=[];
 Object.assign(env,{self:env,setTimeout,clearTimeout,OffscreenCanvas:class {},
   createImageBitmap:async(img,x=0,y=0,width=img.naturalWidth,height=img.naturalHeight)=>({x,y,width,height,close(){}}),
   Worker:class {
-    postMessage({image}){
+    postMessage({image,area}){
       calls.push(image.width*image.height);
+      areas.push(area&&[area[0]+image.x,area[1]+image.y,area[2],area[3]]);
       const {x,y,width,height}=image;
       const rows=[{text:"안녕",box:[(480-x)/width,(640-y)/height,120/width,48/height]},
         {text:"이웃",box:[.04,.04,.05,.05]}];
@@ -120,8 +121,48 @@ try{
   assert.ok(calls[0]<1200*1600*.32);
   assert.equal((await scanner.read(page,true,[[0,0,1,1]])).length,2);
   assert.equal(calls[1],1200*1600,"A broad retry must fall back to the full page.");
+  assert.deepEqual(areas,[[480,640,120,48],undefined]);
 }finally{scanner.close();}
 console.log("Korean retries restrict the re-read to uncertain lines and retain original coordinates.");
+
+// Exercise the real two-axis detector packing with an identity probability
+// map. Every dot, even an isolated one, must map to the original pixel.
+const dims=[];
+const worker=vm.createContext({URL,importScripts(){},self:{location:{href:"https://fixture.invalid/paddle-worker.js"}},
+  ort:{env:{wasm:{}},Tensor:class {constructor(_,data,shape){this.data=data;this.dims=shape;}}}});
+vm.runInContext(readFileSync(new URL("../reader/paddle-worker.js",import.meta.url),"utf8"),worker);
+const detector={inputNames:["pixels"],outputNames:["map"],async run({pixels}){
+  const [,,h,w]=pixels.dims;
+  dims.push([w,h]);
+  return {map:{dims:[1,1,h,w],data:Float32Array.from(pixels.data.subarray(0,w*h),v=>Number(v<0))}};
+}};
+const width=896,height=544;
+for(const dots of [[[432,34],[451,406]],[[1,12],[888,520]],[[689,92],[724,101],[727,439]]]){
+  const data=new Uint8ClampedArray(width*height*4).fill(255);
+  const ink=dots.map(([x,y])=>y*width+x);
+  for(const p of ink)data.fill(0,p*4,p*4+3);
+  const map=await worker.detectText(detector,data,width,height,false);
+  assert.deepEqual([...map.dims],[1,1,height,width]);
+  for(const p of ink)assert.equal(map.data[p],1);
+  assert.equal(map.data.reduce((sum,v)=>sum+v,0),dots.length,"Removed paper never duplicates ink.");
+}
+assert.ok(dims[0][0]<width*.4&&dims[0][1]<height*.5);
+assert.equal(dims[1][0],width,"Two isolated edge marks protect the entire span.");
+console.log("Compact Korean detector preserves every marked location, including page edges.");
+
+// Exercise the tie-break independently from platform font rendering.
+worker.FerryEffects={isSound:t=>t==="톡"||t==="탁"};
+const pair=(left,right,score=1)=>{
+  worker.FerryTilt={compactPrint(_pixels,_width,[x],_lang,hint){
+    const text=x===0?left:right;
+    if(text===hint||text==="탁")return {text,confidence:score};
+  }};
+  return worker.repeatedImpact(null,40,[0,0,40,22],{text:"특톡"})?.text;
+};
+assert.equal(pair("톡","톡"),"톡톡");
+assert.equal(pair("톡","톡",.98),undefined,"A close but ambiguous glyph cannot replace its neighbor.");
+assert.equal(pair("탁","톡"),undefined,"Distinct syllable shapes remain distinct.");
+assert.equal(pair("특","톡"),undefined,"Do not override two different, independently supported readings.");
 
 if(chrome){
   const server=await fixtureServer();
@@ -322,7 +363,8 @@ if(chrome){
         const results=[];
         for(const [lang,font,words] of [["ja","Yu Gothic",["ドン","ドキ"]],["zh","SimSun",["砰","哗啦"]],
           ["ko","Malgun Gothic",["응","쾅"]],["es","Arial",["¡PUM!","¡UGH!"]]]){
-          if(!document.fonts.check('bold 32px "'+font+'"'))continue;
+          const face=new FontFace("fixture",'local("'+font+' Bold"),local("'+font+'")');
+          if(!await face.load().then(()=>true,()=>false))continue;
           const c=document.createElement("canvas");c.width=900;c.height=560;
           const ctx=c.getContext("2d");ctx.fillStyle="white";ctx.fillRect(0,0,c.width,c.height);
           ctx.textAlign="center";

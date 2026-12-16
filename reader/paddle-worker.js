@@ -36,14 +36,46 @@ async function detectText(detector,pixels,width,height,fullPage){
     kept.push(y);
   }
   if(!kept.length)return;
-  const map=await run(detector,tensor(pixels,width,kept.length*stride,true));
-  if(kept.length===blank.length)return map;
+  // Tall scroll chapters also have wide blank margins, especially around
+  // isolated replies. Trim only complete white columns outside all content.
+  // Preserve 96px of context on either side and the model's 32px alignment.
+  const rows=kept.length*stride;
+  let left=0,right=width;
+  if(width>=512){
+    let lo=width,hi=0;
+    for(let y=0;y<rows;y++){
+      const start=y*width*4;
+      for(let x=0;x<lo;x++){
+        const i=start+x*4;
+        if(pixels[i]<228||pixels[i+1]<228||pixels[i+2]<228){lo=x;break;}
+      }
+      for(let x=width-1;x>=hi;x--){
+        const i=start+x*4;
+        if(pixels[i]<228||pixels[i+1]<228||pixels[i+2]<228){hi=x+1;break;}
+      }
+      if(lo<=stride*3&&hi>=width-stride*3)break;
+    }
+    const l=Math.max(0,Math.floor(lo/stride)-3)*stride,r=Math.min(width,(Math.ceil(hi/stride)+3)*stride);
+    if(r>l&&r-l<width*.8){
+      left=l;right=r;
+      for(let y=0;y<rows;y++){
+        pixels.copyWithin(4*y*(right-left),4*(y*width+left),4*(y*width+right));
+      }
+    }
+  }
+  const span=right-left;
+  const map=await run(detector,tensor(pixels,span,rows,true));
+  if(kept.length===blank.length&&span===width)return map;
   // Restore coordinates before finding connected components. Both the line
   // recognizer and the lettering masks use the full, unmodified artwork.
   const restored=new Float32Array(width*height);
-  const step=width*stride;
+  const step=span*stride;
   for(const [i,y] of kept.entries()){
-    restored.set(map.data.subarray(i*step,(i+1)*step),y*step);
+    if(span===width)restored.set(map.data.subarray(i*step,(i+1)*step),y*step);
+    else for(let j=0;j<stride;j++){
+      const start=i*step+j*span;
+      restored.set(map.data.subarray(start,start+span),(y*stride+j)*width+left);
+    }
   }
   return {trimmed:true,data:restored,dims:[1,1,height,width]};
 }
@@ -407,7 +439,36 @@ function glowingLine(data,width,[x,y,w,h]){
   }
   return dark>w*h*.1&&white>w*h*.012&&edge>white*.16;
 }
-async function recognize(image,detail,allowGlow,artwork,fullPage=false){
+// A two-beat impact can come back with two different vowels (쿵콩).
+// Require the two actual syllable silhouettes to match the same sound
+// independently. A normal two-syllable word must not be completed by guess.
+function repeatedImpact(data,width,box,reading){
+  const [x,y,w,h]=box;
+  if(h<10||h>40||w<h*1.25||w>h*2.6||!/^[가-힣]{2}$/u.test(reading.text))return;
+  const [a,b]=reading.text;
+  if(a===b&&FerryEffects.isSound(a))return;
+  if(a!==b&&Math.floor((a.charCodeAt(0)-0xac00)/588)!==Math.floor((b.charCodeAt(0)-0xac00)/588))return;
+  const split=Math.round(x+w/2);
+  const left=[x,y,split-x,h],right=[split,y,x+w-split,h];
+  let first=FerryTilt.compactPrint(data,width,left,"ko",a);
+  let second=FerryTilt.compactPrint(data,width,right,"ko",b);
+  // When OCR disagrees but one shape is nearly exact, let that syllable
+  // break a visual tie on its neighbor. Never overwrite a distinct shape,
+  // and require both silhouettes to independently score at least 99%.
+  if(a!==b&&(!first||!second)){
+    const peer=first||second;
+    if(!peer||peer.confidence<.99||!reading.text.includes(peer.text)||!FerryEffects.isSound(peer.text))return;
+    const match=FerryTilt.compactPrint(data,width,first?right:left,"ko",peer.text);
+    if(!match||match.text!==peer.text||match.confidence<.99)return;
+    if(first)second=match;else first=match;
+  }
+  if(!first||first.confidence<.96||!FerryEffects.isSound(first.text))return;
+  if(second?.text!==first.text||second.confidence<.96)return;
+  const score=Math.min(first.confidence,second.confidence);
+  if(!reading.text.includes(first.text)&&score<.99)return;
+  return {text:first.text.repeat(2),confidence:score};
+}
+async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
     const {width,height}=image;
     const scale=Math.min(1.6,(detail?1728:1472)/Math.max(width,height));
     const size=n=>Math.max(32,Math.round(n*scale/32)*32);
@@ -423,7 +484,12 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
     ctx.drawImage(image,0,0);
     const pixels=ctx.getImageData(0,0,width,height).data;
     const groups=[];
-    const lines=completeGroups(detected,pixels,width,height,groups);
+    // Keep contextual pixels for detection, but do not run the neural
+    // reader on other balloons in the margin of a targeted retry. The
+    // caller retains the full-page readings of everything outside 'area'.
+    const near=([x,y,w,h])=>!area||x+w>=area[0]-h*.5&&x<=area[0]+area[2]+h*.5&&
+      y+h>=area[1]-h*.25&&y<=area[1]+area[3]+h*.25;
+    const lines=completeGroups(detected,pixels,width,height,groups).filter(near);
     const glowing=allowGlow?lines.filter(line=>glowingLine(pixels,width,line)):[];
     canvas.height=48;
     async function readLine(x,y,w,h,stretch=1,angle=0,source=image){
@@ -585,6 +651,7 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
           }
         }
       }
+      reading=repeatedImpact(pixels,width,line,reading)||reading;
       reading.text=restorePauses(restoreSpacing(reading.text,print),print);
       let onPaper=false;
       if(h>=width*.075&&h<=width*.42&&/[!?？！.。…]/u.test(reading.text)){
@@ -619,10 +686,11 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
     if(map?.trimmed&&allowGlow&&rows.some(r=>/[가-힣]/u.test(r.text))){
       const usable=rows.some(r=>r.confidence>=.85&&/[가-힣]/u.test(r.text)||
         r.confidence>=.6&&/[가-힣].*[가-힣]/u.test(r.text));
-      if(!usable)return recognize(image,detail,true,artwork,true);
+      if(!usable)return recognize(image,detail,true,artwork,true,area);
     }
     if(allowGlow){
       for(const [x,y,w,h] of displayBands(pixels,width,height)){
+        if(!near([x,y,w,h]))continue;
         const inside=({box:[l,t,a,b]})=>(l+a/2)*width>=x&&(l+a/2)*width<=x+w&&
           (t+b/2)*height>=y&&(t+b/2)*height<=y+h;
         const existing=rows.filter(inside);
@@ -638,7 +706,7 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
         rows.push({...one,onPaper:true,display:true,box:[x/width,y/height,w/width,h/height]});
       }
       // The standard pass remains usable on devices with limited canvas memory.
-      rows.push(...await FerryTilt.detect(pixels,width,height,lines,readLine).catch(()=>[]));
+      if(!area)rows.push(...await FerryTilt.detect(pixels,width,height,lines,readLine).catch(()=>[]));
       if(artwork)rows.push(...artwork);
       else{
         rows.push(...await FerryEffects.detect(pixels,width,height,readLine,rows).catch(()=>[]));
@@ -655,7 +723,7 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
     }
     cleanCtx.putImageData(binary,0,0);
     // Keep the first pass usable if the extra detector pass runs out of memory.
-    const extra=await recognize(clean,detail,false).catch(()=>[]);
+    const extra=await recognize(clean,detail,false,undefined,false,area).catch(()=>[]);
     for(const row of extra){
       if(row.confidence<.8||!/[가-힣]{2}/u.test(row.text))continue;
       const [x,y,w,h]=row.box;
@@ -669,9 +737,9 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false){
     }
     return rows.sort((a,b)=>a.box[1]-b.box[1]);
 }
-self.onmessage=async({data:{image,detail,artwork}})=>{
+self.onmessage=async({data:{image,detail,artwork,area}})=>{
   try{
-    const rows=await recognize(image,detail,true,artwork);
+    const rows=await recognize(image,detail,true,artwork,false,area);
     self.postMessage({rows});
   }catch(error){self.postMessage({error:error.message});}
   finally{image.close();}

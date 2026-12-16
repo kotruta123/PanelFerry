@@ -1,6 +1,7 @@
 // Opt in to checking live Pepper & Carrot pages (David Revoy and translators).
 // Use the reader's local OCR only. No artwork or transcript is saved as a fixture.
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {openChromium,chrome} from "./chromium.mjs";
 import {fixtureServer} from "./fixture-server.mjs";
 
@@ -27,17 +28,28 @@ function reference(url,page,rows){
   const found=rows.map(normalize).join("");
   return phrases.length?phrases.filter(line=>found.includes(line)).length+"/"+phrases.length:"no transcript";
 }
-const scan=async({url,language,src,bytes,body})=>{
+const scan=async({url,language,src,bytes,body,profile})=>{
   const file=new Blob([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],{type:"image/jpeg"});
   const imported=FerryWeb.snapshot({url,mime:"text/html",body});
   const image=imported.items.find(it=>it.src===src);
   if(!image)throw Error("Chapter did not include test image.");
   const snapshot={url,title:"Open comics test",lang:language,items:[image]};
   FerryData.read=async()=>[];FerryData.write=async()=>{};
+  const measure={},saved={};
+  if(profile)for(const method of ["cjkSpots","latinSpots"]){
+    const original=saved[method]=FerryPanels[method];
+    FerryPanels[method]=(...args)=>{
+      const start=performance.now();
+      const spots=original(...args);
+      measure[method]=(measure[method]||0)+Math.round(performance.now()-start);
+      return spots;
+    };
+  }
   const start=performance.now();
   const doc=await FerryLanguage.analyze(snapshot,()=>{},()=>true,{}, {scope:"auto"},{localBlob:()=>file});
+  Object.assign(FerryPanels,saved);
   const item=doc.items[0];
-  return {ms:Math.round(performance.now()-start),hint:item.hint,status:item.ocr,rows:item.regions.map(r=>r.text),
+  return {ms:Math.round(performance.now()-start),hint:item.hint,status:item.ocr,rows:item.regions.map(r=>r.text),profile:measure,
     unplaced:item.regions.filter(r=>r.unplaced).length,sounds:item.regions.filter(r=>r.effect==="sound").length};
 };
 const fixture=await fixtureServer();
@@ -54,13 +66,15 @@ try{
     const image=await fetch(src,{signal:AbortSignal.timeout(20000),redirect:"error"});
     assert.ok(image.ok&&image.headers.get("content-type")?.startsWith("image/jpeg"),src);
     const bytes=Buffer.from(await image.arrayBuffer()).toString("base64");
-    const payload=JSON.stringify({url,language,src,bytes,body:await publisher(url)});
+    const profile=process.env.PANELFERRY_PROFILE_OCR==="1";
+    const payload=JSON.stringify({url,language,src,bytes,body:await publisher(url),profile});
     await browser.evaluate("window.out=null;void ("+scan+")("+payload+").then(v=>window.out=v).catch(e=>window.out={error:String(e)});");
     const result=await browser.until("window.out",120000);
     assert.ifError(result.error);
     assert.equal(result.hint,({cn:"zh",kr:"ko"})[language]||language);
     const phrases=["en","es"].includes(language)?await reference(url,page,result.rows):"not scored";
     console.log(key,result.hint,result.status,result.ms+"ms",result.rows.length+" lines",result.unplaced+" transcript-only",phrases+" normalized phrases");
+    if(profile)console.log(key,createHash("sha256").update(JSON.stringify(result.rows)).digest("hex").slice(0,12),JSON.stringify(result.profile));
     if(key==="es22"){assert.equal(phrases,"17/17");assert.equal(result.sounds,1);}
     if(n==="3"&&page==="2")assert.ok(result.rows.length,"Dialogue missing from "+key);
   }

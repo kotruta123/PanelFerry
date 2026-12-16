@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=52;
+  const recognitionVersion=53;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -118,6 +118,54 @@
       }
     }
     return false;
+  }
+  // At thumbnail sizes a terminal exclamation mark can be read as l or I.
+  // Require a narrow vertical stroke with a lighter neck and a separate
+  // dark dot underneath. Never turn an ordinary word ending in l into a cry.
+  function tinyPunctuation(pixels,width,spot,text,confidence,language){
+    if(!spot?.clearMargin||spot.inverted||spot.rows!==1||confidence<.82)return text;
+    const label=text.trim(),stem=label.slice(0,-1);
+    const [[x,y,w,h]]=spot.lines;
+    if(h<6||h>15)return text;
+    // Spanish sí and si have different meanings. Only restore an accent
+    // if the detached mark above the i visibly slopes up to the right.
+    if(language==="es"&&/^si$/iu.test(label)&&w<h*1.5){
+      const points=[];
+      for(let j=Math.max(0,y-Math.ceil(h*.25));j<y+h*.45;j++){
+        let weight=0,sum=0;
+        for(let k=x+w-Math.ceil(h*.25);k<Math.min(width,x+w+Math.ceil(h*.22));k++){
+          const ink=Math.max(0,186-pixels[(j*width+k)*4+1]);
+          weight+=ink;sum+=k*ink;
+        }
+        if(weight>60)points.push(sum/weight);
+        else if(points.length){
+          if(points.length>=2&&points[0]-points.at(-1)>.55)return label[0]+(label[1]==="i"?"í":"Í");
+          break;
+        }
+      }
+    }
+    if(!/^¡?\p{Script=Latin}{2,8}[Il]$/u.test(label)||
+       !(/^¡/u.test(stem)||typeof FerryEffects!=="undefined"&&FerryEffects.isSound?.(stem)||
+         !FerryDialogue.sensible(label,confidence,true)&&FerryDialogue.sensible(stem+"!",confidence,true)))return text;
+    const [l,t,a,b]=spot.rect;
+    let best=[];
+    for(let col=l+a-1;col>=x+w-h*.45;col--){
+      const ink=[];
+      for(let row=t;row<t+b;row++)ink.push(255-pixels[(row*width+col)*4+1]);
+      const top=ink.findIndex(n=>n>135);
+      if(top<0)continue;
+      let end=ink.length-1;
+      while(end>top&&ink[end]<=135)end--;
+      if(end-top+1<h*.66||end-top+1>h*1.16)return text;
+      best=ink.slice(top,end+1);
+      break;
+    }
+    if(best.length>=6){
+      const body=best.slice(0,Math.floor(best.length*.53));
+      const neck=Math.min(...best.slice(Math.floor(best.length*.53),-1));
+      if(Math.max(...body)-Math.min(...body)<24&&Math.min(...body,best.at(-1))-neck>=20)return stem+"!";
+    }
+    return text;
   }
   function detect(text, hint) {
     const t=String(text || ""), h=base(hint);
@@ -567,7 +615,31 @@
           }else nativeError=true;
         }
         if(!incoming){
-          const packed=prospects.length&&!flat?FerryPanels.sheet(pixels,W,H,prospects,true,prospects.some(s=>s.tintedSpeech)):null;
+          // Give genuinely tiny replies the same readable size as nearby
+          // dialogue on the first pass, before a larger line can set the
+          // segmenter's scale. Do not inflate decorations or long captions.
+          const small=(latin||script==="ja")&&prospects.filter(s=>s.clearMargin&&s.rows===1&&
+            s.lines[0][3]<=16&&s.lines[0][2]<=140&&!s.glowing&&!s.reflow).length>=Math.max(2,prospects.length*.65);
+          const crops=small?prospects.map(s=>{
+            if(!s.clearMargin||s.rows!==1||s.reflow||s.glowing)return s;
+            const [[x,y,w,h]]=s.lines;
+            if(h>16||w>140)return s;
+            // A detached accent in a two-letter reply can become a dot
+            // during enlargement. Keep its original native resolution.
+            if(language==="es"&&w<h*1.4)return {...s,clearMargin:false};
+            if(!s.soft)return s;
+            // Closely spaced glyphs can spoil one another's paper rings.
+            // Restore them only on a solid white background.
+            const [a,b,c,d]=s.rect;
+            let paper=0,total=0;
+            for(let j=b;j<b+d;j++)for(let k=a;k<a+c;k++){
+              if(j>=y&&j<y+h&&k>=x&&k<x+w)continue;
+              if(pixels[(j*W+k)*4+1]>=230)paper++;
+              total++;
+            }
+            return total&&paper>=total*.9?{...s,soft:false}:s;
+          }):prospects;
+          const packed=crops.length&&!flat?FerryPanels.sheet(pixels,W,H,crops,true,small||crops.some(s=>s.tintedSpeech)):null;
           ws=packed?.mapping?packed:null;
           raster=ws||FerryRaster.pack(pixels,W,H);
           if(!raster){canvas.width=canvas.height=1;if(y+h>=height)break;continue;}
@@ -596,15 +668,20 @@
               const location=FerryPanels.locate(row.box,mapping);
               if(location)rowsBySpot[location.group].push(row);
             }
+            const wrongOpening=text=>language==="es"&&/^j[A-Z]{2,6}!$/u.test(text.trim());
             const retry=prospects.map((spot,i)=>({spot,i,rows:rowsBySpot[i]}))
               .filter(({spot,rows})=>{
                 if(!clearSpot(spot)||spot.rows!==1||spot.soft)return false;
                 const [,,w,h]=spot.lines[0];
                 if(!spot.glowing&&(h<7||h>40||w<h*.55||w>(h>16?4:8)*h))return false;
-                return !rows.some(row=>row.confidence>=(spot.glowing||language==="es"?.86:.80)&&
+                return !rows.some(row=>!wrongOpening(row.text)&&row.confidence>=(spot.glowing||language==="es"?.86:.80)&&
                   FerryDialogue.sensible(row.text,row.confidence,true));
               }).sort((a,b)=>Number(!!b.spot.glowing)-Number(!!a.spot.glowing)||b.spot.letters-a.spot.letters);
-            for(const {spot,i,rows} of retry.slice(0,3)){
+            let rereads=0;
+            // A page may contain several isolated impacts after the first
+            // few dialogue lines. Check their cheap silhouette matches even
+            // after reaching the cap on additional neural OCR requests.
+            for(const {spot,i,rows} of retry.slice(0,cjk?8:3)){
               let retrySpot=spot;
               if(!spot.inverted&&!spot.reflow){
                 // Detached accents, inverted punctuation and the left-hand
@@ -615,24 +692,26 @@
                 const rect=[x,y,Math.min(W,l+w+gap)-x,Math.min(H,t+h+Math.round(h*.46))-y];
                 retrySpot={...spot,rect,comic:false,cleanEdges:true};
               }
-              const crop=FerryPanels.sheet(pixels,W,H,[retrySpot],true,true);
-              if(!crop.mapping)continue;
               if(cjk&&!spot.inverted&&!spot.reflow&&typeof FerryTilt!=="undefined"){
                 const hit=FerryTilt.compactPrint?.(pixels,W,retrySpot.rect,language);
                 if(hit?.confidence>=.85&&!rows.some(r=>r.confidence>=.8&&FerryDialogue.sensible(r.text,r.confidence,true))){
-                  const [l,t,w,h]=hit.box,[x,y]=retrySpot.rect;
-                  const {sx,sy,zoom}=crop.mapping[0],left=sx+(l-x)*zoom,top=sy+(t-y)*zoom;
+                  const [l,t,w,h]=hit.box;
                   raws=raws.filter(r=>!rows.includes(r));
-                  raws.push({text:hit.text,confidence:hit.confidence,box:[left,top,left+w*zoom,top+h*zoom],spot:i,cropMapping:crop.mapping});
+                  raws.push({text:hit.text,confidence:hit.confidence,box:[l,t,l+w,t+h],spot:i,originalPixels:true});
                   continue;
                 }
               }
+              if(rereads>=3)continue;
+              const crop=FerryPanels.sheet(pixels,W,H,[retrySpot],true,true);
+              if(!crop.mapping)continue;
+              rereads++;
               const single=await timed(candidate.recognize(crop.bytes,{tessedit_pageseg_mode:"7"},{text:true,blocks:true}),
                 12000,"Line recognition timed out.").catch(()=>null);
               check();
               const [row,extra]=readLines(single);
               if(!row||extra||row.confidence<.8||!FerryDialogue.sensible(row.text,row.confidence,true)||
-                rows.some(r=>r.confidence>=row.confidence&&FerryDialogue.sensible(r.text,r.confidence,true)))continue;
+                rows.some(r=>r.confidence>=row.confidence&&FerryDialogue.sensible(r.text,r.confidence,true)&&
+                  !(wrongOpening(r.text)&&row.text.trim()==="¡"+r.text.trim().slice(1))))continue;
               if(cjk&&!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(row.text))continue;
               raws=raws.filter(r=>!rows.includes(r));
               raws.push({...row,spot:i,cropMapping:crop.mapping});
@@ -786,6 +865,7 @@
           const fromSheet=incoming==="wasm"?!!mapping&&!raw.sourceRaster:!!raw.sheet;
           function locate(bounds){
             const [l,t,r,b]=bounds;
+            if(raw.originalPixels)return {box:bounds,group:raw.spot};
             if(fromSheet&&incoming==="wasm"){
               const mapped=FerryPanels.locate(bounds,raw.cropMapping||mapping);
               return mapped&&raw.cropMapping?{...mapped,group:raw.spot}:mapped;
@@ -852,7 +932,8 @@
             if(incoming==="native"&&spot&&FerryHangul.trailingInk(pixels,W,reading.box,spot))uncertain=true;
           }
           check();
-          const actualText=reading.text,originalBox=reading.box;
+          const actualText=latin&&fromSheet?tinyPunctuation(pixels,W,spot,reading.text,reading.confidence,language):reading.text;
+          const originalBox=reading.box;
           const [a,b,c,d]=script==="ko"&&/[~～:!?…]\s*$/u.test(actualText)?
             FerryHangul.includePunctuation(pixels,W,H,originalBox,!!spot?.inverted):originalBox;
           const ellipsis=fromSheet&&spot?.ellipsisLeft!==undefined;

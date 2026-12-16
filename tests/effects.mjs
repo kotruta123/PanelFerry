@@ -26,6 +26,31 @@ for(const name of ["model-data","effects","dialogue","horde","device"]){
 const {FerryEffects:effects,FerryHorde:horde,FerryDialogue:dialogue}=vm.runInContext(
   "({FerryEffects,FerryHorde,FerryDialogue})",context);
 const sound=(source,target)=>horde.soundEffect(source,target,true);
+const targetTags=vm.runInContext("Object.keys(FerryTargets)",context);
+const families=("PUM バン BOOM WHAM CRASH CLANG ゴン THUD 嘭 啪 툭 コンコン カチッ SPLASH WHOOSH SWISH ドキ ドキドキ "+
+  "THROB RUSTLE DRIP ザー RUMBLE BZZZ CREAK DINGDONG BEEP CLENCH TWITCH FLINCH UGH SIGH GASP GULP GLUG BLUB "+
+  "PLOP SPLOP BLERGH MMM SNIFF チュッ STEP SHIVER ACHOO COUGH HICCUP GRRR MEOW WOOF CHIRP CRUNCH CRACK SLAM "+
+  "BOING キラッ チリン ZZZ パチパチ").split(" ");
+assert.equal(targetTags.length,20);
+assert.equal(families.length,59);
+for(const lang of targetTags){
+  const script=({ja:/[\p{Script=Katakana}\p{Script=Hiragana}]/u,ko:/\p{Script=Hangul}/u,zh:/\p{Script=Han}/u,
+    ar:/\p{Script=Arabic}/u,hi:/\p{Script=Devanagari}/u,th:/\p{Script=Thai}/u,ru:/\p{Script=Cyrillic}/u,
+    uk:/\p{Script=Cyrillic}/u})[lang.split("-")[0]]||/\p{Script=Latin}/u;
+  for(const word of families)assert.match(sound(word,lang),script,word+" → "+lang);
+}
+for(const [word,target,expected] of [
+  ["SFX: click","de","Klick"],["[SFX: CLENCH]","fr","Serre"],["**Tap**","pl","Puk"],
+  ["MEOW","vi","Meo"],["ワンワン","es","Guau-guau"],["멍멍","en","Woof woof"],["汪汪","ru","Гав-гав"],
+  ["咳咳","ko","콜록콜록"],["¡ACHÍS!","ja","ハクション！"],["ニャーー","zh-Hant","喵"],
+  ["¡PUM!","hi","धड़ाम!"],["SPLASH","th","ตูม!"],["ドキドキ","ar","دق دق"],
+  ["Platsch!","es","¡CHOF!"],["म्याऊँ","ko","야옹"],["مياو","en","Meow"],
+  ["Tchibum!","ru","Плеск!"],["كح","en","Cough"],["SFX: Vút","ja","ヒュッ"],
+  ["反応","ru",undefined],["*tap the door*","uk",undefined],["SFX: A","pl",undefined]
+])assert.equal(sound(word,target),expected,word+" → "+target);
+for(const word of ["GUAU","COF","CRACK","SNAP","SPARKLE","멍","ワン","咳","TAP","HIC","MIA","Serre","Grito","Clic"])
+  assert.equal(effects.isSound(word),false,"Unmarked ambiguous word: "+word);
+console.log(families.length*targetTags.length+" effect/target pairs have the expected script, including repeated beats and explicit sound labels.");
 
 // Use the reader's actual target tags, including both written Chinese forms.
 const splash={en:"Splash!",ru:"Плеск!",es:"¡CHOF!",ja:"バシャッ",ko:"첨벙",
@@ -42,7 +67,7 @@ for(const [source,target,expected] of [
   ["TOC TOC","ru","Тук-тук"],["TAP-TAP-TAP-TAP","en","Tap tap tap tap"],
   ["¡PUM! ¡PUM!","ja","ドンドン！"],["砰！砰！砰！","es","¡PUM-PUM-PUM!"],
   ["WHOOOOSH","zh","嗖"],["쾅","en","BAM!"],["TWITCH","zh-Hant","抽動"],
-  ["꿀꺽","ja","ゴクッ"],["SPLASH","it",undefined],["¡PUM!","es","¡PUM!"],
+  ["꿀꺽","ja","ゴクッ"],["SPLASH","it","Splash!"],["SPLASH","und",undefined],["¡PUM!","es","¡PUM!"],
   ["안","en",undefined],["THROB in my arm","ru",undefined],["CLENCH?","ru",undefined]
 ])assert.equal(sound(source,target),expected,source+" → "+target);
 
@@ -94,6 +119,24 @@ for(const engine of ["portable","device","horde","ai"]){
     ["Тук","Ух…!","Сжать","Дёрг","Эх","Вздрог","БАХ!","Тук-тук","Плеск!",...tiny.map(row=>row[3]),"Manual"]);
   assert.ok(result.slice(0,-1).every(row=>row.translationProvider==="Translation memory"&&!row.translationIssue));
 }
+let sessionChecks=0,cacheReads=0;
+context.FerryAccount.aiSession=async()=>{sessionChecks++;return new AbortController().signal;};
+context.FerryData.read=async()=>{cacheReads++;return [];};
+const allEffects={lang:"en",items:[{type:"image",regions:families.map(text=>({text,lang:"en",effect:"illustrated"}))}]};
+let rendered=0;
+for(const options of [{engine:"portable"},{engine:"device"},{engine:"device",contextAI:true},{engine:"horde"},{engine:"ai"}]){
+  for(const lang of targetTags){
+    const doc=await context.FerryDevice.translate(allEffects,lang,"",()=>{},()=>assert.fail("Unexpected download"),
+      ()=>true,options);
+    const output=doc.items[0].regions;
+    assert.ok(output.every(row=>row.translationProvider==="Translation memory"&&!row.translationIssue));
+    assert.deepEqual(Array.from(output,row=>row.translated),families.map(text=>sound(text,lang)));
+    rendered+=output.length;
+  }
+}
+assert.equal(sessionChecks,0);
+assert.equal(cacheReads,0);
+console.log(rendered+" illustrated effects across five translation modes: no session refresh, cache read or model call.");
 
 // Small, isolated black strokes with a white outline on grey artwork. A
 // matching full-page detection and two silhouette votes are all required.

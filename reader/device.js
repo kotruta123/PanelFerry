@@ -133,14 +133,17 @@
       if(finalQuestion.test(job.text)&&!finalQuestion.test(value)){
         const intent=FerryDialogue.directQuestion(job.text,job.from);
         if(intent&&intent===FerryDialogue.directQuestion(value,target)){
-          const end=(job.text.match(/[?？!！]+$/u)?.[0]||"?").normalize("NFKC");
-          value=value.replace(/[.!。！]*$/u,"")+(/^(?:ja|zh)/u.test(target)?end.replace(/\?/gu,"？").replace(/!/gu,"！"):end);
+          const end=(job.text.match(/[?؟？!！]+$/u)?.[0]||"?").normalize("NFKC").replace(/؟/gu,"?");
+          value=value.replace(/[.!。！]*$/u,"")+(/^(?:ja|zh)/u.test(target)?end.replace(/\?/gu,"？").replace(/!/gu,"！"):
+            target==="ar"?end.replace(/\?/gu,"؟"):target==="fr"?"\u202f"+end:end);
         }
       }
       // Some engines return the source's full-width punctuation in Latin
       // dialogue. Restore Spanish opening marks only for a single sentence.
-      if(["en","es","ru"].includes(target)){
+      if(!/^(?:ja|zh)/u.test(target)){
         value=value.replace(/！/gu,"!").replace(/？/gu,"?").replace(/。/gu,".");
+        if(target==="ar")value=value.replace(/\?(?=[?!…]*$)/gu,"؟");
+        else value=value.replace(/؟/gu,"?");
         if(target==="ru"&&/…|\.{3}/u.test(job.text))value=value.replace(/\s*\.{3,}/gu,"…").replace(/^…\s+/u,"…");
         if(target==="es"&&/^[\p{Lu}][^¡¿?!.]*[?!]+$/u.test(value))
           value=(value.includes("?")?"¿":"¡")+value;
@@ -277,6 +280,17 @@
   function usableDialogue(value,text,from,to){
     return usable(value,{text,from,dialogue:true},to);
   }
+  // Cloud requests must distinguish identical lines at different positions.
+  // Local models see only the input text, however. Decode a shared draft once
+  // and restore each slot before applying its speaker and scene corrections.
+  function localBatch(batch){
+    const distinct=new Map(),positions=[];
+    for(const job of batch){
+      if(!distinct.has(job.localText))distinct.set(job.localText,distinct.size);
+      positions.push(distinct.get(job.localText));
+    }
+    return {texts:[...distinct.keys()],expand:values=>positions.map(i=>values[i])};
+  }
   function* cloudBatches(jobs,ai,community=false,limit=ai?8:12){
     let batch=[],characters=0;
     for(const job of jobs){
@@ -289,16 +303,18 @@
     }
     if(batch.length)yield batch;
   }
-  function cloudContext(ordered,index,neighbors,limit,numbered,windowSize){
+  function cloudContext(ordered,index,neighbors,limit,numbered,windowSize,cache){
     const {from,lettering}=ordered[index];
+    const offset=lettering?ordered.findIndex(row=>row.lettering):0;
+    const start=offset+Math.floor((index-offset)/windowSize)*windowSize,end=start+windowSize;
+    const key=from+":"+lettering+":"+start;
+    if(cache.has(key))return {text:cache.get(key),position:index-start};
     const matching=(rows,scene=false)=>rows.flatMap((row,i)=>{
       if(row.from!==from||row.lettering!==lettering)return [];
       const voice=scene&&row.voice?"[speaker: "+row.voice+"] ":"";
       return [(scene&&numbered?"["+i+"] ":"")+voice+row.rec.text];
     });
     const adjacent=rows=>(rows||[]).filter(row=>row.lang===from&&row.lettering===lettering).map(row=>row.text);
-    const offset=lettering?ordered.findIndex(row=>row.lettering):0;
-    const start=offset+Math.floor((index-offset)/windowSize)*windowSize,end=start+windowSize;
     const before=[...adjacent(neighbors?.before),...matching(ordered.slice(Math.max(0,start-(numbered?10:2)),start))].join("\n");
     const scene=ordered.slice(start,end);
     const batch=matching(scene,true).join("\n");
@@ -322,6 +338,7 @@
     const text=numbered?[previous&&"Previous:\n"+previous,following&&"Next (reference only):\n"+following,
       role+"Scene:\n"+current].filter(Boolean).join("\n"):
       [previous,current,following].filter(Boolean).join("\n");
+    cache.set(key,text);
     return {text,position:index-start};
   }
   async function translate(page,to,override,progress,confirm,active,options={}){
@@ -335,16 +352,6 @@
     const contextAvailable=(ai||options.cloudVision)&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
     const assisted=ai&&!onlineOnly;
     let session=null,offlineReason="";
-    if(assisted&&globalThis.navigator?.onLine===false)offlineReason="Context AI could not be reached.";
-    else if(community||contextAvailable){
-      try{session=await FerryAccount.aiSession();}
-      catch(error){
-        if(!assisted)throw error;
-        // The account check can lose connectivity between reserving a
-        // chapter and starting a scene. Don't send anything without a session.
-        offlineReason="Context AI could not be reached.";
-      }
-    }
     const check=()=>{
       if(session?.aborted)throw Error("Sign in again to use online AI.");
       if(!active())throw Error("Paused.");
@@ -382,23 +389,17 @@
       if(rec.lang&&rec.lang!=="und")return rec.lang;
       return FerryLanguage.detect(rec.text,doc.lang||"und");
     };
-    const phraseKey=text=>text.normalize("NFC").replace(/\s+/gu," ").trim();
-    const savedBySource=new Map();
-    for(const phrase of options.savedPhrases||[]){
-      if(phrase.target!==to||typeof phrase.source!=="string"||typeof phrase.translation!=="string")continue;
-      const key=phraseKey(phrase.source);
-      if(!savedBySource.has(key))savedBySource.set(key,phrase);
-    }
+    const lookup=FerryDialogue.savedLookup(options.savedPhrases,to);
     const ordered=all.filter(rec=>{
-      if(rec.edited&&rec.translated?.trim()&&(!page.target||page.target===to)){
+      if((rec.edited||rec.manual)&&rec.translated?.trim()&&(!page.target||page.target===to)){
         engines.add("Manual correction");
         return false;
       }
       // Explicit whole-line preferences take precedence over cached model drafts.
       // Preserve manual chapter edits and never replace part of a word or sentence.
-      const saved=savedBySource.size?savedBySource.get(phraseKey(rec.text)):undefined;
-      if(saved?.translation.trim()){
-        rec.translated=saved.translation;rec.translationProvider="Saved translation";delete rec.translationIssue;delete rec.aiIssue;
+      const saved=lookup?.(rec.text,sourceOf(rec));
+      if(saved){
+        rec.translated=saved;rec.translationProvider="Saved translation";delete rec.translationIssue;delete rec.aiIssue;
         engines.add(rec.translationProvider);return false;
       }
       if(options.cloudVision&&contextAvailable&&speech.has(rec)&&rec.visionTarget===to&&rec.translated?.trim()&&rec.translationProvider){
@@ -456,7 +457,12 @@
     // A site may interleave translated UI labels, captions and foreign
     // dialogue. Count only lines in the current request language towards
     // each cloud window. Preserve original positions for Horde's joiner.
-    const lanes=new Map();
+    const lanes=new Map(),windows=new Map();
+    // Future OCR lines can already match a private phrase but not have a
+    // provider label yet. Keep them out of every model's reference window.
+    const publicRows=rows=>rows?.filter(r=>!r.edited&&!r.manual&&r.translationProvider!=="Saved translation"&&
+      r.translationProvider!=="Manual correction"&&!lookup?.has(r.text));
+    const adjacent=cloud&&options.neighbors?{before:publicRows(options.neighbors.before),after:publicRows(options.neighbors.after)}:undefined;
     if(ai&&!community)for(const e of ordered){
       if(!e.from||e.from==="und")e.from="";
       const laneKey=e.from+":"+e.lettering;
@@ -482,7 +488,7 @@
       const memory=e.lettering||prose?[history.join("\n"),notes].filter(Boolean).join("\n"):"";
       const limit=ai&&!community?1600-(memory?memory.length+1:0):community?1600-(notes?notes.length+1:0):3500;
       const indexed=community||numbered&&e.lettering;
-      const {text:nearby,position}=cloud?cloudContext(lanes.get(e.laneKey)||ordered,e.slot??i,options.neighbors,limit,indexed,community?FerryHorde.maxLines:8):{text:""};
+      const {text:nearby,position}=cloud?cloudContext(lanes.get(e.laneKey)||ordered,e.slot??i,adjacent,limit,indexed,community?FerryHorde.maxLines:8,windows):{text:""};
       const context=community&&e.lettering?[options.chapter,
         reactions.length?"Spoken reactions (reference only): "+reactions.slice(-6).join(" "):"",notes,nearby].filter(Boolean).join("\n"):
         [memory,nearby].filter(Boolean).join("\n");
@@ -505,7 +511,19 @@
       });links.push([e.rec,refs]);
     }
     const entries=[...jobs.values()];
-    const hits=options.fresh?[]:await FerryData.read("phrases",entries.map(j=>j.key));
+    // Resolve local-only batches (including illustrated sounds, corrections
+    // and saved phrases) without refreshing credentials or opening IndexedDB.
+    if(entries.length&&ai&&(community||contextAvailable)){
+      if(assisted&&globalThis.navigator?.onLine===false)offlineReason="Context AI could not be reached.";
+      else try{session=await FerryAccount.aiSession();}
+      catch(error){
+        if(!assisted)throw error;
+        // Never send anything without a session after a lost connection.
+        offlineReason="Context AI could not be reached.";
+      }
+      check();
+    }
+    const hits=options.fresh||!entries.length?[]:await FerryData.read("phrases",entries.map(j=>j.key));
     check();
     let done=0;
     hits.forEach((value,i)=>{
@@ -685,11 +703,11 @@
           for(let n=0;n<missing.length;n+=24){
             check();
             if(!readyPairs.has(pairId))progress("Preparing "+(FerryTargets[to]?.name||to)+" on this device",0,0);
-            const batch=missing.slice(n,n+24);
-            const r=await call("compact",{from,to,texts:batch.map(j=>j.localText)});check();
-            if(valid(r.texts,batch.length)){
+            const batch=missing.slice(n,n+24),{texts,expand}=localBatch(batch);
+            const r=await call("compact",{from,to,texts});check();
+            if(valid(r.texts,texts.length)){
               readyPairs.add(pairId);
-              await accept(batch,r.texts,"On-device translation","localKey");
+              await accept(batch,expand(r.texts),"On-device translation","localKey");
             }else break;
           }
         }
@@ -699,23 +717,24 @@
           if(translator){
             const missing=pendingJobs();
             for(let n=0;n<missing.length;n+=12){
-              const batch=missing.slice(n,n+12),values=[];
-              for(const job of batch){
+              const batch=missing.slice(n,n+12),{texts,expand}=localBatch(batch),values=[];
+              for(const text of texts){
                 check();
-                values.push(await translator.translate(job.localText).catch(()=>null));
+                values.push(await translator.translate(text).catch(()=>null));
               }
               check();
-              await accept(batch,values,"Browser translation","localKey");
+              await accept(batch,expand(values),"Browser translation","localKey");
             }
           }
         }
         if(!browser&&!fallbackOnly&&from&&(!compact||hasCompact)&&(unavailable.get(pairId)||0)<Date.now()){
           const missing=pendingJobs();
           for(let n=0;n<missing.length;n+=24){
-            check();const batch=missing.slice(n,n+24),r=await call("translate",{from,to,texts:batch.map(j=>j.localText)});check();
+            check();const batch=missing.slice(n,n+24),{texts,expand}=localBatch(batch);
+            const r=await call("translate",{from,to,texts});check();
             if(r.cancelled){reason="The language model download was paused.";break;}
-            if(!valid(r.texts,batch.length)){unavailable.set(pairId,Date.now()+5*60000);break;}
-            await accept(batch,r.texts,ios?"Apple Translation":"Android translation","localKey");
+            if(!valid(r.texts,texts.length)){unavailable.set(pairId,Date.now()+5*60000);break;}
+            await accept(batch,expand(r.texts),ios?"Apple Translation":"Android translation","localKey");
           }
         }
         const rest=pendingJobs();
@@ -773,6 +792,7 @@
     }
     doc.aiIssue=options.cloudFallback||all.find(rec=>rec.aiIssue)?.aiIssue||"";
     doc.translatedTitle=title.translated||doc.title;
+    if(title.translationProvider==="Saved translation")doc.privateTitle=true;else delete doc.privateTitle;
     doc.engine=engines.size?[...engines].join(" · "):all.some(r=>r.translationIssue)?"Original where translation is unavailable":"Page is already in "+(FerryTargets[to]?.name||to);
     return doc;
   }

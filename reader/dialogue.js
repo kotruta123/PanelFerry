@@ -7,6 +7,34 @@ const FerryDialogue=(()=>{
   const shortReactions=new Set("huh yep yup nah ow wow ugh hmm shh sh ay uy ey bah ajá uf".split(" "));
   const east=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
   const normalize=s=>String(s||"").normalize("NFC").replace(/[\p{Cc}]/gu," ").replace(/\s+/gu," ").trim();
+  // Saved phrases are immutable snapshots for a translation job. Index once
+  // per target; punctuation and case are meaningful ("US" is not "us").
+  const phraseIndexes=new WeakMap();
+  function savedLookup(phrases,to){
+    if(!Array.isArray(phrases)||!phrases.length||!to)return;
+    const cached=phraseIndexes.get(phrases);
+    if(cached?.target===to)return cached.lookup;
+    const byText=new Map();
+    for(const entry of phrases){
+      if(entry?.target!==to||typeof entry.source!=="string"||typeof entry.translation!=="string"||!entry.translation.trim())continue;
+      const source=entry.source.normalize("NFC").replace(/\s+/gu," ").trim(),lang=entry.sourceLang||"";
+      if(!source)continue;
+      if(!byText.has(source))byText.set(source,new Map());
+      const variants=byText.get(source);
+      if(!variants.has(lang))variants.set(lang,entry.translation);
+    }
+    const variants=text=>typeof text==="string"?byText.get(text.normalize("NFC").replace(/\s+/gu," ").trim()):undefined;
+    const lookup=byText.size?function(text,from){
+      const forms=variants(text);
+      if(!forms)return;
+      return forms.get(from)||(from?.includes("-")&&forms.get(from.split("-")[0]))||forms.get("");
+    }:undefined;
+    // Future OCR rows may not yet have a reliable language. Exclude a
+    // dictionary match from online context before trying to infer its sense.
+    if(lookup)lookup.has=text=>!!variants(text);
+    phraseIndexes.set(phrases,{target:to,lookup});
+    return lookup;
+  }
   const key=s=>normalize(s).toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
   function clean(s,lang){
     let result=normalize(s).replace(/(?:\.(?: *\.)* *)?…+(?: *\.)*|\.(?: *\.){2,}/gu,"…")
@@ -124,6 +152,9 @@ const FerryDialogue=(()=>{
     if(!letters.length)return false;
     if(effectText(value,confidence))return true;
     if(letters.length<4&&!east.test(value)){
+      if(confidence>=(cropped?.86:.95)&&/^[¡¿]?[\p{L}\p{M}]+\s*[!?؟.…।]*$/u.test(value)&&
+        compactReplies.has(replyKey(value.replace(/^[¡¿]|[!?؟.…।]+$/gu,""))))return true;
+      if(cropped&&confidence>=.96&&/^ừ[!?.…]+$/iu.test(value))return true;
       if(shortReactions.has(key(value))&&confidence>=(cropped?.82:.91)&&/^[¡¿]?\p{L}+[?!….]*$/u.test(value))return true;
       if(cropped&&confidence>=.55&&/^mmm(?:\.{2,}|…)$/iu.test(value))return true;
       if(confidence>=(cropped?.69:.88)&&/^(?:…\s*)?(?:¿[A-ZÑÁÉÍÓÚÜ]{1,3}\?|¡[A-ZÑÁÉÍÓÚÜ]{1,3}!)$/iu.test(value))return true;
@@ -376,43 +407,78 @@ const FerryDialogue=(()=>{
   // Whole utterances only. Never replace a substring in a name, a longer
   // sentence, or a previous translation. The columns double as exact source
   // forms so that a reply works in either direction without an English pivot.
-  const replyLanguages=["en","es","ja","ko","zh-Hans","zh-Hant","ru"];
+  const replyLanguages=["en","es","ja","ko","zh-Hans","zh-Hant","ru","ro","fr","de","it","pt","uk","pl","tr","ar","vi","th","id","hi"];
   const replyForms={
-    why:["Why","Por qué","どうして","왜","为什么","為什麼","Почему"],
-    who:["Who","Quién","誰","누구","谁","誰","Кто"],
-    what:["What","Qué","何","뭐","什么","什麼","Что"],
-    where:["Where","Dónde","どこ","어디","哪里","哪裡","Где"],
-    when:["When","Cuándo","いつ","언제","什么时候","什麼時候","Когда"],
-    really:["Really","De verdad","本当に","정말","真的","真的","Правда"],
-    huh:["Huh","Eh","え","어","啊","啊","А"],
-    thanks:["Thanks","Gracias","ありがとう","고마워","谢谢","謝謝","Спасибо"],
-    wait:["Wait","Espera","待って","잠깐만","等等","等等","Подожди"],
-    listen:["Hear me out","Escúchame","話を聞いて","내 말 좀 들어","听我说","聽我說","Выслушай меня"],
-    rely:["Count on me","Cuenta conmigo","任せて","나한테 맡겨","交给我吧","交給我吧","Положись на меня"],
-    listening:["I’m all ears","Te escucho","聞いてるよ","듣고 있어","我在听","我在聽","Я слушаю"],
-    kidding:["You’re kidding","Estás de broma","冗談でしょ","농담이지","开玩笑吧","開玩笑吧","Ты шутишь"],
-    concern:["Are you okay","Estás bien","大丈夫","괜찮아","你没事吧","你沒事吧","Ты в порядке"],
-    reassure:["I’m okay","Estoy bien","大丈夫","괜찮아","我没事","我沒事","Я в порядке"],
-    decline:["No, I’m good","No hace falta","大丈夫","괜찮아","不用了","不用了","Не надо"],
+    why:["Why","Por qué","どうして","왜","为什么","為什麼","Почему","De ce","Pourquoi","Warum","Perché","Por quê","Чому","Dlaczego","Neden","لماذا","Tại sao","ทำไม","Kenapa","क्यों"],
+    who:["Who","Quién","誰","누구","谁","誰","Кто","Cine","Qui","Wer","Chi","Quem","Хто","Kto","Kim","من","Ai","ใคร","Siapa","कौन"],
+    what:["What","Qué","何","뭐","什么","什麼","Что","Ce","Quoi","Was","Cosa","O quê","Що","Co","Ne","ماذا","Gì","อะไร","Apa","क्या"],
+    where:["Where","Dónde","どこ","어디","哪里","哪裡","Где","Unde","Où","Wo","Dove","Onde","Де","Gdzie","Nerede","أين","Ở đâu","ที่ไหน","Di mana","कहाँ"],
+    when:["When","Cuándo","いつ","언제","什么时候","什麼時候","Когда","Când","Quand","Wann","Quando","Quando","Коли","Kiedy","Ne zaman","متى","Khi nào","เมื่อไหร่","Kapan","कब"],
+    really:["Really","De verdad","本当に","정말","真的","真的","Правда","Serios","Vraiment","Wirklich","Davvero","Sério","Справді","Naprawdę","Gerçekten","حقًا","Thật sao","จริงเหรอ","Serius","सच में"],
+    huh:["Huh","Eh","え","어","啊","啊","А","Ă","Hein","Hä","Eh","Hã","Га","Hę","Ha","هاه","Hả","หือ","Hah","हैं"],
+    thanks:["Thanks","Gracias","ありがとう","고마워","谢谢","謝謝","Спасибо","Mulțumesc","Merci","Danke","Grazie","Valeu","Дякую","Dzięki","Teşekkürler","شكرًا","Cảm ơn","ขอบคุณ","Terima kasih","शुक्रिया"],
+    wait:["Wait","Espera","待って","잠깐만","等等","等等","Подожди","Stai","Attends","Warte","Aspetta","Espera","Зачекай","Zaczekaj","Bekle","انتظر","Khoan đã","เดี๋ยวก่อน","Tunggu","रुको"],
+    listen:["Hear me out","Escúchame","話を聞いて","내 말 좀 들어","听我说","聽我說","Выслушай меня","Ascultă-mă","Écoute-moi","Hör mir zu","Ascoltami","Me escuta","Вислухай мене","Wysłuchaj mnie","Beni dinle","اسمعني","Nghe tôi nói đã","ฟังฉันก่อน","Dengarkan aku","मेरी बात सुनो"],
+    rely:["Count on me","Cuenta conmigo","任せて","나한테 맡겨","交给我吧","交給我吧","Положись на меня","Poți conta pe mine","Compte sur moi","Verlass dich auf mich","Conta su di me","Pode contar comigo","Можеш на мене розраховувати","Możesz na mnie liczyć","Bana güven","اعتمد عليّ","Cứ tin ở tôi","ไว้ใจฉันได้เลย","Andalkan aku","मुझ पर भरोसा रखो"],
+    listening:["I’m all ears","Te escucho","聞いてるよ","듣고 있어","我在听","我在聽","Я слушаю","Te ascult","Je t’écoute","Ich höre zu","Ti ascolto","Estou ouvindo","Я слухаю","Słucham","Dinliyorum","أنا أسمعك","Tôi đang nghe","ฟังอยู่","Aku dengarkan","हाँ, बोलो"],
+    kidding:["You’re kidding","Estás de broma","冗談でしょ","농담이지","开玩笑吧","開玩笑吧","Ты шутишь","Glumești","Tu plaisantes","Das ist nicht dein Ernst","Scherzi","Está brincando","Ти жартуєш","Żartujesz","Şaka yapıyorsun","أتمزح","Đùa đấy à","ล้อเล่นใช่ไหม","Kamu bercanda","मज़ाक है क्या"],
+    concern:["Are you okay","Estás bien","大丈夫","괜찮아","你没事吧","你沒事吧","Ты в порядке","Ești bine","Ça va","Geht’s dir gut","Stai bene","Você está bem","Ти в порядку","Wszystko dobrze","İyi misin","هل أنت بخير","Bạn ổn chứ","เป็นอะไรไหม","Kamu baik-baik saja","तुम ठीक हो"],
+    reassure:["I’m okay","Estoy bien","大丈夫","괜찮아","我没事","我沒事","Я в порядке","Sunt bine","Je vais bien","Mir geht’s gut","Sto bene","Estou bem","Я в порядку","Nic mi nie jest","İyiyim","أنا بخير","Tôi ổn","ฉันไม่เป็นไร","Aku baik-baik saja","मैं ठीक हूँ"],
+    decline:["No, I’m good","No hace falta","大丈夫","괜찮아","不用了","不用了","Не надо","Nu e nevoie","Non merci","Nein, danke","No, grazie","Não precisa","Не треба","Nie trzeba","Gerek yok","لا داعي","Không cần đâu","ไม่ต้องหรอก","Tidak perlu","ज़रूरत नहीं"],
+    how:["How","Cómo","どうやって","어떻게","怎么","怎麼","Как","Cum","Comment","Wie","Come","Como","Як","Jak","Nasıl","كيف","Thế nào","ยังไง","Bagaimana","कैसे"],
+    whatHappened:["What’s wrong","Qué pasa","どうしたの","무슨 일이야","怎么了","怎麼了","Что случилось","Ce s-a întâmplat","Qu’est-ce qui se passe","Was ist los","Che succede","O que foi","Що сталося","Co się stało","Ne oldu","ما الأمر","Sao vậy","เป็นอะไร","Ada apa","क्या हुआ"],
+    location:["Where are you","Dónde estás","どこにいるの","어디 있어","你在哪儿","你在哪裡","Ты где","Unde ești","Tu es où","Wo bist du","Dove sei","Onde você está","Ти де","Gdzie jesteś","Neredesin","أين أنت","Bạn ở đâu","อยู่ไหน","Kamu di mana","तुम कहाँ हो"],
+    yes:["Yes","Sí","はい","네","是的","是的","Да","Da","Oui","Ja","Sì","Sim","Так","Tak","Evet","نعم","Vâng","ใช่","Ya","हाँ"],
+    yeah:["Yeah","Sí","うん","응","嗯","嗯","Ага","Da","Ouais","Ja","Sì","Sim","Ага","Tak","Evet","أجل","Ừ","อืม","Iya","हाँ"],
+    no:["No","No","いいえ","아니","不","不","Нет","Nu","Non","Nein","No","Não","Ні","Nie","Hayır","لا","Không","ไม่","Tidak","नहीं"],
+    okay:["Okay","Vale","わかった","알겠어","好的","好的","Ладно","Bine","D’accord","Okay","Va bene","Tá bom","Гаразд","Dobrze","Tamam","حسنًا","Được","ตกลง","Baiklah","ठीक है"],
+    hello:["Hello","Hola","こんにちは","안녕하세요","你好","你好","Привет","Salut","Bonjour","Hallo","Ciao","Olá","Привіт","Cześć","Merhaba","مرحبًا","Xin chào","สวัสดี","Halo","नमस्ते"],
+    bye:["Goodbye","Adiós","さようなら","잘 가","再见","再見","До свидания","La revedere","Au revoir","Auf Wiedersehen","Arrivederci","Tchau","До побачення","Do widzenia","Hoşça kal","وداعًا","Tạm biệt","ลาก่อน","Sampai jumpa","अलविदा"],
+    sorry:["Sorry","Lo siento","ごめん","미안","对不起","對不起","Прости","Scuze","Pardon","Tut mir leid","Scusa","Desculpa","Пробач","Przepraszam","Özür dilerim","عذرًا","Xin lỗi","ขอโทษ","Maaf","माफ़ करना"],
+    please:["Please","Por favor","お願い","제발","拜托","拜託","Пожалуйста","Te rog","S’il te plaît","Bitte","Per favore","Por favor","Будь ласка","Proszę","Lütfen","أرجوك","Làm ơn","ขอร้อง","Tolong","प्लीज़"],
+    stop:["Stop","Para","やめて","그만해","住手","住手","Прекрати","Oprește-te","Arrête","Hör auf","Smettila","Pare","Припини","Przestań","Dur","توقف","Dừng lại","หยุด","Berhenti","रुक जाओ"],
+    help:["Help","Socorro","助けて","살려 줘","救命","救命","Помогите","Ajutor","Au secours","Hilfe","Aiuto","Socorro","Допоможіть","Pomocy","İmdat","النجدة","Cứu với","ช่วยด้วย","Tolong aku","बचाओ"],
+    hurry:["Hurry","Date prisa","急いで","빨리","快点","快點","Скорее","Grăbește-te","Dépêche-toi","Beeil dich","Sbrigati","Depressa","Швидше","Pospiesz się","Acele et","أسرع","Nhanh lên","เร็วเข้า","Cepat","जल्दी करो"],
+    ouch:["Ouch","Ay","痛っ","아야","哎哟","哎喲","Ай","Au","Aïe","Aua","Ahi","Ai","Ой","Au","Ah","آخ","Ái","โอ๊ย","Aduh","आह"],
+    hey:["Hey","Oye","ねえ","야","喂","喂","Эй","Hei","Hé","Hey","Ehi","Ei","Гей","Hej","Hey","مهلًا","Này","เฮ้","Hei","अरे"],
+    tomorrow:["See you tomorrow","Hasta mañana","また明日","내일 봐","明天见","明天見","До завтра","Pe mâine","À demain","Bis morgen","A domani","Até amanhã","До завтра","Do jutra","Yarın görüşürüz","أراك غدًا","Hẹn mai gặp","พรุ่งนี้เจอกัน","Sampai besok","कल मिलते हैं"],
   };
-  const replyKey=text=>text.toLowerCase().replace(/’/gu,"'").replace(/\s+/gu," ").trim();
-  const replies=new Map();
+  const replyKey=text=>text.toLowerCase().replace(/i\u0307/gu,"i").replace(/’/gu,"'").replace(/\s+/gu," ").trim();
+  const replies=new Map(),compactReplies=new Set();
   for(const [index,row] of Object.entries(replyForms)){
     row.forEach((text,column)=>{
       if(column===5&&text===row[4])return;
       const source=replyLanguages[column].split("-")[0];
-      replies.set(source+":"+replyKey(text),index);
+      const key=replyKey(text);
+      if(!replies.has(source+":"+key))replies.set(source+":"+key,index);
+      if(/^[\p{L}\p{M}]{2,}$/u.test(key))compactReplies.add(key);
     });
   }
   for(const [key,index] of Object.entries({"ja:なぜ":"why","ja:なんで":"why","ja:だれ":"who","ja:なに":"what","ja:ほんと":"really",
     "ko:진짜":"really","zh:哪儿":"where","zh:哪兒":"where","es:en serio":"really","en:seriously":"really","en:you okay":"concern",
     "en:i'm fine":"reassure","en:i'm ok":"reassure","zh:没事":"reassure","zh:沒事":"reassure"}))replies.set(key,index);
-  const questionReplies=new Set(["why","who","what","where","when","really","huh","concern"]);
-  const directQuestions=new Set(["why","who","what","where","when"]);
+  for(const [key,index] of Object.entries({
+    "ja:えっ":"huh","ja:どうしてですか":"why","ja:分かった":"okay","ja:わかったよ":"okay","ja:ありがとうね":"thanks",
+    "ja:ごめんね":"sorry","ja:たすけて":"help","ja:おねがい":"please","ja:やめろ":"stop",
+    "ko:예":"yes","ko:아니요":"no","ko:아뇨":"no","ko:알았어":"okay","ko:도와줘":"help","ko:살려줘":"help",
+    "ko:미안해":"sorry","ko:고마워요":"thanks","ko:잠깐":"wait","ko:잠시만":"wait","ko:왜요":"why","ko:누구야":"who",
+    "zh:好":"okay","zh:好吧":"okay","zh:行":"okay","zh:怎么了":"whatHappened","zh:怎麼了":"whatHappened",
+    "zh:谢谢你":"thanks","zh:謝謝你":"thanks","zh:等一下":"wait","zh:快":"hurry",
+    "es:de veras":"really","es:perdón":"sorry","es:ayuda":"help","es:apúrate":"hurry","es:de acuerdo":"okay",
+    "en:ok":"okay","en:bye":"bye","en:hi":"hello","en:i'm sorry":"sorry","en:thank you":"thanks","en:hurry up":"hurry",
+    "en:yep":"yeah","en:hold on":"wait","en:where are you":"location",
+    "fr:quoi":"what","fr:ouais":"yeah","pt:obrigado":"thanks","pt:obrigada":"thanks","ar:شكرا":"thanks","ar:حقا":"really",
+    "ru:приветик":"hello","ru:извини":"sorry","ru:спасите":"help","ru:подожди-ка":"wait"
+  }))replies.set(key,index);
+  const questionReplies=new Set(["why","who","what","where","when","how","really","huh","concern","whatHappened","location"]);
+  const eitherTone=new Set(["kidding","yes","yeah","no","okay"]);
+  const directQuestions=new Set(["why","who","what","where","when","how"]);
+  const missingAccent=new Map([["que","what"],["quien","who"],["donde","where"],["cuando","when"],["por que","why"],["como","how"]]);
   function directQuestion(text,language){
     if(!language||!text||text.length>24)return;
-    const body=normalize(text).replace(/^[¿…\s]+|[?.!？！。…\s]+$/gu,"");
-    const intent=replies.get(language.split("-")[0]+":"+replyKey(body));
+    const body=normalize(text).replace(/^[¿…\s]+|[?.!？！。…؟।\s]+$/gu,"");
+    const source=language.split("-")[0],key=replyKey(body);
+    const intent=replies.get(source+":"+key)||(source==="es"&&/[¿?]/u.test(text)&&missingAccent.get(key));
     if(directQuestions.has(intent))return intent;
   }
   const offer=/手伝おう|手伝いましょう|持とうか|도와\s*줄까|도와\s*드릴까요|帮忙吗|幫忙嗎|要我帮|要我幫/u;
@@ -432,10 +498,10 @@ const FerryDialogue=(()=>{
       ", но и "+(degree?"немного ":"")+(female?adjective.replace(/ен$/u,"н")+"а":adjective)+end;
   }
   function localReply(text,from,to,previous=""){
-    const column=replyLanguages.indexOf(to);
+    const column=replyLanguages.indexOf(to==="zh"?"zh-Hans":to);
     if(column<0||!from||from===to||text.length>100)return;
     const source=from.split("-")[0],cleaned=normalize(text).replace(/\.{3,}/gu,"…")
-      .replace(/[！？。]/gu,c=>({"！":"!","？":"?","。":"."})[c]);
+      .replace(/[！？。؟।]/gu,c=>({"！":"!","？":"?","。":".","؟":"?","।":"."})[c]);
     if(source==="es"&&to==="ru"){
       const aside=spanishAside(cleaned);
       if(aside)return aside;
@@ -443,7 +509,12 @@ const FerryDialogue=(()=>{
     const match=/^(…\s*)?[¿¡]?([^?!….]+)([?!….]*)$/u.exec(cleaned);
     if(!match)return;
     const [,pause,body,end]=match,question=end.includes("?");
-    let index=replies.get(source+":"+replyKey(body));
+    const key=replyKey(body);
+    let index=replies.get(source+":"+key);
+    if(question&&source==="es"&&!index)index=missingAccent.get(key);
+    if(source==="es"&&key==="si"&&cleaned.startsWith("¡")&&end==="!")index="yes";
+    if(source==="es"&&key==="para"&&!end.includes("!"))return;
+    if(question&&/^(?:네|예|응|嗯|うん)$/u.test(body))index="huh";
     if(index==null)return;
     // A standalone "大丈夫" or "괜찮아" may ask after someone, answer a
     // concern, or decline an offer. Without a cue, leave it to the model.
@@ -453,8 +524,9 @@ const FerryDialogue=(()=>{
       else if(welfare.test(previous))index="reassure";
       else return;
     }
-    if(index!=="kidding"&&questionReplies.has(index)!==question)return;
-    const punctuation=/^(?:ja|zh)/u.test(to)?end.replace(/[!?.]/gu,c=>({"!":"！","?":"？",".":"。"})[c]):end;
+    if(!eitherTone.has(index)&&questionReplies.has(index)!==question)return;
+    const punctuation=/^(?:ja|zh)/u.test(to)?end.replace(/[!?.]/gu,c=>({"!":"！","?":"？",".":"。"})[c]):
+      to==="ar"?end.replace(/\?/gu,"؟"):to==="hi"?end.replace(/\./gu,"।"):to==="fr"&&/^[!?]/u.test(end)?"\u202f"+end:end;
     const prefix=to==="es"?(question?"¿":end.includes("!")?"¡":""):"";
     return (pause?"…":"")+prefix+replyForms[index][column]+punctuation;
   }
@@ -496,5 +568,5 @@ const FerryDialogue=(()=>{
       region.effect==="illustrated"&&region.confidence>=.75||
       region.effect==="tilted"&&region.graphic?.print&&region.confidence>=.81||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,directQuestion,caption,spanishVoices,localInput};
+  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,directQuestion,caption,spanishVoices,localInput,savedLookup};
 })();

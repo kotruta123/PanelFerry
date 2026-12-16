@@ -145,7 +145,8 @@ const FerryExport=(()=>{
         image.src=source;
       }
     }
-    let preview="",unplaced=false;
+    let preview="";
+    const unplaced=new Set();
     try{
       await image.decode();
       const width=image.naturalWidth,height=image.naturalHeight;
@@ -165,10 +166,10 @@ const FerryExport=(()=>{
         ctx.scale(scale,canvas.height/rows);
         ctx.drawImage(image,0,y,width,rows,0,0,width,rows);
         for(const region of regions){
-          if(!FerryDialogue.needsLettering(region)||!translation(region,record.doc.target))continue;
-          if(!FerryDialogue.visible(region)){unplaced=true;continue;}
+          if(unplaced.has(region)||!FerryDialogue.needsLettering(region)||!translation(region,record.doc.target))continue;
+          if(!FerryDialogue.visible(region)){unplaced.add(region);continue;}
           const repair=FerryLettering.artwork(image,region,regions);
-          if(!repair){unplaced=true;continue;}
+          if(!repair){unplaced.add(region);continue;}
           const [left,upper]=repair.box;
           const offset=Math.round(upper*height)-y;
           if(offset<rows&&offset+repair.canvas.height>0){
@@ -197,13 +198,14 @@ const FerryExport=(()=>{
         if(text.length)await prose(pdf,text.splice(0),signal);
         const result=await panel(pdf,record,index,options,signal);
         preview||=result.preview;
-        unplaced||=result.unplaced;
-        // Labels without reliable coordinates belong after the artwork, not
-        // on top of it. The text export also retains their original order.
+        unplaced||=result.unplaced.size>0;
+        // Keep legible translations when a safe mask cannot be built. Only a
+        // placed line or an explicit transcript qualifies an illustrated PDF;
+        // if nothing could be placed, preserve the existing text-only fallback.
         for(const row of item.regions||[]){
-          if(!row.unplaced)continue;
+          if(!row.unplaced&&!result.unplaced.has(row))continue;
           const label=translation(row,doc.target);
-          if(label){text.push(label);preview||=label;}
+          if(label){text.push(label);if(row.unplaced)preview||=label;}
         }
       }else{
         const paragraph=translation(item,doc.target);

@@ -4,64 +4,118 @@ const FerryEffects=(()=>{
   // Share one lookup between the detector and all translation engines.
   // First column: distinctive, standalone lettering. Second: also words,
   // names or instructions, so require visual evidence of a drawn effect.
-  // Remaining columns: en, ru, es, ja, ko, zh-Hans, ro, optional zh-Hant.
-  const targets=new Map(["en","ru","es","ja","ko","zh","ro","zh-Hant"].map((lang,i)=>[lang,i]));
+  // Remaining columns, in display order below, are complete: never silently
+  // substitute an English word when the requested script is unavailable.
+  const targets=new Map(["en","ru","es","ja","ko","zh","ro","zh-Hant",
+    "fr","de","it","pt","uk","pl","tr","ar","vi","th","id","hi"].map((lang,i)=>[lang,i]));
   targets.set("zh-Hans",targets.get("zh"));
-  const sounds=new Map();
+  const sounds=new Map(),localized=new Map();
+  const soundKey=stem=>stem.toUpperCase().replace(/[\s・·‐‑–—-]+/gu,"");
   for(const [distinct,drawn,...words] of [
-    ["PUM BAM ドン ドーン 砰 쾅 쿵 БАХ","BANG BUM 咚","BANG!","БАХ!","¡PUM!","ドン！","쾅","砰！","Bum!"],
-    ["バン","","Bang!","Бах!","¡PUM!","バン！","탕","砰！","Bum!"],
-    ["BOOM 轰 轟 쿠궁 БУМ","ボン","Boom!","Бум!","¡BUM!","ドーン！","쿠궁","轰！","Bum!","轟！"],
-    ["WHAM ドカ ドカッ 퍽 퍼억 빠악","ZAS","Wham!","Бах!","¡ZAS!","ドカッ","퍽","砰！","Poc!"],
-    ["CRASH ガシャン ガシャーン 哐 콰앙","ГРОХОТ","Crash!","Грохот!","¡CRASH!","ガシャーン","콰앙","哐！","Bum!"],
-    ["CLANG ガシャ 咣","ガン","Clang!","Лязг!","¡CLANG!","ガン！","쨍","咣！","Zăng!"],
-    ["ゴン BONK","","Bonk!","Тук!","¡PON!","ゴン","콩","咚！","Poc!"],
-    ["THUD ドサ ドサッ 털썩 쿵덕","БУХ","Thud","Бух","Pum","ドサッ","털썩","咚","Buf"],
-    ["嘭 ポン","POP","Pop!","Хлоп!","¡POP!","ポン！","뻥","嘭！","Poc!"],
-    ["啪 パシッ 찰싹","SMACK","Smack!","Хлоп!","¡PLAS!","パシッ","찰싹","啪！","Pleosc!"],
-    ["툭 탁 톡","TAP TOC トン ТУК","Tap","Тук","Toc","トン","툭","嗒","Toc"],
-    ["コンコン 똑똑 KNOCKKNOCK","","Knock knock","Тук-тук","Toc-toc","コンコン","똑똑","咚咚","Cioc-cioc"],
-    ["カチッ 咔 咔哒 咔噠 딸깍 찰칵 ЩЁЛК","CLICK CLIC CLAC カチ","Click","Щёлк","Clic","カチッ","딸깍","咔哒","Clic","咔噠"],
-    ["SPLASH CHOF バシャ バシャッ 哗啦 嘩啦 풍덩 첨벙 철썩 철벅 철퍽 찰박 찰빡 첨벅 파샥 촤악 ПЛЕСК","CHAPOTEO CHAPOTEÓ","Splash!","Плеск!","¡CHOF!","バシャッ","첨벙","哗啦！","Pleosc!","嘩啦！"],
-    ["WHOOSH SWOOSH ビュン ヒュッ 嗖 휙 휘익 훅 ВЖУХ","FIU","Whoosh","Вжух","Fiu","ヒュッ","휙","嗖","Vâj"],
-    ["SWISH シュッ スッ 唰 슥 스윽","","Swish","Шурх","Fiu","シュッ","스윽","唰","Fâș"],
-    ["ドキ ドキッ 두근","THUMP","Thump","Тук","Toc","ドキッ","두근","扑通","Tup","撲通"],
-    ["ドキドキ ドクドク 扑通扑通 撲通撲通 咚咚 두근두근","THUMPTHUMP","Thump thump","Тук-тук","Toc-toc","ドキドキ","두근두근","扑通扑通","Tup-tup","撲通撲通"],
-    ["ズキッ ズキン 지끈","THROB","Throb","Тук","Pum","ズキッ","지끈","怦","Tup"],
-    ["カサカサ ガサガサ 沙沙 사각사각 부스럭 ШУРХ","RUSTLE RASRAS","Rustle","Шурх","Ras-ras","カサカサ","부스럭","沙沙","Fâș"],
-    ["滴答 ポタッ 뚝 주르륵","DRIP PLOC КАП","Drip","Кап-кап","Ploc","ポタッ","뚝","滴答","Pic"],
-    ["ザア ザー ザーッ 쏴아","SHHH ШШШ","SHHH","ШШШ","Shhh","ザーッ","쏴아","哗哗","Șșș","嘩嘩"],
-    ["ゴゴ ゴゴゴ ゴゴゴゴ 轰隆 轟隆 쿠우우","RUMBLE","Rumble","Гул","Brrrum","ゴゴゴ","쿠우우","轰隆","Brrrum","轟隆"],
-    ["BZZ BZZZ ブーン 嗡嗡 우우웅","BUZZ","Bzzz","Вж-ж","Bzzz","ブーン","우우웅","嗡嗡","Bzzz"],
-    ["ギシッ 吱呀 끼익","CREAK СКРИП","Creak","Скрип","Ñic","ギシッ","끼익","吱呀","Scârț"],
-    ["DINGDONG ピンポン 叮咚 딩동","","Ding-dong","Динь-дон","Din don","ピンポン","딩동","叮咚","Ding-dong"],
-    ["ピッ 삐삐","BEEP BIP","Beep","Пип","Bip","ピッ","삐","哔","Bip","嗶"],
-    ["ギュッ ぎゅっ 꾸욱 꾹 꽈악 攥紧 攥緊","CLENCH","Clench","Сжать","Aprieta","ギュッ","꾹","攥紧","Strânge","攥緊"],
-    ["ピクッ ピク 씰룩","TWITCH","Twitch","Дёрг","Tic","ピクッ","씰룩","抽动","Tic","抽動"],
-    ["ビクッ 움찔 一颤 一顫","FLINCH","Flinch","Вздрог","Respingo","ビクッ","움찔","一颤","Tresare","一顫"],
-    ["UGH ハァッ 으윽 윽","","Ugh","Ух","Uf","うっ","윽","呃","Uf"],
-    ["하아 ハァ はぁ","SIGH SUSPIRO","Sigh","Эх","Uf","はぁ","하아","唉","Of"],
-    ["ハッ 헉 허억","GASP","Gasp","Ах","Ah","ハッ","헉","嘶","Ah"],
-    ["GULP GLUP ゴクッ 咕咚 꿀꺽 ГЛОТЬ","","Gulp","Глоть","Glup","ゴクッ","꿀꺽","咕咚","Glup"],
-    ["GLUG ゴク 꼴깍 咕噜 咕嚕","GLU","Glug","Буль","Glu","ゴク","꼴깍","咕噜","Glu","咕嚕"],
-    ["BLUB BLUP ブク 뽀글 咕嘟 БУЛЬ","","Blub","Буль","Blup","ブク","뽀글","咕嘟","Bulbuc"],
-    ["PLOP PLOF ポチャン ぽちゃん 퐁당 噗通 ПЛЮХ","","Plop","Плюх","Plof","ポチャン","퐁당","噗通","Pleosc"],
-    ["SPLOP ベチャッ 啪叽 啪嘰 ШЛЁП","","Sssplop","Шлёп","Chof","ベチャッ","철퍽","啪叽","Pleosc","啪嘰"],
-    ["BLERGH BLEARGH BLEGH PUAJ PUAG オエッ 우웩 БУЭ","呕 嘔","Blergh","Буэ","Puaj","オエッ","우웩","呕","Bleah","嘔"],
-    ["MMM МММ","","Mmm","М-м-м","Mmm","んー","음","嗯","Mmm"],
-    ["SNIFF クンクン 킁","ШМЫГ","Sniff","Шмыг","Snif","クンクン","킁","吸吸","Smârc"],
-    ["チュッ 啵 츄 츕 ЧМОК","MWAH MUAC CHUP","Mwah","Чмок","Muac","チュッ","츄","啵","Pup"],
-    ["저벅 터벅 뚜벅 コツッ","STEP ТОП","Step","Топ","Toc","コツッ","저벅","嗒","Toc"],
-    ["부르르 덜덜 ブルブル","SHIVER BRRR","Shiver","Бр-р","Brrr","ブルブル","부르르","哆嗦","Brrr"]
+    ["PUM BAM ドン ドーン 砰 쾅 쿵 БАХ","BANG BUM 咚","BANG!","БАХ!","¡PUM!","ドン！","쾅","砰！","Bum!","砰！","BOUM!","BUMM!","BAM!","BUM!","БАХ!","ŁUP!","GÜM!","بوم!","RẦM!","ปัง!","DOR!","धड़ाम!"],
+    ["バン","","Bang!","Бах!","¡PUM!","バン！","탕","砰！","Bum!","砰！","Pan!","Peng!","Bang!","Pá!","Бах!","Bęc!","Pat!","طاخ!","Đoàng!","ปัง!","Dor!","धाँय!"],
+    ["BOOM 轰 轟 쿠궁 БУМ","ボン","Boom!","Бум!","¡BUM!","ドーン！","쿠궁","轰！","Bum!","轟！","Boum!","Bumm!","Bum!","Bum!","Бум!","Bum!","Güm!","بوم!","Bùm!","ตูม!","Duar!","धमाका!"],
+    ["WHAM ドカ ドカッ 퍽 퍼억 빠악","ZAS","Wham!","Бах!","¡ZAS!","ドカッ","퍽","砰！","Poc!","砰！","Paf!","Wumm!","Sbam!","Pá!","Гуп!","Łubudu!","Pat!","بام!","Bốp!","ผัวะ!","Bam!","धड़ाम!"],
+    ["CRASH ガシャン ガシャーン 哐 콰앙 ガシャッ ДЗЫННЬ","ГРОХОТ","Crash!","Грохот!","¡CRASH!","ガシャーン","콰앙","哐！","Bum!","哐！","Patatras!","Krach!","Crash!","Cabrum!","Гуркіт!","Łomot!","Gümbür!","تحطّم!","Choang!","โครม!","Brak!","धड़ाम!"],
+    ["CLANG ガシャ 咣","ガン","Clang!","Лязг!","¡CLANG!","ガン！","쨍","咣！","Zăng!","咣！","Clang!","Klang!","Clang!","Clang!","Брязь!","Brzdęk!","Çın!","طنين!","Keng!","เคร้ง!","Klang!","टन!"],
+    ["ゴン BONK","","Bonk!","Тук!","¡PON!","ゴン","콩","咚！","Poc!","咚！","Poc!","Klonk!","Toc!","Toc!","Тук!","Puk!","Tak!","طَق!","Cốp!","โป๊ก!","Tok!","ठक!"],
+    ["THUD ドサ ドサッ 털썩 쿵덕","БУХ","Thud","Бух","Pum","ドサッ","털썩","咚","Buf","咚","Boum","Dumpf","Tonf","Tump","Гуп","Łup","Küt","دُق","Bịch","ตุบ","Buk","धप्प"],
+    ["嘭 ポン","POP","Pop!","Хлоп!","¡POP!","ポン！","뻥","嘭！","Poc!","嘭！","Pop!","Plopp!","Pop!","Poc!","Хлоп!","Pyk!","Pof!","بُف!","Bốp!","ป๊อบ!","Pop!","पॉप!"],
+    ["啪 パシッ 찰싹","SMACK","Smack!","Хлоп!","¡PLAS!","パシッ","찰싹","啪！","Pleosc!","啪！","Clac!","Klatsch!","Ciak!","Pá!","Лясь!","Plask!","Şak!","طاخ!","Chát!","เพียะ!","Plak!","चटाक!"],
+    ["툭 탁 톡","TAP TOC トン ТУК","Tap","Тук","Toc","トン","툭","嗒","Toc","嗒","Toc","Tipp","Toc","Toc","Тук","Puk","Tık","طق","Cộc","ก๊อก","Tok","ठक"],
+    ["コンコン 똑똑 KNOCKKNOCK","","Knock knock","Тук-тук","Toc-toc","コンコン","똑똑","咚咚","Cioc-cioc","咚咚","Toc toc","Klopf klopf","Toc toc","Toc toc","Тук-тук","Puk puk","Tak tak","طق طق","Cốc cốc","ก๊อก ๆ","Tok tok","ठक-ठक"],
+    ["カチッ 咔 咔哒 咔噠 딸깍 찰칵 ЩЁЛК КЛАЦ 철컥","CLICK CLIC CLAC カチ","Click","Щёлк","Clic","カチッ","딸깍","咔哒","Clic","咔噠","Clic","Klick","Clic","Clic","Клац","Klik","Çıt","تك","Tách","คลิก","Klik","क्लिक"],
+    ["SPLASH CHOF バシャ バシャッ 哗啦 嘩啦 풍덩 첨벙 철썩 철벅 철퍽 찰박 찰빡 첨벅 파샥 촤악 ПЛЕСК","CHAPOTEO CHAPOTEÓ","Splash!","Плеск!","¡CHOF!","バシャッ","첨벙","哗啦！","Pleosc!","嘩啦！","Plouf!","Platsch!","Splash!","Tchibum!","Хлюп!","Plusk!","Şap!","طرطشة!","Tõm!","ตูม!","Byur!","छपाक!"],
+    ["WHOOSH SWOOSH ビュン ヒュッ 嗖 휙 휘익 훅 ВЖУХ 휘리릭 스아아","FIU","Whoosh","Вжух","Fiu","ヒュッ","휙","嗖","Vâj","嗖","Froush","Wusch","Fiu","Vupt","Фух","Świst","Vın","فوووش","Vút","ฟิ้ว","Wus","सूँ"],
+    ["SWISH シュッ スッ 唰 슥 스윽","","Swish","Шурх","Fiu","シュッ","스윽","唰","Fâș","唰","Frou","Schwupp","Frush","Fiu","Шурх","Szu","Hış","وشّ","Xoẹt","ฟึ่บ","Sret","सर्र"],
+    ["ドキ ドキッ 두근","THUMP","Thump","Тук","Toc","ドキッ","두근","扑通","Tup","撲通","Boum","Poch","Tum","Tum","Тук","Łup","Küt","دق","Thịch","ตึก","Dug","धक"],
+    ["ドキドキ ドクドク 扑通扑通 撲通撲通 咚咚 두근두근","THUMPTHUMP","Thump thump","Тук-тук","Toc-toc","ドキドキ","두근두근","扑通扑通","Tup-tup","撲通撲通","Boum boum","Poch poch","Tum tum","Tum tum","Тук-тук","Łup łup","Küt küt","دق دق","Thình thịch","ตึกตัก","Dag dig dug","धक-धक"],
+    ["ズキッ ズキン 지끈","THROB","Throb","Тук","Pum","ズキッ","지끈","怦","Tup","怦","Élancement","Poch","Pulsazione","Pulsar","Пульс","Puls","Zonk","خفقان","Nhói","ตุบ","Nyut","धक"],
+    ["カサカサ ガサガサ 沙沙 사각사각 부스럭 ШУРХ 주섬","RUSTLE RASRAS","Rustle","Шурх","Ras-ras","カサカサ","부스럭","沙沙","Fâș","沙沙","Frou-frou","Raschel","Fruscio","Frufru","Шурх","Szelest","Hışırtı","حفيف","Sột soạt","สวบ","Keresek","सरसर"],
+    ["滴答 ポタッ 뚝 주르륵 주룩","DRIP PLOC КАП","Drip","Кап-кап","Ploc","ポタッ","뚝","滴答","Pic","滴答","Ploc","Tropf","Plin","Plic","Крап","Kap","Şıp","تقطير","Tí tách","ติ๋ง","Tes","टप"],
+    ["ザア ザー ザーッ 쏴아","SHHH ШШШ","SHHH","ШШШ","Shhh","ザーッ","쏴아","哗哗","Șșș","嘩嘩","CHHH","SCHHH","SSSH","CHUUU","ШШШ","SZZZ","ŞŞŞ","ششش","RÀO","ซ่า","SYUU","श्श्श"],
+    ["ゴゴ ゴゴゴ ゴゴゴゴ 轰隆 轟隆 쿠우우","RUMBLE","Rumble","Гул","Brrrum","ゴゴゴ","쿠우우","轰隆","Brrrum","轟隆","Grondement","Grollen","Rombo","Rugido","Гуркіт","Dudnienie","Gürültü","دويّ","Ầm ầm","ครืน","Gemuruh","गड़गड़"],
+    ["BZZ BZZZ ブーン 嗡嗡 우우웅","BUZZ","Bzzz","Вж-ж","Bzzz","ブーン","우우웅","嗡嗡","Bzzz","嗡嗡","Bzzz","Surr","Bzzz","Bzzz","Дз-з","Bzzz","Vızz","ززز","Vo ve","หึ่ง","Ngung","भन्न"],
+    ["ギシッ 吱呀 끼익","CREAK СКРИП","Creak","Скрип","Ñic","ギシッ","끼익","吱呀","Scârț","吱呀","Crîîc","Knarr","Cigolio","Nhec","Рип","Skrzyp","Gıcır","صرير","Kẽo kẹt","เอี๊ยด","Kriit","चर्र"],
+    ["DINGDONG ピンポン 叮咚 딩동","","Ding-dong","Динь-дон","Din don","ピンポン","딩동","叮咚","Ding-dong","叮咚","Ding-dong","Dingdong","Din don","Dim-dom","Дзень-дзень","Dzyń-dzyń","Ding dong","دينغ دونغ","Kính coong","ติ๊งต่อง","Ding dong","टिंग-टॉन्ग"],
+    ["ピッ 삐삐 삐","BEEP BIP","Beep","Пип","Bip","ピッ","삐","哔","Bip","嗶","Bip","Piep","Bip","Bipe","Піп","Pip","Bip","بيب","Bíp","ปี๊บ","Bip","बीप"],
+    ["ギュッ ぎゅっ 꾸욱 꾹 꽈악 攥紧 攥緊","CLENCH","Clench","Сжать","Aprieta","ギュッ","꾹","攥紧","Strânge","攥緊","Serre","Ballt","Stringe","Aperta","Стиск","Zacisk","Sık","قبضة","Siết","กำ","Genggam","कस"],
+    ["ピクッ ピク 씰룩","TWITCH","Twitch","Дёрг","Tic","ピクッ","씰룩","抽动","Tic","抽動","Tressaille","Zuck","Tic","Tique","Сіп","Drgnienie","Seğirme","رعشة","Giật","กระตุก","Kedut","फड़क"],
+    ["ビクッ 움찔 一颤 一顫","FLINCH","Flinch","Вздрог","Respingo","ビクッ","움찔","一颤","Tresare","一顫","Sursaute","Schreck","Sussulto","Sobressalto","Здриг","Wzdryg","İrkilme","فزعة","Giật mình","สะดุ้ง","Tersentak","झटका"],
+    ["UGH ハァッ 으윽 윽","","Ugh","Ух","Uf","うっ","윽","呃","Uf","呃","Argh","Uff","Ugh","Argh","Ух","Uch","Of","أف","Hự","อึก","Aduh","उफ़"],
+    ["하아 ハァ はぁ","SIGH SUSPIRO","Sigh","Эх","Uf","はぁ","하아","唉","Of","唉","Pfff","Seufz","Sospiro","Suspiro","Ех","Ech","Of","آه","Haiz","เฮ้อ","Hah","आह"],
+    ["ハッ 헉 허억","GASP","Gasp","Ах","Ah","ハッ","헉","嘶","Ah","嘶","Ah","Keuch","Ah","Ah","Ах","Ach","Ah","شهقة","Hả","เฮือก","Hah","हाय"],
+    ["GULP GLUP ゴクッ 咕咚 꿀꺽 ГЛОТЬ","","Gulp","Глоть","Glup","ゴクッ","꿀꺽","咕咚","Glup","咕咚","Gloups","Schluck","Gulp","Glup","Ковть","Gul","Yutkun","بلع","Ực","เอื๊อก","Glek","गटक"],
+    ["GLUG ゴク 꼴깍 咕噜 咕嚕","GLU","Glug","Буль","Glu","ゴク","꼴깍","咕噜","Glu","咕嚕","Glou","Gluck","Glu","Glu","Буль","Gul","Lık","قرقرة","Ực","อึก","Gluk","गट"],
+    ["BLUB BLUP ブク 뽀글 咕嘟 БУЛЬ","","Blub","Буль","Blup","ブク","뽀글","咕嘟","Bulbuc","咕嘟","Bloup","Blubb","Blub","Blub","Буль","Bul","Fok","بقبقة","Ùng ục","ปุด","Blub","बुलबुल"],
+    ["PLOP PLOF ポチャン ぽちゃん 퐁당 噗通 ПЛЮХ","","Plop","Плюх","Plof","ポチャン","퐁당","噗通","Pleosc","噗通","Plouf","Plumps","Pluf","Ploc","Плюх","Plum","Plop","بلوب","Tõm","จ๋อม","Plung","छप"],
+    ["SPLOP ベチャッ 啪叽 啪嘰 ШЛЁП","","Sssplop","Шлёп","Chof","ベチャッ","철퍽","啪叽","Pleosc","啪嘰","Floc","Klatsch","Splaf","Tchof","Ляп","Plask","Şap","بلش","Bẹp","แผละ","Plak","पचाक"],
+    ["BLERGH BLEARGH BLEGH PUAJ PUAG オエッ 우웩 БУЭ","呕 嘔","Blergh","Буэ","Puaj","オエッ","우웩","呕","Bleah","嘔","Beurk","Bäh","Bleah","Eca","Бе","Ble","Öğk","يع","Oẹ","แหวะ","Huek","उबक"],
+    ["MMM МММ","","Mmm","М-м-м","Mmm","んー","음","嗯","Mmm","嗯","Mmm","Mmm","Mmm","Hmm","М-м-м","Mmm","Mmm","ممم","Ừm","อืม","Hmm","हम्म"],
+    ["SNIFF クンクン 킁","ШМЫГ","Sniff","Шмыг","Snif","クンクン","킁","吸吸","Smârc","吸吸","Snif","Schnief","Sniff","Snif","Шморг","Chlip","Fıs","شمّ","Khụt khịt","ฟุด","Endus","सूँ"],
+    ["チュッ 啵 츄 츕 ЧМОК 츄읍","MWAH MUAC CHUP","Mwah","Чмок","Muac","チュッ","츄","啵","Pup","啵","Smack","Schmatz","Smack","Muá","Цьом","Cmok","Muck","مواه","Chụt","จุ๊บ","Muah","मुआ"],
+    ["저벅 터벅 뚜벅 コツッ","STEP ТОП","Step","Топ","Toc","コツッ","저벅","嗒","Toc","嗒","Toc","Tapp","Toc","Toc","Туп","Tup","Tak","خطوة","Cộp","ตึก","Tap","टप"],
+    ["부르르 덜덜 ブルブル","SHIVER BRRR","Shiver","Бр-р","Brrr","ブルブル","부르르","哆嗦","Brrr","哆嗦","Brrr","Brrr","Brrr","Brrr","Бр-р","Brrr","Brrr","بررر","Brrr","บรื๋อ","Brrr","ब्र्र"],
+    ["ACHOO ATCHOO ACHÍS ACHIS ATCHÍS ハクション くしゃみ 에취 재채기 阿嚏 АПЧХИ","","Achoo!","Апчхи!","¡Achís!","ハクション！","에취","阿嚏！","Hapciu!","阿嚏！","Atchoum!","Hatschi!","Etciù!","Atchim!","Апчхи!","Apsik!","Hapşu!","آتشو!","Hắt xì!","ฮัดชิ้ว!","Hatsyi!","आछू!"],
+    ["COUGH ゴホ ゴホッ ケホッ 콜록 켁켁 КХЕ","COF 咳","Cough","Кхе","Cof","ゴホッ","콜록","咳","Tuse","咳","Kof","Hust","Coff","Cof","Кхе","Khe","Öhö","كح","Khụ","แค่ก","Uhuk","खों"],
+    ["HICCUP ヒック 딸꾹 呃逆","HIC HIP ИК","Hic","Ик","Hip","ヒック","딸꾹","嗝","Hâc","嗝","Hic","Hicks","Hic","Hic","Гик","Czk","Hık","هق","Nấc","ฮึก","Hik","हिक"],
+    ["GRRR GRRRR ガルル 으르렁 으르릉 ГРРР","GROWL GRR","Grrr","Гр-р","Grrr","ガルル","으르렁","呼噜","Grrr","呼嚕","Grrr","Grrr","Grrr","Grrr","Гр-р","Wrrr","Hırrr","غررر","Gừ","กรร","Grrr","गर्र"],
+    ["MEOW MIAOW MIAU ニャー にゃー 야옹 喵 МЯУ MIAOU MIAO MIAUW","MEO","Meow","Мяу","Miau","ニャー","야옹","喵","Miau","喵","Miaou","Miau","Miao","Miau","Няв","Miau","Miyav","مياو","Meo","เมี้ยว","Meong","म्याऊँ"],
+    ["WOOF ARF ГАВ","GUAU ワン 멍 汪","Woof","Гав","Guau","ワン","멍","汪","Ham","汪","Ouaf","Wuff","Bau","Au","Гав","Hau","Hav","هو","Gâu","โฮ่ง","Guk","भौं"],
+    ["CHIRP ピヨ チュン 짹 ЧИКЧИРИК","PIO PÍO 啾","Chirp","Чирик","Pío","チュン","짹","啾","Cip","啾","Cui","Piep","Cip","Piu","Цвірінь","Ćwir","Cik","زقزقة","Chíp","จิ๊บ","Cit","चूँ"],
+    ["CRUNCH バリッ ボリッ 우두둑 콰악 咔嚓 ХРУСТ","CROC","Crunch","Хруст","Croc","バリッ","우두둑","咔嚓","Cranț","咔嚓","Croc","Knusper","Croc","Croc","Хрусь","Chrup","Kıtır","قرمشة","Rộp","กร๊วบ","Kres","कुर्र"],
+    ["パキッ ミシッ 뿌직 우둑 咔啪","CRACK SNAP CRAC ТРЕСК","Crack!","Треск!","¡Crac!","パキッ！","우둑","咔啪！","Trosc!","咔啪！","Crac!","Knack!","Crac!","Crac!","Трісь!","Trzask!","Çat!","طَق!","Rắc!","เป๊าะ!","Krak!","चटाक!"],
+    ["SLAM バタン バタンッ 쾅당 ХЛОП","PORTAZO","Slam!","Хлоп!","¡PAM!","バタン！","쾅","砰！","Tronc!","砰！","Clac!","Rums!","Sbam!","Bam!","Гуп!","Trzask!","Güm!","بام!","Rầm!","ปัง!","Brak!","धड़ाम!"],
+    ["BOING BOIING ボヨン ポヨン 뿅","BÓING","Boing!","Прыг!","¡Boing!","ボヨン！","뿅","弹！","Boing!","彈！","Boing!","Boing!","Boing!","Boing!","Плиг!","Hop!","Zıp!","بوينغ!","Boong!","ดึ๋ง!","Boing!","टन्न!"],
+    ["キラッ キラキラ 반짝 闪闪 閃閃","SPARKLE DESTELLO БЛЕСК","Sparkle","Блеск","Brillo","キラッ","반짝","闪","Sclipire","閃","Éclat","Glitzer","Brillìo","Brilho","Блиск","Błysk","Parıltı","بريق","Lấp lánh","วิบวับ","Kilau","चमक"],
+    ["チリン ちりん 딸랑 叮铃 叮鈴 ДЗЫНЬ","JINGLE TINTÍN","Jingle","Дзынь","Tilín","チリン","딸랑","叮铃","Zdrang","叮鈴","Ding","Kling","Din","Trim","Дзень","Dzyń","Çın","رنين","Leng keng","กรุ๊งกริ๊ง","Kring","छन"],
+    ["ZZZ ZZZZ グーグー ぐうぐう 쿨쿨 ХРР","SNORE ZZZZZ","Zzz","Хр-р","Zzz","グーグー","쿨쿨","呼噜","Sforăit","呼嚕","Zzz","Schnarch","Zzz","Zzz","Хр-р","Chrr","Hrr","شخير","Khò khò","คร่อก","Zzz","खर्र"],
+    ["パチパチ 짝짝 啪啪啪","CLAP APLAUSOS АПЛОДИСМЕНТЫ","Clap clap","Хлоп-хлоп","Plas plas","パチパチ","짝짝","啪啪","Clap clap","啪啪","Clap clap","Klatsch klatsch","Clap clap","Palmas","Плеск-плеск","Klap klap","Şak şak","تصفيق","Bộp bộp","แปะ ๆ","Prok prok","ताली"]
   ]){
     for(const key of distinct.split(" "))sounds.set(key,{words,distinct:true});
     if(drawn)for(const key of drawn.split(" "))sounds.set(key,{words,distinct:false});
+    // A translated edition is often itself the next input. Reverse only
+    // unique renderings and require drawn ink: e.g. French "Serre" also
+    // means a greenhouse, and "Boum" can denote several different impacts.
+    for(const word of words){
+      const key=soundKey(word.normalize("NFKC").replace(/^¡|!+$/gu,""));
+      if(key.length<2)continue;
+      if(localized.has(key)&&localized.get(key)!==words)localized.set(key,null);
+      else localized.set(key,words);
+    }
   }
+  for(const [key,words] of localized)if(words&&!sounds.has(key))sounds.set(key,{words,drawnOnly:true});
+  localized.clear();
+  for(const [source,aliases] of [
+    ["PUM","BAMM BOUMM ドオン"],["WHAM","POW KAPOW バキッ"],["BOOM","KABOOM CABRUM バゴーン"],
+    ["SPLASH","PLOUF PLATSCH TCHIBUM BYUR PLUSK छपाक"],["WHOOSH","WUSCH VUPT วืด"],
+    ["ACHOO","HATSCHI ATCHOUM ETCIÙ ATCHIM APSIK हाच्छी"],["MEOW","MIYAV MEONG म्याऊँ مياو"],
+    ["CRUNCH","CHRUP"],["WOOF","WUFF OUAF"]
+  ])for(const alias of aliases.split(" "))sounds.set(soundKey(alias),sounds.get(source));
+  // Only successful dictionary matches enter this short-lived cache: no
+  // arbitrary dialogue or OCR misses are retained. The confidence test is
+  // still applied independently for each occurrence on a page.
+  const recent=new Map();
   function soundMatch(text,drawn){
     if(typeof text!=="string"||!text||text.length>48)return;
+    const key=(drawn?"1":"0")+text;
+    const cached=recent.get(key);
+    if(cached)return cached;
+    const result=parseSound(text,drawn);
+    if(result){
+      if(recent.size>=192)recent.delete(recent.keys().next().value);
+      recent.set(key,result);
+    }
+    return result;
+  }
+  function parseSound(text,drawn){
     // Keep the original OCR for review. Only fold width, spacing, and
     // lengthened forms on the allowlist; never match inside a sentence.
-    const raw=text.normalize("NFKC").trim();
+    let raw=text.normalize("NFKC").trim();
+    // Text layers sometimes include explicit sound labels or asterisks.
+    // Treat only the complete enclosed token as drawn, never a sentence.
+    const marked=raw.match(/^(?:\*{1,2}\s*([^*]+?)\s*\*{1,2}|\[?\s*(?:SFX|SE)\s*:\s*([^\]]+?)\s*\]?)([!.]*)$/iu);
+    if(marked){raw=(marked[1]||marked[2])+marked[3];drawn=true;}
     const ending=raw.match(/[.!~。]+$/u)?.[0]||"";
     const stem=raw.slice(0,raw.length-ending.length).replace(/^¡+/u,"").trim();
     // Keep an elongated hum separate from spaced beats. Do not assign
@@ -70,14 +124,16 @@ const FerryEffects=(()=>{
       return {words:sounds.get("MMM").words,beats:stem.match(/[mм]+/giu).length,ending};
     if(!stem||!drawn&&/\p{Script=Latin}\s+\p{Script=Latin}/u.test(stem)&&
        !/^(?:ding\s+dong|(\p{L}+)(?:[\s.!¡,・·‐‑–—-]+\1){1,5})$/iu.test(stem))return;
-    let key=stem.toUpperCase().replace(/[\s・·‐‑–—-]+/gu,"")
+    let key=soundKey(stem)
       .replace(/^ドー+ン$/u,"ドーン").replace(/^콰아+앙$/u,"콰앙").replace(/^촤아+악$/u,"촤악")
       .replace(/^쏴아+$/u,"쏴아").replace(/^WHOO+SH$/u,"WHOOSH").replace(/^BOO+M$/u,"BOOM")
-      .replace(/^S+PLOP$/u,"SPLOP").replace(/^BLE+R+GH+$/u,"BLERGH").replace(/^PUA+J$/u,"PUAJ");
+      .replace(/^S+PLOP$/u,"SPLOP").replace(/^BLE+R+GH+$/u,"BLERGH").replace(/^PUA+J$/u,"PUAJ")
+      .replace(/^ME+O+W+$/u,"MEOW").replace(/^MIA+U+$/u,"MIAU").replace(/^ニャー+$/u,"ニャー")
+      .replace(/^ACHO{2,}$/u,"ACHOO").replace(/^BOI+NG$/u,"BOING").replace(/^ZZZ+$/u,"ZZZ");
     let hit=sounds.get(key),beats=1;
     if(!hit){
       // Repeated beats must be the same complete word, not just similar OCR.
-      const repeated=key.match(/^(\p{L}{1,10}?)(?:[.!¡,、]*\1){1,5}$/u);
+      const repeated=key.match(/^((?:\p{L}\p{M}*){1,10}?)(?:[.!¡,、]*\1){1,5}$/u);
       if(!repeated)return;
       beats=key.replace(/[.!¡,、]/gu,"").length/repeated[1].length;
       key=repeated[1];
@@ -89,7 +145,7 @@ const FerryEffects=(()=>{
     // GLU can be abbreviations, so require a beat, punctuation or drawn ink.
     if((key==="TOC"||key==="GLU")&&beats===1&&/\s/u.test(stem))return;
     const tiny=/^(?:toc|glu)$/iu.test(stem)&&(stem!==key||ending.includes("!"));
-    if(!hit||!drawn&&!hit.distinct&&beats===1&&!tiny&&!/^(?:THROB|CLENCH|TWITCH|FLINCH|BANG)$/u.test(stem))return;
+    if(!hit||!drawn&&hit.drawnOnly||!drawn&&!hit.distinct&&beats===1&&!tiny&&!/^(?:THROB|CLENCH|TWITCH|FLINCH|BANG)$/u.test(stem))return;
     return {words:hit.words,beats,ending};
   }
   const isSound=text=>!!soundMatch(text,false);
@@ -100,12 +156,13 @@ const FerryEffects=(()=>{
     if(!match)return;
     if(to==="ja"&&/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)||
        to==="ko"&&/\p{Script=Hangul}/u.test(text)||to==="ru"&&/\p{Script=Cyrillic}/u.test(text))return text;
-    const {words,beats,ending}=match,word=words[index]??words[targets.get("zh")];
+    const {words,beats,ending}=match,word=words[index];
+    if(!word)return;
     if(beats===1&&!ending)return word;
     const east=to==="ja"||to==="ko"||to.startsWith("zh");
     const base=beats>1&&word==="ゴクッ"?"ゴク":word.replace(/^¡|[!！]$/gu,"");
     const repeated=base.toUpperCase()===base?base:base.toLowerCase();
-    const join=east?"":to==="en"?" ":"-";
+    const join=east?"":/^(?:en|fr|de|it|pt|pl|tr|ar|vi|th)$/u.test(to)?" ":"-";
     const suffix=ending.replace(/\.{2,}/gu,"…").replace(/!{3,}/gu,"!!")||word.match(/[!！]$/u)?.[0]||"";
     const mark=east&&to!=="ko"?suffix.replace(/!/gu,"！"):suffix;
     return (to==="es"&&mark.includes("!")?"¡":"")+base+(join+repeated).repeat(beats-1)+mark;

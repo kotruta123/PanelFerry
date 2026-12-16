@@ -163,6 +163,10 @@ try{
   assert.equal(await evaluate('document.querySelector("#exportFormat").value'),"pdf");
   assert.equal(await evaluate('document.querySelector(".export-preview").textContent'),"Can we still catch that ferry?");
   assert.match(await evaluate('document.querySelector("#exportWarning").textContent'),/original lettering remains/);
+  await press("shareFile");
+  assert.equal(await evaluate('shared.text().then(text=>text.match(/\\/Type\\s*\\/Page\\b/g)?.length)'),3,
+    "Keep an unplaceable translation after its panel when other artwork could be typeset.");
+  await evaluate("exportTest([blocked,placed],blobs)");
   await selectText();
   assert.match(await evaluate('document.querySelector("#exportWarning").textContent'),/omits missing/);
   await press("shareFile");

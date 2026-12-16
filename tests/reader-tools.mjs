@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import {chrome,openChromium} from "./chromium.mjs";
+import {fixtureServer} from "./fixture-server.mjs";
 
 const source=fs.readFileSync(new URL("../reader/reader-tools.js",import.meta.url),"utf8");
 const values=new Map();
@@ -72,5 +74,70 @@ const blocked=vm.createContext({localStorage:{getItem:()=>{throw Error("private 
 vm.runInContext(fs.readFileSync(new URL("../reader/model-data.js",import.meta.url),"utf8"),blocked);
 vm.runInContext(source,blocked);
 assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("FerryReaderTools.presets()",blocked))),[]);
+
+let owner="reader-one";
+const local=vm.createContext({localStorage:context.localStorage,FerryAccount:{localNamespace:()=>owner}});
+for(const name of ["model-data","reader-tools","dialogue"])
+  vm.runInContext(fs.readFileSync(new URL("../reader/"+name+".js",import.meta.url),"utf8"),local);
+const memory=vm.runInContext("FerryReaderTools",local),dialogue=vm.runInContext("FerryDialogue",local);
+memory.savePhrase({source:"No",sourceLang:"es",target:"ru",translation:"Нет"});
+memory.savePhrase({source:"No",sourceLang:"es",target:"ru",translation:"Не надо"});
+assert.throws(()=>memory.savePhrase({source:"No",sourceLang:"en",target:"ru",translation:"Нет!"}),/80 phrases/);
+const learned=memory.phrases();
+assert.equal(learned.length,80);
+const index=dialogue.savedLookup(learned,"ru");
+for(const [text,from,expected] of [["No","es","Не надо"],["No","en",""],["no","es",""],["No!","es",""]]){
+  assert.equal(memory.lookup(learned,"ru",text,from),expected);
+  assert.equal(index(text,from)||"",expected);
+}
+assert.throws(()=>memory.savePhrase({source:"A".repeat(241),sourceLang:"es",target:"ru",translation:"Нет"}));
+owner="reader-two";
+assert.equal(memory.phrases().length,79);
+memory.savePhrase({source:"好",sourceLang:"zh",target:"ru",translation:"Ладно"});
+assert.equal(memory.lookup(memory.phrases(),"ru","好","zh-Hant"),"Ладно");
+assert.equal(memory.lookup(memory.phrases(),"ru","好","ja"),"");
+memory.removePhrase(79);
+owner="reader-one";assert.equal(memory.phrases().length,80);
+owner="";assert.equal(memory.phrases().length,79);
+assert.throws(()=>memory.savePhrase({source:"Hi",sourceLang:"en",target:"ru",translation:"Привет"}));
+
+if(chrome){
+  const site=await fixtureServer();
+  let browser;
+  try{
+    browser=await openChromium("about:blank");
+    const {evaluate,until,call}=browser;
+    await call("Network.enable");await call("Network.setBlockedURLs",{urls:["https://*"]});
+    await call("Page.navigate",{url:site.url});
+    const click=async selector=>{
+      const el="document.querySelector("+JSON.stringify(selector)+")";
+      await until(el+"?.disabled===false");await evaluate(el+".click()");
+    };
+    await click("[data-tour=skip]");
+    await click("[data-do=sample]");await click("[data-do=target][data-val=ru]");
+    await click(".overlay:not([hidden])");await click("[data-do=editLine]");
+    assert.equal(await evaluate('!!document.querySelector("#rememberTranslation")'),false);
+    await click("#modal [data-do=close]");
+    await evaluate('window.profile={verified:true};FerryAccount.profile=()=>profile;FerryAccount.localNamespace=()=>"fixture";void 0');
+    await click(".overlay:not([hidden])");await click("[data-do=editLine]");
+    assert.equal(await evaluate('document.querySelector("#rememberTranslation").checked'),false);
+    await evaluate('document.querySelector("#lineTarget").value="Успеем на паром?"');
+    await click("#rememberTranslation");await click("#dialogueForm [type=submit]");
+    await until('!document.querySelector("#dialogueForm")');
+    assert.equal(await evaluate("FerryReaderTools.phrases().length"),1);
+    await call("Page.reload");
+    await until('document.readyState==="complete"&&!!document.querySelector("#openform")');
+    await evaluate('FerryAccount.localNamespace=()=>"fixture";void 0');
+    const result=await evaluate("("+async function nextChapter(){
+      const region={text:FERRY_SAMPLE.items[1].regions[0].text,lang:"ja",confidence:1};
+      const doc={lang:"ja",items:[{type:"image",regions:[region]}]};
+      const result=await FerryDevice.translate(doc,"ru","",()=>{},()=>false,()=>true,
+        {engine:"device",savedPhrases:FerryReaderTools.phrases()});
+      return result.items[0].regions[0];
+    }+")()");
+    assert.equal(result.translated,"Успеем на паром?");
+    assert.equal(result.translationProvider,"Saved translation");
+  }finally{await browser?.close();await site.close();}
+}
 
 console.log("Reader tools preserve exact phrase matching, validate and bound saved data, and handle unavailable storage.");

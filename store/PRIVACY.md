@@ -40,6 +40,8 @@ Panel Ferry keeps local copies of imported images, website links, saved correcti
 
 Translation presets and saved phrase translations stay on this device and are not synced to your account. They are available in **Settings → Reader tools** while signed in. Remove them there or clear app or site storage. Saved phrases are applied locally to matching original lines.
 
+If you select **Remember this translation** when editing dialogue, the app stores that original line, translation and language pair in a local dictionary for your verified account. The dictionary is not sent to translation services. An applied translation is part of the chapter and can be included when you share, export or back up that chapter. Clear remembered entries before deleting your account or clear app or site storage afterwards.
+
 ## Reading plans and payments
 
 Offline translation does not require an account or an online plan check and does not count toward the AI chapter allowance. When you start online AI translation, including AI assistance or cloud image recognition, Panel Ferry checks your plan online. The membership service uses hashes of your account ID and the chapter URL or imported page contents to count distinct AI chapters across devices. A free account can start two AI chapters per UTC day. Retries and language changes for the same chapter on that day count once. Routine cleanup on service use keeps chapter records for the current and previous UTC day.
