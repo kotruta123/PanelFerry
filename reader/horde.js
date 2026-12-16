@@ -1184,8 +1184,70 @@ const FerryHorde=(()=>{
       throw error;
     }finally{clearTimeout(timer);signal.removeEventListener("abort",cancel);}
   }
+  // Compact Korean pivots sometimes turn a stammered vocative into a
+  // repeated pronoun. Only rebuild a complete arrival question if the
+  // first sound matches, the name takes the right vocative particle, and
+  // the draft consists of arrival words alone (no spelling to preserve).
+  const arrivalWords={
+    en:new Set("i i'm i've you you're you've we we've he she are is am was did have has came come arrived arrive get got here there already now just yet back really".split(" ")),
+    ru:new Set("я ты вы он она мы уже здесь тут там ведь да ли это сейчас наконец только что пришел пришёл пришла пришли приехал приехала приехали прибыл прибыла прибыли вернулся вернулась вернулись".split(" "))
+  };
+  function lostAddress(line,draft,to){
+    const parts=/^([가-힣])[,，…-]([가-힣]{1,3})([아야])([,…]?)(벌써)?(?:왔(?:어|니|냐)|오셨어|도착했(?:어|니|냐))(요?)(…?[?？][?!？！…]*)$/u.exec(line);
+    if(!parts)return;
+    const [,sound,name,particle,pause,already,polite,end]=parts;
+    const block=ch=>ch.charCodeAt(0)-0xac00;
+    if(sound!==name[0]&&(block(sound)%28||Math.floor(block(sound)/28)!==Math.floor(block(name[0])/28)))return;
+    if((block(name.at(-1))%28!==0)!==(particle==="아"))return;
+    if(/^(?:나|너|애|얘|애들|얘들|아이들|친구|바보|자기|아기|아빠|엄마|누나|언니|오빠|형|형님|누구)$/u.test(name))return;
+    const words=draft.toLowerCase().replace(/’/gu,"'").match(/\p{L}+(?:'\p{L}+)?/gu);
+    if(!words?.length||!words.every(word=>arrivalWords[to].has(word)))return;
+    const ru=to==="ru",stem=spelling(name,syllablesByLanguage[to],ru?"":"-");
+    const suffix=particle==="아"?(ru?"а":"a"):(ru?"я":"ya");
+    const address=stem[0]+"-"+stem+"-"+suffix+(pause==="…"?"… ":", ");
+    const question=ru?(polite?"вы":"ты")+" уже здесь":"you’re here"+(already?" already":"");
+    return address+question+end;
+  }
+  // 출발 and 도착 describe opposite directions. A reported departure
+  // (-한대, -한다고 해) must not become an announcement of an arrival.
+  // Require a transport subject and an actual reversal in the local draft.
+  const transit={
+    배:["ship","корабль","отходит"],페리:["ferry","паром","отходит"],여객선:["passenger ship","пассажирский теплоход","отходит"],
+    버스:["bus","автобус","отправляется"],고속버스:["express bus","междугородний автобус","отправляется"],
+    기차:["train","поезд","отходит"],열차:["train","поезд","отходит"],지하철:["subway train","поезд метро","отходит"],
+    비행기:["plane","самолёт","вылетает"],항공편:["flight","рейс","вылетает"]
+  };
+  function reversedDeparture(line,draft,to){
+    const parts=/^(?:(서둘러(?:요|라)?|서두르세요|서두르자|빨리)([.!…]?))?(첫|마지막|다음)?([가-힣]{1,4}?)(?:이|가|은|는)?(곧|이제곧|잠시후|금방)?출발(?:한대(?:요)?|한다고(?:해|해요|합니다)|할거래(?:요)?)([.!…]*)$/u.exec(line);
+    if(!parts)return;
+    const [,hurry,stop,order,subject,soon,end]=parts;
+    if(!Object.hasOwn(transit,subject))return;
+    const ru=to==="ru";
+    if(ru){
+      if(!/(?:^|[^\p{L}])(?:прид[её]т|прибудет|прибывает|приедет|приплыв[её]т|прилетит|подойд[её]т|приходит|приезжает|прилетает|приплывает)(?!\p{L})/iu.test(draft)||
+         /(?:отправ|отход|отойд|уед|уход|уйд|вылет|отплы)/iu.test(draft))return;
+    }else if(!/\b(?:arriv(?:es?|ing|ed)|comes?|coming|be here|approach(?:es|ing)?)\b/iu.test(draft)||
+        /\b(?:leav\w*|left|depart\w*|set(?:s|ting)? sail|tak(?:es?|ing) off)\b/iu.test(draft))return;
+    const [noun,subjectRu,verb]=transit[order&&subject==="배"?"페리":subject];
+    const modifier=order?{첫:["first","первый"],마지막:["last","последний"],다음:["next","следующий"]}[order][ru?1:0]+" ":"";
+    let lead="";
+    if(hurry){
+      const polite=hurry.endsWith("요"),together=hurry==="서두르자";
+      lead=(ru?together?"Поторопимся":polite?"Поторопитесь":hurry==="빨리"?"Скорее":"Поторопись":
+        together?"Let’s hurry":polite?"Please hurry":"Hurry up")+(stop||"!")+" ";
+    }
+    return lead+(ru?"Говорят, "+modifier+subjectRu+(soon?" скоро ":" ")+verb:
+      "They say the "+modifier+noun+(subject==="비행기"?" takes off":" leaves")+(soon?" soon":""))+end;
+  }
   function localDialogue(text,to,scene,draft){
     if(!["en","ru"].includes(to)||!/[가-힣]/u.test(text))return;
+    // This entry point receives offline dialogue only. Leave preflight
+    // empty so the model sees the complete source, including the stutter.
+    if(draft&&/(?:왔|오셨|도착했|출발)/u.test(text)){
+      const line=text.normalize("NFKC").replace(/\s+/gu,"").replace(/\.{2,}/gu,"…");
+      const repair=line.includes("출발")?reversedDeparture(line,draft,to):lostAddress(line,draft,to);
+      if(repair)return repair;
+    }
     return koreanLettering(text,to)||spokenKorean(text,draft,to,scene);
   }
   return {translate,soundEffect,localDialogue,rejectCopies,maxLines,maxCharacters,canRetry:()=>Date.now()>=waitUntil};

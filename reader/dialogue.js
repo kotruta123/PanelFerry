@@ -685,6 +685,58 @@ const FerryDialogue=(()=>{
     return text.replace(/(^|[。！？…、,「\n])((?:今日|明日|明後日|昨日|一昨日|きょう|あす|あした|あさって|きのう|今週末|週末|来週|今夜|今朝|夕方|午後|午前中?|[月火水木金土日]曜(?:日)?)(?:の(?:朝|夜|午後|午前中?))?(?:には|から|まで|こそ|は|も)?[、,]?)晴れ(る|た|ます|ました|そう|ない)(?![\p{Script=Han}\p{Script=Katakana}])/gu,
       (_,boundary,when,form)=>boundary+when+"晴れた天気に"+forms[form]);
   }
+  // An isolated Korean chapter heading can lose its noun during a pivot
+  // translation. In particular 배 can mean a boat, a pear or one's stomach.
+  // Require nautical evidence in the nearby scene before choosing a vessel.
+  // Each entry includes the Russian preposition for the boarding action.
+  const transit={
+    기차:["train","поезд","на"],열차:["train","поезд","на"],버스:["bus","автобус","в"],
+    전철:["train","электричку","в","электричка"],비행기:["plane","самолёт","на"],
+    배:["ferry","паром","на"],여객선:["passenger ship","теплоход","на"],페리:["ferry","паром","на"]
+  };
+  const meetingPlaces={
+    부두:["the pier","на причале"],선착장:["the landing","на пристани"],항구:["the harbor","в порту"],
+    역:["the station","на станции"],정류장:["the bus stop","на остановке"],공항:["the airport","в аэропорту"],
+    학교:["school","в школе"],공원:["the park","в парке"],광장:["the square","на площади"],
+    카페:["the café","в кафе"],다리:["the bridge","на мосту"]
+  };
+  const weather={
+    폭풍:["the storm hit","начала шторма"],태풍:["the typhoon hit","начала тайфуна"],
+    비:["it started raining","начала дождя"],눈:["it started snowing","начала снегопада"]
+  };
+  function localNarration(text,to,scene,heading=false){
+    if(!["en","ru"].includes(to)||!text||text.length>180||!/[가-힣]/u.test(text))return;
+    const body=normalize(text),ru=to==="ru";
+    // Only strip a publisher suffix if the heading itself is independently
+    // present in the page. Keep numbered chapter/volume metadata.
+    const parts=heading?body.split(/\s+[·|—]\s+/u):[body];
+    if(parts.length>1&&(parts.length!==2||!/^[a-z][a-z .'-]+$/iu.test(parts[1])||
+        !scene.split("\n").includes(parts[0])))return;
+    const ride=/^(?:(두 사람|둘|그들|우리)(?:은|는|이|가)\s*)?(첫|마지막)\s*(기차|열차|버스|전철|비행기|배|여객선|페리)(?:에\s*(올랐다|탔다))?([.!。]?)$/u.exec(parts[0]);
+    if(ride){
+      const [,who,when,vehicle,action,end]=ride;
+      if(Boolean(who)!==Boolean(action)||!action&&!heading)return;
+      if(vehicle==="배"&&!action&&!/(?:부두|선착장|항구|승선|배가\s*(?:곧\s*)?(?:출발|도착|떠나)|배에\s*(?:올랐|탔))/u.test(scene))return;
+      const [noun,object,prep,subject=object]=transit[vehicle],first=when==="첫";
+      const mark=end==="。" ? "." : end;
+      if(!ru){
+        const subjects={"두 사람":"The two of them",둘:"They both",우리:"We",그들:"They"};
+        return (who?subjects[who]+" boarded the ":"The ")+(first?"first ":"last ")+noun+mark;
+      }
+      const adjective=subject===object?(first?"первый":"последний"):
+        action?(first?"первую":"последнюю"):(first?"первая":"последняя");
+      if(!action)return adjective[0].toUpperCase()+adjective.slice(1)+" "+subject+mark;
+      const actor=who==="우리"?"Мы":who==="그들"?"Они":"Они оба";
+      return actor+" сели "+prep+" "+adjective+" "+object+mark;
+    }
+    // -기로 했다 expresses an agreement/plan, not a completed meeting.
+    const meet=/^(?:(두 사람|둘|그들|우리)(?:은|는|이|가)\s*)?(폭풍|태풍|비|눈)(?:이|가)\s*오기\s*전에\s*(부두|선착장|항구|역|정류장|공항|학교|공원|광장|카페|다리)에서\s*만나기로\s*했다([.。]?)$/u.exec(body);
+    if(!meet)return;
+    const [,who,event,place,end]=meet,mark=end?".":"";
+    if(ru)return (who==="우리"?"Мы ":who?"Они ":"")+(who?"договорились":"Договорились")+
+      " встретиться "+meetingPlaces[place][1]+" до "+weather[event][1]+mark;
+    return (who==="우리"?"We agreed":who?"They agreed":"The plan was")+" to meet at "+meetingPlaces[place][0]+" before "+weather[event][0]+mark;
+  }
   // Spanish first-person agreement is evidence about the speaker. Third
   // person nouns and vocatives are not. Carry it only through a continuous
   // run of captions, never across alternating speech bubbles.
@@ -711,5 +763,5 @@ const FerryDialogue=(()=>{
       region.effect==="illustrated"&&region.confidence>=.75||
       region.effect==="tilted"&&region.graphic?.print&&region.confidence>=.81||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,directQuestion,caption,spanishVoices,localInput,savedLookup,chapterVocabulary};
+  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,directQuestion,caption,spanishVoices,localInput,localNarration,savedLookup,chapterVocabulary};
 })();

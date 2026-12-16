@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.14.0 (build 47) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.14.1 (build 48) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -20,6 +20,12 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 ## Web release
 
 Run `node tools/build_pages.mjs` from the repository root with Node.js 22 to build `outputs/pages/`. For a synchronized release, run the Pages workflow on `main`. Verify the deployed reader and the matching Android downloads in the GitHub prerelease. This workflow does not submit to Google Play.
+
+## 2.14.1 release notes
+
+- When the scanner sees the same scenery on both sides of a white balloon, it now checks the actual interior before erasing ink or sizing the translation. This fixes a blue patch and words placed across the balloon outline in the second Korean test panel.
+- Includes the covered scan, lettering and OCR updates from 2.14.0. A follow-up Android reading test caught a lost speaker address and a departure translated as an arrival. For English and Russian, the local reader can now repair these specific Korean constructions after checking the draft. It also distinguishes a planned meeting from a completed one and keeps the transport noun in short headings when nearby text supports it.
+- The same checks apply to offline fallback after an automatic cloud request. A successful cloud translation, an explicit saved phrase or a manual correction takes priority. Open the source again to produce a new translation; previously saved chapters are not silently rewritten.
 
 ## 2.14.0 release notes
 

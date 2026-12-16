@@ -1022,6 +1022,58 @@ if(chrome){
     assert.equal(gradient.ocrReview,false);
     assert.deepEqual(gradient.regions.map(region=>region.text.replace(/[^가-힣]/gu,"")),["스슬아왔어"]);
     console.log("Chromium and bundled Korean OCR recovered both printed lines in the original and gray-blue fixture.");
+    async function ferryBalloon(src){
+      const img=new Image();img.src=src;await img.decode();
+      const {naturalWidth:w,naturalHeight:h}=img;
+      const panel=document.createElement("canvas");panel.width=w;panel.height=h;
+      const ctx=panel.getContext("2d",{willReadFrequently:true});
+      ctx.drawImage(img,0,0);
+      const original=ctx.getImageData(0,0,w,h).data;
+      const box=(x,y,width,height)=>[x/w,y/h,width/w,height/h];
+      // Actual native detector padding spans the shoulders of the balloon.
+      const row={text:"서둘러. 마지막 배가 곧 출발한대!",lang:"ko",paddle:true,cropped:true,confidence:.9949,
+        box:box(145,123,437,117),ink:[box(145,123,437,60),box(234,181,263,59)],
+        translated:"Поторопись. Говорят, последний паром скоро отходит!"};
+      const layer=FerryLettering.inspect(img,row,[row]);
+      if(!layer)return {failed:"no layer"};
+      const [x,y]=layer.box;
+      const mask=document.createElement("canvas");mask.width=layer.w;mask.height=layer.h;
+      mask.getContext("2d").putImageData(new ImageData(layer.rgba,layer.w,layer.h),0,0);
+      ctx.drawImage(mask,Math.round(w*x),Math.round(h*y));
+      const cleaned=ctx.getImageData(0,0,w,h).data;
+      const exterior=i=>original[i]===23&&original[i+1]===43&&original[i+2]===45||
+        original[i]===187&&original[i+1]===214&&original[i+2]===214;
+      let ink=0,residue=0,stains=0,changed=0;
+      for(let v=123;v<=240;v++)for(let u=136;u<=588;u++){
+        const i=4*(w*v+u);
+        if(exterior(i))continue;
+        if(original[i+1]<210){
+          ink++;
+          if(cleaned[i+1]<235)residue++;
+        }
+        if(Math.min(cleaned[i],cleaned[i+1],cleaned[i+2])<235)stains++;
+      }
+      for(const text of [row.translated,"Hurry up. They say the last ferry leaves soon!"]){
+        row.translated=text;
+        const patch=FerryLettering.patch(img,row,[row]);
+        if(!patch)return {failed:"no patch"};
+        const tile=new Image();tile.src="data:image/png;base64,"+patch.data;await tile.decode();
+        ctx.drawImage(img,0,0);
+        ctx.drawImage(tile,Math.round(patch.box[0]*w),Math.round(patch.box[1]*h));
+        const rendered=ctx.getImageData(0,0,w,h).data;
+        for(let v=0;v<360;v++)for(let u=0;u<w;u++){
+          const i=4*(w*v+u);
+          if(!exterior(i))continue;
+          if(Math.abs(original[i+1]-rendered[i+1])>3)changed++;
+        }
+      }
+      return {ink,residue,stains,changed,frame:layer.textFrame||layer.frame,color:layer.background};
+    }
+    const repaired=await browser.evaluate("("+ferryBalloon.toString()+")('korean-panel-2.png')");
+    assert.ok(!repaired.failed&&repaired.ink>10000,JSON.stringify(repaired));
+    assert.equal(repaired.stains+repaired.residue,0,"The erasure should restore white paper, not the surrounding blue sky.");
+    assert.equal(repaired.changed,0,"Keep translated text and source cleanup inside the oval, including the website patch.");
+    assert.ok(repaired.frame[2]<.68,"The entire width of the panel is not available for lettering.");
     await browser.evaluate(`void(async()=>{
       const script=document.createElement("script");script.src="paddle.js";
       await new Promise(resolve=>{script.onload=resolve;document.head.append(script);});

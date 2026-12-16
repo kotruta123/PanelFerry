@@ -1225,6 +1225,23 @@ const FerryLettering=(()=>{
         (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||
         (captions&&!region.paddle&&lines.length>1&&printedLayer(pixels,w,h,lines,edges))||
         repair(pixels,w,h,lines)||curvedPaper(pixels,w,h,lines,region)||pastelPaper(pixels,w,h,lines,region);
+      // Both side samples can agree because the search for clipped ink
+      // reached both shoulders of an oval. If the interior is white but
+      // the proposed fill is not, retry a tighter crop before balloonSpace
+      // can mistake the surrounding scenery for extra typesetting space.
+      if(captions&&layer?.uniform&&!layer.white&&layer.rows){
+        let conflicts=0;
+        for(let row=0;row<h;row+=2){
+          if(Math.min(...layer.rows[row])>=225)continue;
+          let white=0,samples=0;
+          for(let col=w>>2;col<w*.75;col+=4){
+            const p=(row*w+col)*4;
+            if(Math.min(pixels[p],pixels[p+1],pixels[p+2])>=246)white++;
+            samples++;
+          }
+          if(white>samples*.6&&++conflicts>Math.max(1,h*.025))return null;
+        }
+      }
       // Short printed reactions can use headline type even without an
       // exclamation point. Preserve that emphasis on verified uniform paper.
       const enlarged=burst||region.paddle&&!region.outlined&&layer?.uniform&&lines.length===1&&

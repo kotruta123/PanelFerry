@@ -38,7 +38,7 @@ const translate=async(lang,rows,to,engine="device",options={})=>{
     {engine,...options});
   return Array.from(result.items[0].regions);
 };
-const lines=rows=>rows.map(row=>row.translated);
+const lines=rows=>Array.from(rows,row=>row.translated);
 const questions={
   ja:"どうして？",ko:"왜?",zh:"为什么？",en:"Why?",es:"¿Por qué?"
 };
@@ -713,3 +713,117 @@ assert.equal(sameScene.items[1].regions[0].translated,"Соль!");
 assert.equal(sameScene.items[1].regions[0].chapterTerm,true);
 assert.ok(![...memory.values()].includes("Соль!"),"A chapter-specific name is not a global cache entry.");
 console.log("Five 10-panel scenes needed five instead of ten requests: 10 name calls reused verified introductions. Weak, edited and contradictory evidence was excluded.");
+
+// Bad compact drafts from the Android fixture. Run through the actual device
+// routing to check that the model still receives the unshortened addressee.
+const koreanRepair=vm.runInContext("FerryHorde.localDialogue",env);
+const originalCompact=env.PanelHost.compact;
+const arrival="스,슬아 왔어?",departure="서둘러. 마지막 배가 곧 출발한대!";
+for(const [to,wrong,expected] of [
+  ["ru",["Ты пришел, ты?","Спешите. Последний корабль скоро придет!"],
+    ["С-Сыль-а, ты уже здесь?","Поторопись. Говорят, последний паром скоро отходит!"]],
+  ["en",["Did you come, are you?","Hurry up. The last ship will come soon!"],
+    ["S-Seul-a, you’re here?","Hurry up. They say the last ferry leaves soon!"]]
+]){
+  let calls=0;
+  env.PanelHost.compact=raw=>{
+    const r=JSON.parse(raw);calls++;
+    assert.deepEqual(r.texts,[arrival,departure]);
+    env.panelDeviceReply({id:r.id,texts:wrong});
+  };
+  const source=[{text:arrival,sourceLines:["스,슬아","왔어?"]},
+    {text:departure,sourceLines:["서둘러. 마지막 배가","곧 출발한대!"]}];
+  const out=await translate("ko",source,to,"device",{fresh:true});
+  assert.deepEqual(lines(out),expected);
+  assert.equal(calls,1);
+  assert.ok(out.every(row=>row.translationProvider==="On-device translation"));
+  const fromCache=await translate("ko",source,to);
+  assert.deepEqual(lines(fromCache),expected);
+  assert.equal(calls,1);
+  const edits=await translate("ko",[{...source[0],edited:true,translated:wrong[0]},source[1]],to,
+    "device",{savedPhrases:[{source:departure,sourceLang:"ko",target:to,translation:wrong[1]}]});
+  assert.deepEqual(lines(edits),wrong);
+  const prose=await env.FerryDevice.translate({lang:"ko",items:[arrival,departure].map(text=>({text,lang:"ko",type:"text"}))},
+    to,"",()=>{},()=>true,()=>true,{engine:"device",fresh:true});
+  assert.deepEqual(Array.from(prose.items,r=>r.translated),wrong,"Only spoken dialogue can use vocative repair.");
+  assert.equal(calls,2);
+}
+env.PanelHost.compact=originalCompact;
+for(const [text,lang,draft,expected] of [
+  ["스, 슬아... 왔어...?", "ru","Ты пришла?","С-Сыль-а… ты уже здесь…?"],
+  ["미, 민준아… 도착했어요…?!","en","Did you arrive?","M-Min-jun-a… you’re here…?!"],
+  ["소, 소라야 벌써 왔어?","en","Have you come?","S-So-ra-ya, you’re here already?"],
+  ["하, 하늘아 왔니？","ru","Ты пришёл?","Х-Ханыль-а, ты уже здесь?"],
+  ["첫 기차는 잠시 후 출발한다고 해요.","en","The first train arrives shortly.","They say the first train leaves soon."],
+  ["서두르세요! 다음 비행기는 곧 출발할 거래요!","ru","Следующий самолёт скоро прилетит!","Поторопитесь! Говорят, следующий самолёт скоро вылетает!"],
+  ["버스가 금방 출발한대요…","ru","Автобус скоро приедет…","Говорят, автобус скоро отправляется…"],
+  ["배가 곧 출발한대.","en","The ship is coming soon.","They say the ship leaves soon."],
+  ["다음 열차가 출발한다고 합니다!","ru","Следующий поезд прибывает!","Говорят, следующий поезд отходит!"]
+]){
+  assert.equal(koreanRepair(text,lang,""),undefined,"Preserve raw input for the model.");
+  assert.equal(koreanRepair(text,lang,"",draft),expected);
+}
+for(const [text,lang,draft] of [
+  [arrival,"ru","С-Сэуль-а… ты пришла?"],
+  [arrival,"en","Seul-ah, you made it?"],
+  ["스, 민준아 왔어?","en","Did you come?"],
+  ["미, 민준야 왔니?","ru","Ты пришёл?"],
+  ["지, 지수아 왔니?","ru","Ты пришла?"],
+  ["어, 엄마야 왔니?","en","You’re here?"],
+  ["소, 소라야 안 왔어?","en","You came?"],
+  ["소, 소라야 왔어.","ru","Ты уже здесь."],
+  [departure,"en","Hurry! The last ferry is about to leave."],
+  [departure,"ru","Скорее! Говорят, скоро отойдёт последний паром!"],
+  ["기차가 곧 도착한대!","en","The train is arriving soon!"],
+  ["버스가 곧 출발하지 않는대.","ru","Автобус не приедет."],
+  ["배가 출발한대?","ru","Корабль придёт?"],
+  ["버스가 출발한대.","en","The bus leaves when the train arrives."],
+  ["선생님이 출발한대.","en","The teacher is coming."],
+  ["배가 출발했대.","en","The ship has arrived."]
+])assert.equal(koreanRepair(text,lang,"",draft),draft,text);
+console.log("Korean compact dialogue retains stammered names and reported departures; valid drafts, edits, prose, arrivals and negations remain untouched.");
+
+const travelPage={lang:"ko",title:"마지막 배 · Travel Comics",items:[
+  {type:"text",lang:"ko",text:"마지막 배",level:1},
+  {type:"text",lang:"ko",text:"폭풍이 오기 전에 부두에서 만나기로 했다."},
+  {type:"text",lang:"ko",text:"두 사람은 마지막 배에 올랐다."}
+]};
+const translateTravel=(to,options,doc=travelPage)=>env.FerryDevice.translate(doc,to,"",()=>{},()=>true,()=>true,options);
+const expectedTravel=["Последний паром","Договорились встретиться на причале до начала шторма.","Они оба сели на последний паром."];
+for(const engine of ["device","portable"]){
+  const d=await translateTravel("ru",{engine,fresh:true});
+  assert.equal(d.translatedTitle,expectedTravel[0]);
+  assert.deepEqual(lines(d.items),expectedTravel);
+  const en=await translateTravel("en",{engine,fresh:true});
+  assert.deepEqual(lines(en.items),["The last ferry","The plan was to meet at the pier before the storm hit.",
+    "The two of them boarded the last ferry."]);
+}
+assert.equal(dialogue.localNarration("첫 기차","ru","",true),"Первый поезд");
+assert.equal(dialogue.localNarration("우리는 첫 버스에 탔다.","ru",""),"Мы сели в первый автобус.");
+assert.equal(dialogue.localNarration("눈이 오기 전에 공원에서 만나기로 했다.","en",""),"The plan was to meet at the park before it started snowing.");
+assert.equal(dialogue.localNarration("우리도 마지막 배에 탔다.","ru",""),undefined);
+assert.equal(dialogue.localNarration("마지막 배","ru","과수원의 나무",true),undefined);
+assert.equal(dialogue.localNarration("마지막 배 · Chapter 12","ru","마지막 배\n선착장",true),undefined);
+assert.equal(dialogue.localNarration("두 사람은 마지막 배에 오르지 않았다.","ru",""),undefined);
+assert.equal(dialogue.localNarration("비가 오기 전에 역에서 만나기로 했다.","es",""),undefined);
+env.fetch=async(_,options)=>reply(JSON.parse(options.body).texts.map(()=>"Корабль уже у причала."));
+const assistedKorean={engine:"device",contextAI:true,fresh:true};
+const onlineTravel=await translateTravel("ru",assistedKorean);
+assert.ok(onlineTravel.items.every(r=>r.translationProvider==="Context AI"));
+const onlineDialog=await translate("ko",[departure],"ru","device",assistedKorean);
+assert.equal(onlineDialog[0].translationProvider,"Context AI");
+assert.equal(onlineDialog[0].translated,"Корабль уже у причала.");
+env.FerryAccount.aiSession=async()=>{throw Error("Offline test");};
+env.PanelHost.compact=raw=>{
+  const r=JSON.parse(raw);
+  assert.deepEqual(r.texts,[departure]);
+  env.panelDeviceReply({id:r.id,texts:["Спешите. Последний корабль скоро придет!"]});
+};
+const fallbackTravel=await translateTravel("ru",assistedKorean);
+assert.deepEqual(lines(fallbackTravel.items),expectedTravel);
+const fallbackDialog=await translate("ko",[departure],"ru","device",assistedKorean);
+assert.match(fallbackDialog[0].translated,/отходит!/u);
+assert.ok(fallbackDialog[0].aiIssue);
+env.PanelHost.compact=originalCompact;
+env.FerryAccount.aiSession=priorSession;
+console.log("Transit narration and complete spoken lines use scene evidence in both local routes and during automatic fallback.");

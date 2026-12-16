@@ -1,5 +1,13 @@
 # Panel Ferry verification
 
+## 2.14.1 · Korean offline reading follow-up · December 16, 2026
+
+The second Korean test balloon also exposed a renderer failure: matching outer edges were sky, not paper. A new Chromium regression replays the Android geometry on the actual fixture and checks the decoded publisher patch as well as the raw cleanup. The available frame narrowed from 99.58% of the panel to 65.14%. None of the 10,971 dark lettering pixels counted by the test remained, and the measured sky and outline pixels were unchanged. On the Android emulator the complete Russian text fit inside on three lines. This test exercises both English and Russian display strings.
+
+On the Android API 35 emulator the public Korean test chapter opened behind the cover and both lines were painted, but reviewing the resulting words exposed an error missed by the geometry checks: a reported departure had become an arrival. The revised translation retained the stammered addressee and reported a departure in both English and Russian. The full Russian reader journey showed the correct title and boarding action. Repeating the visit reused the local OCR and translation caches. Tests cover other names and modes of travel, different weather and meeting places, negation, already correct drafts, private edits and an automatic AI fallback without a connected session. These are language-specific safeguards, not a general guarantee of fluent offline translation.
+
+Additional public checks on scanner 54 followed Pepper & Carrot episodes 3–6 across five languages (20 editions, 170 page references). Ten additional Android pages from episodes 4 and 6 produced 90 regions and 74 non-incomplete lines with Russian-script output. Twenty had no coordinates; 46 of the remaining 54 were accepted for placement. Together with the 13 public pages below, this is 92 of 107 positioned lines placed and 38 transcript-only lines. This is coverage, not a human quality rating.
+
 ## 2.14.0 · Covered scanning, vocabulary and lettering · December 16, 2026
 
 Android build 47, scanner 54 and web. Baseline: 2.13.5. These measurements describe the listed fixtures, not a guarantee of accuracy, reading quality or capacity on other chapters.

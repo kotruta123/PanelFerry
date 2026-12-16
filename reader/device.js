@@ -378,7 +378,7 @@
       localLines.forEach((row,i)=>{
         if(!speech.has(row))return;
         previous.set(row,localLines[i-1]?.text);
-        if(!cloud&&["en","ru"].includes(to)&&/[가-힣]/u.test(row.text))
+        if(["en","ru"].includes(to)&&/[가-힣]/u.test(row.text))
           scenes.set(row,localLines.slice(Math.max(0,i-8),i+5).map(r=>r.text.trim()).join("\n"));
       });
     }
@@ -390,6 +390,13 @@
       return FerryLanguage.detect(rec.text,doc.lang||"und");
     };
     const lookup=FerryDialogue.savedLookup(options.savedPhrases,to);
+    // Include nearby narration in local sense disambiguation, even while
+    // artwork is still scanning. Do not send this window to any provider.
+    const narration=(!cloud||assisted)&&["ru","en"].includes(to)&&all.some(r=>!speech.has(r)&&/[가-힣]/u.test(r.text))
+      ?[...(options.neighbors?.before||[]).slice(-5),...all.slice(0,12),...(options.neighbors?.after||[]).slice(0,4)]
+        .filter(row=>!row.edited&&!row.manual&&!row.incomplete&&!lookup?.has(row.text))
+        .map(row=>row.text?.slice(0,200)).join("\n"):"";
+    const narrativeBackup=new Map();
     const vocabulary=options.fresh||options.retrying?undefined:
       Object.hasOwn(options,"vocabulary")?options.vocabulary:FerryDialogue.chapterVocabulary([],0,doc.items,to,lookup);
     const ordered=all.filter(rec=>{
@@ -404,6 +411,15 @@
       if(saved){
         rec.translated=saved;rec.translationProvider="Saved translation";delete rec.translationIssue;delete rec.aiIssue;
         engines.add(rec.translationProvider);return false;
+      }
+      if(narration&&!speech.has(rec)&&(!override||override==="ko")&&(rec===title||sourceOf(rec)==="ko")){
+        const resolved=FerryDialogue.localNarration(rec.text,to,narration,rec===title||!!rec.level);
+        if(resolved&&assisted)narrativeBackup.set(rec,resolved);
+        else if(resolved){
+          rec.translated=resolved;rec.translationProvider="Translation memory";
+          delete rec.translationIssue;delete rec.aiIssue;
+          engines.add(rec.translationProvider);return false;
+        }
       }
       if(vocabulary&&speech.has(rec)){
         const recalled=vocabulary.recall(rec,sourceOf(rec));
@@ -425,7 +441,7 @@
         const sound=typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(rec.text,to,drawn,rec.graphic,effects);
         if(drawn)effects.push(rec.text);
         const local=sound||(!cloud&&!drawn&&FerryDialogue.localReply(rec.text,sourceOf(rec),to,previous.get(rec),rec))||
-          (scenes.has(rec)&&typeof FerryHorde!=="undefined"&&FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec)));
+          (!cloud&&scenes.has(rec)&&typeof FerryHorde!=="undefined"&&FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec)));
         if(local){
           if(community&&!drawn)reactions.push(rec.text);
           rec.translated=local;
@@ -447,7 +463,7 @@
         lines.every(line=>FerryDialogue.clean(line,from)===lines[0]);
       const contextual=cloud&&!repetition?(ai?"ai":true):false;
       const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",contextual,lines):[rec.text];
-      const backup=assisted&&lettering&&!FerryDialogue.isEffect(rec)?FerryDialogue.localReply(rec.text,from,to,previous.get(rec),rec):undefined;
+      const backup=assisted&&lettering&&!FerryDialogue.isEffect(rec)?FerryDialogue.localReply(rec.text,from,to,previous.get(rec),rec):narrativeBackup.get(rec);
       const caption=lettering&&FerryDialogue.caption(rec)&&(!FerryDialogue.isEffect(rec)||!!rec.graphic?.print);
       return {rec,from,lettering,caption,voice:voices.get(rec),backup,parts:units.flatMap(split)};
     });
@@ -545,6 +561,14 @@
     });
     if(done)engines.add(ai?aiName:"Translation memory");
     const update=()=>progress("Translating text and dialogue",done,entries.length);
+    // Apply scene-specific repairs after cache lookup, both for the early
+    // preview and the final text. Never rewrite a successful online draft.
+    function renderDraft(rec,refs){
+      const draft=stitch(refs.map(job=>speech.has(rec)?smoothDialogue(job.value,to):job.value),to);
+      if(scenes.has(rec)&&(!cloud||refs.every(job=>job.aiIssue))&&typeof FerryHorde!=="undefined")
+        return FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec),draft)||draft;
+      return draft;
+    }
     // A translated heading, a second language, or a single local fallback
     // can still be pending. Publish only validated complete bubbles meanwhile.
     function previewReady(){
@@ -552,7 +576,7 @@
       let changed=false;
       for(const [rec,refs] of links){
         if(!speech.has(rec)||!refs.length||!refs.every(job=>job.value))continue;
-        const text=stitch(refs.map(job=>smoothDialogue(job.value,to)),to);
+        const text=renderDraft(rec,refs);
         if(rec.translated===text)continue;
         rec.translated=text;changed=true;
       }
@@ -790,12 +814,7 @@
     check();
     for(const [rec,refs] of links){
       const stalled=refs.find(j=>j.issue||!j.value);
-      rec.translated=stalled?rec.text:stitch(refs.map(j=>speech.has(rec)?smoothDialogue(j.value,to):j.value),to);
-      // Apply speaker and context repairs after cache lookup. A different
-      // panel may reuse the same draft with different neighboring dialogue.
-      if(!stalled&&scenes.has(rec)&&typeof FerryHorde!=="undefined"){
-        rec.translated=FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec),rec.translated)||rec.translated;
-      }
+      rec.translated=stalled?rec.text:renderDraft(rec,refs);
       if(stalled)rec.translationIssue=stalled.issue||"Translation was unavailable for this passage.";
       if(!stalled)rec.translationProvider=[...new Set(refs.map(job=>job.provider))].join(" · ");
       const issue=refs.find(job=>job.aiIssue)?.aiIssue;
