@@ -953,6 +953,57 @@ const FerryLettering=(()=>{
     }
     return {italic,weight,cap};
   }
+  // A rounded balloon can put several corners of an otherwise clean OCR
+  // rectangle outside the paper. Try this only after ordinary repair fails.
+  function curvedPaper(data,w,h,lines,region){
+    if(region.paddle||region.effect||!region.cropped||region.outlined||region.glowing||
+        region.confidence<.72||!region.ink||lines.length<2||lines.length>12||w*h>260000||
+        lines.some(([x,y,a,b])=>a<b||b<8||x<1||y<1||x+a>=w||y+b>=h))return null;
+    let paper=0;
+    for(let i=0;i<data.length;i+=4){
+      if(data[i+3]!==255)return null;
+      if(Math.min(data[i],data[i+1],data[i+2])>=240)paper++;
+    }
+    if(paper<w*h*.57)return null;
+    const layer=printedLayer(data,w,h,lines,{bright:true});
+    if(!layer?.uniform||layer.white||Math.min(...layer.background)<235)return null;
+    // Every baseline must have dark, detached strokes. Reject even a
+    // partial glyph attached to a rim, or painting over nearby dark art.
+    const counts=new Uint32Array(lines.length);
+    const distance=new Uint8Array(w*h).fill(254);
+    let margin=0;
+    for(let y=0,p=0;y<h;y++)for(let x=0;x<w;x++,p++){
+      const i=p*4,alpha=layer.rgba[i+3],r=data[i],g=data[i+1],b=data[i+2];
+      if(Math.min(r,g,b)>210)continue;
+      if(chroma(r,g,b)>46){
+        if(alpha>16)return null;
+        continue;
+      }
+      const line=lines.findIndex(([l,t,a,b])=>x>=l&&y>=t&&x<l+a&&y<t+b);
+      if(line>=0){
+        if(Math.max(r,g,b)<155){
+          if(alpha<235)return null;
+          counts[line]++;distance[p]=0;
+        }
+      }else if(alpha>32&&!lines.some(([l,t,a,b])=>x>=l-2&&y>=t-2&&x<l+a+2&&y<t+b+2)){
+        if(++margin>3)return null;
+      }
+    }
+    if(counts.some((n,i)=>n<lines[i][2]*lines[i][3]*.018))return null;
+    // Do not fill the corners of a speech balloon with the sampled paper.
+    // Only the actual strokes and their antialiased edge can be changed.
+    spread(distance,w);
+    for(let i=0;i<distance.length;i++){
+      const p=i*4;
+      if(distance[i]>4||distance[i]>1&&chroma(data[p],data[p+1],data[p+2])>17)layer.rgba[p+3]=0;
+      // The end of a narrow line can sample the illustration outside
+      // the balloon. Keep this repair on the verified interior paper.
+      else if(layer.rgba[p+3])layer.rgba.set(layer.background,p);
+    }
+    layer.flat=false;
+    layer.reserve=Math.max(layer.reserve,Math.ceil(w*.07));
+    return layer;
+  }
   function sampleRepair(img,region,box,wide=false,foil=false){
     const W=img.naturalWidth,H=img.naturalHeight;
     const x=Math.floor(box[0]*W),y=Math.floor(box[1]*H),w=Math.ceil((box[0]+box[2])*W)-x,h=Math.ceil((box[1]+box[3])*H)-y;
@@ -1026,7 +1077,8 @@ const FerryLettering=(()=>{
         (captions&&lines.length>1&&(accent||paper*step>w*h*.28)&&
           printedLayer(pixels,w,h,accent?refined:lines,{lightBalloon:true,...edges}))||
         (region.cropped&&region.lang==="es"&&printedLayer(pixels,w,h,lines,{lightBalloon:true,...edges}))||
-        (captions&&!region.paddle&&lines.length>1&&printedLayer(pixels,w,h,lines,edges))||repair(pixels,w,h,lines);
+        (captions&&!region.paddle&&lines.length>1&&printedLayer(pixels,w,h,lines,edges))||
+        repair(pixels,w,h,lines)||curvedPaper(pixels,w,h,lines,region);
       // Short printed reactions can use headline type even without an
       // exclamation point. Preserve that emphasis on verified uniform paper.
       const enlarged=burst||region.paddle&&!region.outlined&&layer?.uniform&&lines.length===1&&

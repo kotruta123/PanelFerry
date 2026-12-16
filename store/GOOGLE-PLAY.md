@@ -1,6 +1,6 @@
 # Panel Ferry on Google Play
 
-Build 2.13.4 (45) · Android package `studio.panelferry.reader` · December 16, 2026
+Build 2.13.5 (46) · Android package `studio.panelferry.reader` · December 16, 2026
 
 ## Developer and app profiles
 

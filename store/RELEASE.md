@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.13.4 (build 45) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.13.5 (build 46) is a synchronized test release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -20,6 +20,11 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 ## Web release
 
 Run `node tools/build_pages.mjs` from the repository root with Node.js 22 to build `outputs/pages/`. For a synchronized release, run the Pages workflow on `main`. Verify the deployed reader and the matching Android downloads in the GitHub prerelease. This workflow does not submit to Google Play.
+
+## 2.13.5 release notes
+
+- The reader, guide, website view and PDF export can now replace more multi-line dialogue inside rounded white balloons. The extra pass checks the actual lettering and leaves angled borders and surrounding illustrations in place. It runs only if normal repair cannot handle the crop.
+- This build includes all 2.13.4 changes. The app keeps the original visible and offers **Text on this page** when a translated line cannot be placed reliably.
 
 ## 2.13.4 release notes
 

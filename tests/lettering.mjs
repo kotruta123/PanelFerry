@@ -437,6 +437,53 @@ assert.equal(art.inspect(img,korean[0],korean),null,"Changing the decoded image 
 // and below it would copy the surrounding artwork over the two shorter lines.
 const ovalLines=[[263,192,74,28],[210,226,180,28],[263,260,74,28]];
 const relative=([x,y,w,h])=>[x/width,y/height,w/width,h/height];
+// Native OCR returns a long middle line between two shorter ones. The
+// corners of its combined rectangle fall beyond the curved balloon rim.
+// Slanted strokes are generated directly to avoid platform font differences.
+for(const scenario of ["white","translucent","tinted","crossing","neighbor"]){
+  const paper=scenario==="tinted"?[236,193,160,255]:[255,255,255,scenario==="translucent"?140:255];
+  for(let y=150;y<330;y++)for(let x=165;x<435;x++){
+    const distance=((x-300)/104)**2+((y-240)/64)**2;
+    artwork.set(distance<1?paper:distance<1.075?[18,18,18,255]:[65,92,118,255],(y*width+x)*4);
+  }
+  let inkPixels=0;
+  for(const [x,y,w] of ovalLines)for(let col=x+4;col<x+w-6;col+=12){
+    for(let dy=0;dy<18;dy++){
+      const stroke=dy%8<2?8:2; // three crossbars on an inclined stem
+      const start=(y+5+dy)*width+col-Math.floor(dy/8);
+      for(let dx=0;dx<stroke;dx++)artwork.set([22,22,22,255],(start+dx)*4);
+      inkPixels+=stroke;
+    }
+  }
+  if(scenario==="crossing")for(let x=183;x<430;x++){
+    const y=240+Math.floor((x-300)/8);
+    artwork.set([18,18,18,255],(y*width+x)*4);
+  }
+  for(const [lang,text] of [["en","Could we catch that ferry?"],["ja","あの船、まだ間に合う？"]]){
+    const row={text,lang,box:relative([210,192,180,96]),ink:ovalLines.map(relative),confidence:.97,cropped:true};
+    const rows=[row];
+    if(scenario==="neighbor")rows.push({box:relative([300,230,60,30])});
+    const layer=art.inspect(img,row,rows);
+    if(scenario!=="white"){
+      assert.equal(layer,null,lang+": reject unsafe oval repair ("+scenario+").");
+      continue;
+    }
+    assert.ok(layer,lang+": a white oval can be repaired even with artwork in its corners.");
+    const left=Math.round(layer.box[0]*width),top=Math.round(layer.box[1]*height);
+    let restored=0,preserved=0;
+    for(let y=0;y<layer.h;y++)for(let x=0;x<layer.w;x++){
+      const original=artwork[((top+y)*width+left+x)*4],i=(y*layer.w+x)*4;
+      if(original===22&&layer.rgba[i+3]===255&&layer.rgba[i+1]>=245)restored++;
+      if(original===18||original===65){
+        assert.equal(layer.rgba[i+3],0,"Do not mask the rounded rim or the artwork beyond it.");
+        preserved++;
+      }
+    }
+    assert.equal(restored,inkPixels,"Completely remove all three slanted lines.");
+    assert.ok(preserved>100,"The fixture must exercise the non-paper corners.");
+  }
+  artwork.fill(255);
+}
 // Light narration over coloured paper and dark type on a shaded balloon:
 // only the ink should change, with the original grain under the new line.
 for(const light of [true,false]){

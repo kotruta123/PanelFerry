@@ -1,5 +1,13 @@
 # Panel Ferry verification
 
+## 2.13.5 · Rounded balloon follow-up · December 16, 2026
+
+Android build 46 and web. A native OCR crop that crosses the corners of a round balloon may now use a stroke-only repair after normal repair fails. The synthetic Japanese and English fixtures each cleared 1,944 glyph pixels without touching 2,821 rim and drawing pixels. Transparency, colored paper, a crossing line and a neighboring OCR region all prevented the fallback.
+
+On the Android API 35 emulator, the same ten 1,200-pixel public Pepper & Carrot pages (episodes 1–3, EN/ES/JA/KO/ZH) returned 67 regions with transcript assistance. In both builds 61 non-incomplete lines had Russian-script output without a translation error. Of these, 18 were transcript-only without coordinates; the number accepted for direct replacement by the canvas renderer rose from 31 to 38 of the other 43. The other five lacked a safe mask. The metric checks script and placement, not whether the translated words are correct. In particular, some local translations distorted names, and a Japanese line had an unnatural reading. Each case needs review against the original before publication. The 2.13.4 run also exercised xkcd 1, 2 and 353 separately: 11 regions, ten Russian-script outputs and three accepted placements, including a page without detected words.
+
+The local follow-up passed 29 checks, release lint, APK/AAB verification and web asset comparison. No cloud configuration, quota, account or billing changes were made.
+
 ## 2.13.4 Android and web test release · December 16, 2026
 
 Android build 45, scanner 53. Comparison: 2.13.3 (build 44). The experiments below are limited to these inputs; neither the recognition score nor elapsed time is a general guarantee.
