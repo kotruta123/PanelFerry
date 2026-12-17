@@ -1,6 +1,8 @@
 # Panel Ferry on Google Play
 
-Build 2.15.1 (50) · Android package `studio.panelferry.reader` · December 17, 2026
+Build 2.15.2 (51) · Android package `studio.panelferry.reader` · December 17, 2026
+
+Use the [submission checklist](PLAY-SUBMISSION-CHECKLIST.md) for the current blockers and final preflight. The repository contains an unsigned test bundle only; Play upload still requires the private upload key and Play App Signing setup.
 
 ## Developer and app profiles
 
@@ -67,6 +69,8 @@ Panel Ferry Plus снимает дневное ограничение на чи�
 ## Build and sign for internal testing
 
 The public test release contains a debug APK and unsigned AAB. Google Play needs a release AAB signed with your upload identity. Check the existing registered upload certificate before building. Keep the PKCS12 file, password and Google service account key outside this public repository.
+
+The listing below assumes production AdMob IDs are configured in the release build. If you publish with the IDs empty, ads are disabled; change the ads declaration and remove the ad-removal claim from the listing until a later release with the consent and AdMob setup completed.
 
 1. Prepare JDK 17 and Android SDK 36 with build tools 36.0.0. Set `PANELFERRY_KEYSTORE` to the absolute path to the authorized PKCS12 file with alias `panelferry`. Supply `PANELFERRY_STORE_PASSWORD` through a private local environment or secret manager. The release build uses the same password for the key and store.
 2. To activate ads, register this package in AdMob, create a banner unit, disable automatic refresh and publish the applicable consent messages under Privacy & messaging. Supply `PANELFERRY_ADMOB_APP_ID` and `PANELFERRY_ADMOB_BANNER_ID` from the same account. Leaving both empty disables release ad requests. Debug builds use Google demo IDs. [AdMob privacy setup](https://developers.google.com/admob/android/privacy)
