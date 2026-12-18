@@ -2062,7 +2062,7 @@ p[dir=auto] { unicode-bidi:plaintext; }
 @media(prefers-reduced-motion:no-preference) {
   @keyframes page-note { from {opacity:0; transform:translateY(4px)} }
   @keyframes reader-check { 0% {transform:scale(.88)} 58% {transform:scale(1.13)} }
-  [data-do=pageText]:not([hidden]),.dialog .find-results,.reader #chapterExtra {
+  [data-do=pageText]:not([hidden]),.dialog .find-results,.reader #chapterExtra,.reader .pending-piece {
     animation:page-note .16s ease-out;
   }
   .reader [data-do=bookmark][aria-pressed=true] .ic,

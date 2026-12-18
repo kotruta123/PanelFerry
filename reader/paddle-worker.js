@@ -21,25 +21,44 @@ async function run(model,tensor){
 async function detectText(detector,pixels,width,height,fullPage){
   if(fullPage)return run(detector,tensor(pixels,width,height,true));
   const stride=32,block=width*stride*4;
+  // A phone capture frequently ends between detector strides. The previous
+  // code treated that partial block as a complete 32-row block, which could
+  // feed undefined pixels to the ONNX tensor and shift the restored boxes.
+  // Keep the real row count and pad only the temporary detector input.
   const blank=[];
-  for(let offset=0;offset<pixels.length;offset+=block){
+  const sourceBlocks=[];
+  for(let offset=0,blockIndex=0;offset<pixels.length;offset+=block,blockIndex++){
+    const actualRows=Math.min(stride,height-blockIndex*stride);
+    if(actualRows<=0)break;
     let white=true;
-    for(let i=offset;i<offset+block;i+=4){
+    for(let i=offset;i<offset+actualRows*width*4;i+=4){
       if(pixels[i]<228||pixels[i+1]<228||pixels[i+2]<228){white=false;break;}
     }
     blank.push(white);
+    sourceBlocks.push({index:blockIndex,rows:actualRows});
   }
   const kept=[];
   for(let y=0;y<blank.length;y++){
     if(blank[y]&&blank[y-1]!==false&&blank[y+1]!==false)continue;
-    pixels.copyWithin(kept.length*block,y*block,(y+1)*block);
-    kept.push(y);
+    kept.push(sourceBlocks[y]);
   }
   if(!kept.length)return;
+  const packedHeight=kept.length*stride;
+  const needsPack=kept.length!==sourceBlocks.length||kept.some(source=>source.rows!==stride);
+  if(needsPack){
+    const packed=new Uint8ClampedArray(width*packedHeight*4);
+    packed.fill(255);
+    for(const [slot,source] of kept.entries()){
+      const start=source.index*block;
+      const end=start+source.rows*width*4;
+      packed.set(pixels.subarray(start,end),slot*block);
+    }
+    pixels=packed;
+  }
   // Tall scroll chapters also have wide blank margins, especially around
   // isolated replies. Trim only complete white columns outside all content.
   // Preserve 96px of context on either side and the model's 32px alignment.
-  const rows=kept.length*stride;
+  const rows=packedHeight;
   let left=0,right=width;
   if(width>=512){
     let lo=width,hi=0;
@@ -65,16 +84,19 @@ async function detectText(detector,pixels,width,height,fullPage){
   }
   const span=right-left;
   const map=await run(detector,tensor(pixels,span,rows,true));
-  if(kept.length===blank.length&&span===width)return map;
+  // A partial final block was padded above; restore it even when no gutter was removed.
+  if(!needsPack&&span===width)return map;
   // Restore coordinates before finding connected components. Both the line
   // recognizer and the lettering masks use the full, unmodified artwork.
   const restored=new Float32Array(width*height);
   const step=span*stride;
-  for(const [i,y] of kept.entries()){
-    if(span===width)restored.set(map.data.subarray(i*step,(i+1)*step),y*step);
-    else for(let j=0;j<stride;j++){
+  for(const [i,source] of kept.entries()){
+    const y=source.index*stride;
+    const actualRows=source.rows;
+    if(span===width)restored.set(map.data.subarray(i*step,i*step+actualRows*width),y*width);
+    else for(let j=0;j<actualRows;j++){
       const start=i*step+j*span;
-      restored.set(map.data.subarray(start,start+span),(y*stride+j)*width+left);
+      restored.set(map.data.subarray(start,start+span),(y+j)*width+left);
     }
   }
   return {trimmed:true,data:restored,dims:[1,1,height,width]};

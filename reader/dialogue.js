@@ -517,11 +517,23 @@ const FerryDialogue=(()=>{
   const nameScripts={ja:/^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー]{2,10}$/u,
     zh:/^[\p{Script=Han}]{2,5}$/u,ko:/^[가-힣]{2,6}$/u,ar:/^[\p{Script=Arabic}\p{M}]{2,20}$/u,
     th:/^[\p{Script=Thai}]{2,20}$/u,hi:/^[\p{Script=Devanagari}\p{M}]{2,20}$/u};
+  const nameConnectors=new Set(["da","das","de","del","della","di","do","dos","la","van","von","bin","ibn","al","ap","of",
+    // Common Cyrillic renderings of the same surname connectors.
+    "де","да","дел","ди","ла","ван","фон","бин","ибн","аль"]);
   function nameToken(word,lang){
-    if(!word||word.length>32||replies.has(lang+":"+replyKey(word)))return false;
+    if(!word)return false;
+    // OCR often inserts repeated spaces around a multi-part name. Collapse
+    // them before validating, while keeping the source spelling for output.
+    word=word.replace(/\s+/gu," ").trim();
+    if(word.length>48||replies.has(lang+":"+replyKey(word)))return false;
     if(Object.hasOwn(nameScripts,lang))return nameScripts[lang].test(word);
-    if(!/^\p{Lu}[\p{L}\p{M}’'-]+(?: \p{Lu}[\p{L}\p{M}’'-]+)?$/u.test(word))return false;
-    return lang==="ru"||lang==="uk"?/^[\p{Script=Cyrillic} \p{M}’'-]+$/u.test(word):/^[\p{Script=Latin} \p{M}’'-]+$/u.test(word);
+    const parts=word.split(" ");
+    if(parts.length>4)return false;
+    const cyrillic=lang==="ru"||lang==="uk";
+    const script=cyrillic?/^[\p{Script=Cyrillic}\p{M}’'-]+$/u:/^[\p{Script=Latin}\p{M}’'-]+$/u;
+    return parts.every((part,index)=>nameConnectors.has(part.toLowerCase())?
+      index>0&&index<parts.length-1:
+      /^\p{Lu}[\p{L}\p{M}’'-]+$/u.test(part)&&script.test(part));
   }
   function introduced(text,lang){
     if(!text||text.length>90||!Object.hasOwn(namePatterns,lang))return;
@@ -544,7 +556,7 @@ const FerryDialogue=(()=>{
     return name;
   }
   const modelDraft=/^(?:Context AI(?: image recognition)?|AI Horde|On-device translation|Android translation|Browser translation|OPUS-MT(?: via English)?)$/u;
-  const termKey=(lang,word)=>lang+":"+word.normalize("NFC").toLowerCase();
+  const termKey=(lang,word)=>lang+":"+word.normalize("NFC").replace(/\s+/gu," ").trim().toLowerCase();
   function label(row){
     return row.display===true&&row.text?.length<=40&&/^[\p{L}\p{M}][\p{L}\p{M}'’ -]+$/u.test(row.text)&&
       row.text.trim().split(/\s+/u).length<=5;

@@ -175,6 +175,20 @@ try{
   aligned(recycled);
   check(canvas().textContent==="Translated bubble"&&!document.querySelector("[data-panel-ferry-overlay] button"),
     "a translation must be directly on the artwork without an arrow");
+  // Re-registering the same DOM snapshot must preserve the active translation,
+  // but a changed target list must clear patches from the previous chapter.
+  layout.register([{type:"image",source:recycled.currentSrc,node:recycled},{type:"text",source:original,parts}]);
+  check(source.textContent==="Two target words","same-snapshot registration lost the active text");
+  const nextText=document.createElement("p");nextText.textContent="Next chapter heading";source.after(nextText);
+  const nextParts=[...nextText.childNodes].map(node=>({node,original:node.nodeValue,value:node.nodeValue}));
+  layout.register([{type:"image",source:recycled.currentSrc,node:recycled},{type:"text",source:original,parts:[...nextText.previousSibling.childNodes].map(node=>{const textNode=node.firstChild||node;return {node:textNode,original:textNode.nodeValue,value:textNode.nodeValue};})},{type:"text",source:"Next chapter heading",parts:nextParts}]);
+  check(source.textContent===original,"changed target registration retained a stale translation");
+  check(!document.querySelector("[data-panel-ferry-overlay]"),"old chapter artwork survived target replacement");
+  check(nextText.textContent==="Next chapter heading","new chapter text was altered by an old patch");
+  check(layout.receive({page:location.href,type:"text",ref:1,source:original,text:"Fresh translation"}),"new chapter text patch failed");
+  check(source.textContent==="Fresh translation","new chapter translation was not applied");
+  check(layout.receive({page:location.href,type:"text",ref:1,source:original,text:"Final translation"}),"repeated text patch failed");
+  check(source.textContent==="Final translation","repeated text swap left stale content");
   const quote=document.createElement("p");quote.textContent="Join InstaCams is a line from this page";source.after(quote);
   const first=document.createElement("aside");first.className="toast-card";
   const late=document.createTextNode("Loading…");first.append(late);

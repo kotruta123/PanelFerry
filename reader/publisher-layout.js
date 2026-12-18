@@ -6,6 +6,7 @@
   const layerSelector="[data-panel-ferry-overlay]";
   const maxPatchBytes=24000000;
   let targets=[],bySource=new Map(),translated=true,frame=0,staged=null,artBytes=0;
+  let registeredPage="",registeredSignature="";
   let review=false,placing=false;
   const text=new Map(),art=new Map(),layers=new Map();
   const sizes=typeof ResizeObserver==="function"?new ResizeObserver(redraw):null;
@@ -212,6 +213,34 @@
     for(const p of previous.rows.values())removeVisual(p);
     artBytes-=previous.bytes;art.delete(ref);
   }
+  function resetRegisteredState(){
+    // A source WebView can be reused across SPA chapter changes. Drop every
+    // patch tied to the previous snapshot before accepting the new target
+    // list; otherwise the same ref/source pair can briefly replay old text or
+    // lettering on the next chapter.
+    for(const p of text.values()){
+      const row=target(p,"text");
+      if(row)for(const part of row.parts||[])if(part.node?.isConnected&&part.node.nodeValue===part.value){
+        part.node.nodeValue=part.original;part.value=part.original;
+      }
+    }
+    text.clear();
+    for(const group of art.values())for(const p of group.rows.values())removeVisual(p);
+    art.clear();
+    staged=null;artBytes=0;
+    for(const [img,{portal}] of layers){sizes?.unobserve(img);portal.remove();}
+    layers.clear();
+  }
+  function normalizeRegisteredParts(list){
+    // Capture may snapshot a DOM node before the reset above restores its
+    // source text. Align the new row's baseline with the node that will be
+    // rendered, preventing the first patch from being rejected as stale.
+    for(const row of list)if(row?.type==="text")for(const part of row.parts||[]){
+      if(part?.node?.nodeType!==3)continue;
+      const value=part.node.nodeValue??"";
+      if(part.value!==value){part.original=value;part.value=value;}
+    }
+  }
   const validBox=box=>Array.isArray(box)&&box.length===4&&box.every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&
     box[2]>0&&box[3]>0&&box[0]+box[2]<=1.000001&&box[1]+box[3]<=1.000001;
   const color=value=>typeof value==="string"&&/^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(value);
@@ -257,6 +286,11 @@
     return false;
   }
   function register(list){
+    const page=pageKey(location.href);
+    const signature=page+"|"+list.map(row=>row.type+":"+row.source).join("\u001f");
+    if(registeredPage&&signature!==registeredSignature)resetRegisteredState();
+    normalizeRegisteredParts(list);
+    registeredPage=page;registeredSignature=signature;
     targets=list;bySource=new Map();
     for(const row of list){
       const id=key(row.type,row.source),matches=bySource.get(id)||[];

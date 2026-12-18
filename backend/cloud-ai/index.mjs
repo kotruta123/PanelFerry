@@ -22,7 +22,9 @@ const sourceGuidance=new Map([
   ["Simplified Chinese","For Chinese, preserve aspect, negation, measure words, kinship and register. Use simplified or traditional characters as written. Translate short reactions and sound effects by their function in the scene."],
   ["Traditional Chinese","For Chinese, preserve aspect, negation, measure words, kinship and register. Use simplified or traditional characters as written. Translate short reactions and sound effects by their function in the scene."],
   ["English","For English, resolve contractions, phrasal verbs, idioms and pronouns from the current speaker and nearby lines. Preserve register, humor and emphasis."],
-  ["Spanish","For Spanish, resolve clitics, omitted subjects, tú or usted and plural forms from the scene. Preserve accents, natural punctuation, register and idioms." ]
+  ["Spanish","For Spanish, resolve clitics, omitted subjects, tú or usted and plural forms from the scene. Preserve accents, natural punctuation, register and idioms."],
+  ["Romanian","For Romanian, preserve diacritics (ă, â, î, ș, ț), clitics, politeness and inflection. Resolve omitted subjects from the scene and keep names and place names distinct from common words."],
+  ["Russian","For Russian, preserve aspect, negation, gender, case, register and the difference between ты and вы. Keep names consistent and do not replace a short reaction with an explanation."]
 ]);
 const targetGuidance=new Map([
   ["Japanese","Use natural spoken Japanese. Keep register, honorifics and sentence endings consistent for each character. Omit redundant pronouns."],
@@ -31,6 +33,7 @@ const targetGuidance=new Map([
   ["Traditional Chinese","Use traditional Chinese characters throughout with natural spoken rhythm."],
   ["English","Favor idiomatic spoken English and natural contractions when the speaker is casual."],
   ["Spanish","Keep tú and usted consistent for each relationship and use Spanish opening and closing punctuation."],
+  ["Romanian","Write natural Romanian and preserve ă, â, î, ș and ț. Keep politeness, gender, number and case consistent, including in short reactions and names."],
   ["Russian","Пиши естественно по-русски. Согласуй род, число, падеж и обращение по контексту. Не угадывай пол говорящего или собеседника: если он неясен, перестрой реплику без родовых окончаний и скобок. Например: «Я только за зонтом», «Ты как здесь?», «Зачем было меня ждать?». Не меняй смысл ради нейтральности."]
 ]);
 const koreanInstructions=[
@@ -45,6 +48,7 @@ const koreanInstructions=[
 const writingInstructions=[
   "Write fluent comic dialogue that reads naturally in the target language. Preserve the source author's tone, each character's voice, pacing and humor. Prefer a natural idiom while keeping the meaning. Add no facts or explanation.",
   "Translate clear sound effects and tiny reactions by their action and context. Use a concise natural target-language sound or action word. Preserve intensity and repetition. Avoid forced transliteration and do not omit meaningful effects.",
+  "Do not drop short function words, particles, vocatives, honorifics, interjections, negation, or one-character reactions. They may be small but can change who acts, the relationship, or whether a line is a question.",
   "Write plain lettering, with no Markdown, asterisks or narrative stage directions. Keep a rhetorical question as a question, including its question mark."
 ];
 const textInstruction=[

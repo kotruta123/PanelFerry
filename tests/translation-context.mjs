@@ -684,6 +684,12 @@ assert.equal(recall([introduction()],{...calling,text:"Mira la luz!"}),undefined
 assert.equal(recall([introduction()],{...calling,lang:"en"}),undefined);
 assert.equal(recall([introduction()],{...calling,confidence:.52}),undefined);
 assert.equal(recall([introduction()],calling,dialogue.savedLookup([{source:"Me llamo Luz.",target:"ru",translation:"Личное."}],"ru")),undefined);
+const diacriticIntroduction=introduction({
+  text:"Me llamo Mădălina de la Cruz.",
+  translated:"Меня зовут Мэдэлина де ла Крус."
+});
+assert.equal(recall([diacriticIntroduction],{...calling,text:"¡Mădălina de la Cruz!"}),"Мэдэлина де ла Крус!",
+  "Learn multi-part names with diacritics and lowercase surname connectors.");
 for(const flags of [{edited:true},{manual:true},{confidence:.61},{aiIssue:"rejected"},{incomplete:true},
   {translationIssue:"retry"},{translationProvider:"Saved translation"},{translationProvider:"Translation memory"},
   {translated:"Меня зовут Люси. Я здесь."},{translated:"Хорошо."}]){

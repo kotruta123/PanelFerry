@@ -54,13 +54,15 @@ test("Language fixtures retain source-specific guidance and accept complete natu
     {from:"ko",to:"en",source:"밥 먹었어?",translation:"Have you eaten?",guidance:/Korean.*speech level.*address terms/s},
     {from:"zh-Hans",to:"en",source:"你怎么来了？",translation:"What brings you here?",guidance:/Chinese.*measure words.*register/s},
     {from:"en",to:"es",source:"I'm all ears.",translation:"Te escucho.",guidance:/English.*contractions.*phrasal verbs/s},
-    {from:"es",to:"en",source:"No me tomes el pelo.",translation:"Don't mess with me.",guidance:/Spanish.*clitics.*tú or usted/s}
+    {from:"es",to:"en",source:"No me tomes el pelo.",translation:"Don't mess with me.",guidance:/Spanish.*clitics.*tú or usted/s},
+    {from:"ro",to:"en",source:"Mă auzi?",translation:"Can you hear me?",guidance:/Romanian.*diacritics.*clitics/s}
   ];
   for(const fixture of fixtures){
     const batch=validateBatch({...fixture,texts:[fixture.source],dialogue:true});
     const prompt=requestForModel(batch),instructions=prompt.messages[0].content;
     assert.match(instructions,/source author's tone/u);
     assert.match(instructions,/sound effects and tiny reactions/u);
+    assert.match(instructions,/short function words, particles, vocatives/u);
     assert.match(instructions,fixture.guidance,fixture.from);
     const output={choices:[{finish_reason:"stop",message:{content:JSON.stringify({translations:[{id:0,text:fixture.translation}]})}}]};
     assert.deepEqual(parseTranslations(output,batch.lines),[fixture.translation]);
