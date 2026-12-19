@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.4 (build 53) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.5 (build 54) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,12 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.5 release notes
+
+- Keeps each translation attached to the matching OCR bubble even when a provider returns results in a different order. Ambiguous repeated lines and incomplete provider responses keep the original text rather than risking swapped lettering.
+- Rejects cloud vision payloads above a decoded 384 KiB JPEG limit before model execution, with malformed-base64 coverage.
+- Keeps Android, web, store metadata and release verification synchronized at version 2.15.5, build 54.
 
 ## 2.15.4 release notes
 

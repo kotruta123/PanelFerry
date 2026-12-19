@@ -1,5 +1,9 @@
 # Panel Ferry verification
 
+## 2.15.5 · Translation order and cloud image limits · December 19, 2026
+
+Android build 54 and web. Cloud AI now checks decoded JPEG size before model execution, and a translation response is matched to its original OCR row before it is saved. The emulator recognized generated Japanese, Korean, Chinese, English and Spanish text in standard and detailed scan modes. A public OCR run covered 14 Pepper & Carrot pages. The 8 English and Spanish pages matched their printed transcript phrases, including 17/17 on Spanish episode 2 page 2. Four Japanese, Korean and Chinese pages completed OCR without a local transcript score. Separate English and Spanish tiny-text holdouts found misses at 10–12 px and mixed Korean syllable combinations. Public chapter import passed on 10 xkcd and Pepper & Carrot URLs across five languages. Reader, progression and backend AI tests passed after a rejected Horde parser edit was reverted. The Android debug build succeeded and installed on an API 35 emulator, where five-language OCR and offline translations ran. This is a bounded test set, not proof of perfect recognition or translation. The new commit is local; CI publication, Cloudflare deployment, signed Play distribution and wider licensed-chapter review are pending.
+
 ## 2.15.4 · OCR, cloud image bounds and bridge hardening · December 19, 2026
 
 Android build 53 and web. Cloud vision now retries dense crops at smaller rasters before sending them, ambiguous OCR corrections stay attached to their original bubbles, duplicate AI IDs are rejected, and native bridge payloads are bounded. Reader, OCR, multilingual, translation-context, responsive browser, backend cloud AI, Android lint and debug assembly checks passed. Live publisher OCR, production Play signing and physical-device validation remain environment-dependent release steps.
