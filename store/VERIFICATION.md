@@ -1,5 +1,9 @@
 # Panel Ferry verification
 
+## 2.15.3 · OCR and release synchronization · December 18, 2026
+
+Android build 52 and web. This follow-up covers the partial-stride OCR fix, stale chapter overlay cleanup, multilingual name/context safeguards and synchronized release metadata. The focused OCR, lettering, translation-context and website-layout suites passed, the broader 26-suite reader matrix passed, the web bundle was rebuilt, and Android release lint plus the debug APK build passed. The optional printed-language OCR fixtures still require `PANELFERRY_OCR_MODELS=1`; production Play signing and physical-device validation remain release steps.
+
 ## 2.15.1 · Early shelf opening · December 17, 2026
 
 The deployed 2.15.0 sample could beat the initial IndexedDB shelf read in a fresh Chromium profile. With the shelf opening deliberately delayed, `node tests/shelf-startup.mjs` reproduced the lost entry before this fix and passed afterward, including a reload and an existing bookmark. The on-device guest shelf is independent of account startup. The scanner, lettering and model data are identical to 2.15.0.

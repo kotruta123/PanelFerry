@@ -38,7 +38,12 @@ final class TranslationWork {
         if (activity.isDestroyed()) return;
         String id = status.getString("run");
         if (!status.getBoolean("running")) {
-            if (id.equals(run)) stop(true);
+            // A foreground service timeout already called stop(false) from its
+            // ResultReceiver. The web view then reports running=false while it
+            // saves the interrupted chapter. Keep that marker so the next
+            // activity can restore and resume the draft. A normal completion
+            // still has work attached and is cleared as before.
+            if (id.equals(run) && work != null) stop(true);
             return;
         }
         if (id.equals(run)) {
@@ -70,8 +75,11 @@ final class TranslationWork {
                     started = true;
                     showProgress();
                 } else if (code == TranslationService.PAUSED && work != null && id.equals(run)) {
-                    stop(true);
-                    activity.emit("panelPauseTranslation", ReaderActivity.message("run", id));
+                    boolean manual = data != null && data.getBoolean("manual", false);
+                    stop(manual);
+                    JSONObject pause = ReaderActivity.message("run", id);
+                    try { pause.put("manual", manual); } catch (JSONException ignored) { }
+                    activity.emit("panelPauseTranslation", pause);
                 } else if (code == TranslationService.DEFERRED) {
                     requested = started = false;
                 }

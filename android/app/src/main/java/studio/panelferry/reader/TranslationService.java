@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.Service;
 import android.content.Intent;
 import android.os.IBinder;
+import android.os.Bundle;
 import android.os.ResultReceiver;
 
 /** Keeps the process running while the reader scans the chapter and translates its text. */
@@ -22,7 +23,7 @@ public final class TranslationService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (PAUSE.equals(intent.getAction())) {
-            if (run == null || run.equals(intent.getStringExtra("run"))) pause();
+            if (run == null || run.equals(intent.getStringExtra("run"))) pause(true);
         } else {
             run = intent.getStringExtra("run");
             reader = intent.getParcelableExtra("reader");
@@ -40,11 +41,15 @@ public final class TranslationService extends Service {
     }
 
     @Override public void onTimeout(int startId, int foregroundServiceType) {
-        pause();
+        pause(false);
     }
 
-    private void pause() {
-        if (reader != null) reader.send(PAUSED, null);
+    private void pause(boolean manual) {
+        if (reader != null) {
+            Bundle data = new Bundle();
+            data.putBoolean("manual", manual);
+            reader.send(PAUSED, data);
+        }
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }

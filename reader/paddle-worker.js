@@ -1,5 +1,7 @@
 /* PP-OCRv5 mobile text detection and Korean CTC recognition, entirely on the device. */
 importScripts("vendor/ort.wasm.min.js","panels.js","handwriting.js","hangul.js","effects.js","tilt.js");
+// The shipped runtime currently includes the SIMD single-threaded binary;
+// keep this explicit until a matching threaded wasm asset is bundled.
 ort.env.wasm.numThreads=1;
 ort.env.wasm.wasmPaths=new URL("vendor/",self.location.href).href;
 ort.env.logLevel="error";
@@ -109,6 +111,28 @@ function tensor(pixels,width,height,detect){
     for(let i=0;i<count;i++)values[offset+i]=(pixels[i*4+2-c]/255-bias)*factor;
   }
   return new ort.Tensor("float32",values,[1,3,height,width]);
+}
+// A washed-out screenshot can have enough structure for the page heuristics
+// but too little contrast for PP-OCR's detector. Keep this fallback cheap and
+// rare: only build a grayscale histogram stretch when the first pass found no
+// components and the sampled image range is genuinely narrow.
+function contrastRetry(pixels){
+  let low=255,high=0;
+  for(let i=0;i<pixels.length;i+=16){
+    const value=(77*pixels[i]+150*pixels[i+1]+29*pixels[i+2])>>8;
+    low=Math.min(low,value);high=Math.max(high,value);
+  }
+  if(high-low>=128||high-low<24)return;
+  const from=Math.max(0,low-8),to=Math.min(255,high+8),span=to-from;
+  if(span<24)return;
+  const enhanced=new Uint8ClampedArray(pixels.length);
+  for(let i=0;i<pixels.length;i+=4){
+    const value=(77*pixels[i]+150*pixels[i+1]+29*pixels[i+2])>>8;
+    const mapped=Math.max(0,Math.min(255,Math.round((value-from)*255/span)));
+    enhanced[i]=enhanced[i+1]=enhanced[i+2]=mapped;
+    enhanced[i+3]=pixels[i+3];
+  }
+  return enhanced;
 }
 // Follow connected text pixels on Paddle's probability map. Only horizontal lines
 // are eligible for the Korean recognizer. Other orientations use the existing scanner.
@@ -615,8 +639,16 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
     const scaled=ctx.getImageData(0,0,canvas.width,canvas.height).data;
     if(!FerryPanels.hasContent(scaled,canvas.width,canvas.height))return [];
     const {detector,reader,alphabet}=await (ready??=open());
-    const map=await detectText(detector,scaled,canvas.width,canvas.height,fullPage);
-    const detected=map?baselines(boxes(map,width,height)):[],rows=[];
+    let map=await detectText(detector,scaled,canvas.width,canvas.height,fullPage);
+    let detected=map?baselines(boxes(map,width,height)):[];
+    if(!detected.length&&!fullPage){
+      const enhanced=contrastRetry(scaled);
+      if(enhanced){
+        map=await detectText(detector,enhanced,canvas.width,canvas.height,false);
+        detected=map?baselines(boxes(map,width,height)):[];
+      }
+    }
+    const rows=[];
     canvas.width=width;canvas.height=height;
     ctx.drawImage(image,0,0);
     const pixels=ctx.getImageData(0,0,width,height).data;

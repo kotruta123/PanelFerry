@@ -12,7 +12,13 @@ assert.ok(version&&build,"Android version metadata must be present.");
 const verifier=read("tools/verify_release.py");
 assert.ok(verifier.includes('--version",default="'+version+'"')&&verifier.includes('--build",type=int,default='+build+')'),
   "Release package verification must use the same version and build as Android.");
-assert.ok(read("store/RELEASE.md").includes("Panel Ferry "+version+" (build "+build+")"),"The release guide must identify the matching packages.");
+const release=read("store/RELEASE.md");
+assert.ok(release.includes("Panel Ferry "+version+" (build "+build+")"),"The release guide must identify the matching packages.");
+assert.ok(read("README.md").includes("Panel Ferry "+version+" targets Android (build "+build+")"),"README must identify the current release.");
+assert.ok(read("store/GOOGLE-PLAY.md").includes("Build "+version+" ("+build+")"),"Play listing guide must identify the current release.");
+assert.ok(read("store/PLAY-SUBMISSION-CHECKLIST.md").includes("version code "+build),"Play checklist must identify the current version code.");
+assert.match(read("web/install.js"),/updateViaCache:"none"/,"Web releases must bypass stale service-worker script caching.");
+assert.match(read("web/install.js"),/registration\?\.update\(\)/,"Web releases must explicitly check for a new service-worker build.");
 assert.match(android,/assets\.srcDirs\s*=\s*\['\.\.\/\.\.\/reader'\]/,"Android packages the shared reader source.");
 assert.match(pages,/fs\.cp\(reader,destination,\{recursive:true\}\)/,"The web build copies that same reader source.");
 assert.match(readerIndex,/<script src="reader-tools\.js"><\/script>/,"All platforms load the saved translation tools from the shared reader folder.");

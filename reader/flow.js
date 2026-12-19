@@ -212,7 +212,7 @@ const FerryFlow=(()=>{
     const artworkEdition=doc.comic||doc.items.length===1&&doc.items[0].type==="image";
     let target=saved?.target||"",options=saved?.options||{},override=saved?.override||"",priority=saved?.priority??0;
     let lookup=FerryDialogue.savedLookup(options.savedPhrases,target);
-    let running=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",phase="",complete=false,bytes=0;
+    let running=false,manualPause=false,resumeOnVisible=false,pass=0,recognizing=false,translating=false,scanCancel=null,titleDone=!!saved?.titleDone,error="",phase="",complete=false,bytes=0;
     let firstArtwork=false,visionAbort,visionIssue="",visionPausedUntil=0,scanPhase="";
     let writes=Promise.resolve(),timer=null,revision=0,disposed=false,sceneWait;
     if(saved){
@@ -292,7 +292,13 @@ const FerryFlow=(()=>{
     }
     function pauseFromNotification(request){
       if(!run||request?.run!==run||complete)return;
-      pause();events.header?.();
+      // Older hosts sent no manual flag; treat those callbacks as an explicit
+      // notification pause. Newer hosts mark service interruptions so the
+      // foreground return can restart the saved run.
+      const manual=request?.manual!==false;
+      pause(manual);
+      resumeOnVisible=!manual;
+      events.header?.();
     }
     function saveHidden(){
       if(globalThis.document?.hidden&&!complete){flush();events.header?.();}
@@ -603,19 +609,27 @@ const FerryFlow=(()=>{
       }}
     }
     function start(){
-      if(disposed)return;running=true;error="";const stamp=pass;
+      if(disposed)return;manualPause=false;resumeOnVisible=false;running=true;error="";const stamp=pass;
       busyRetries.clear();
       startWork();
       if(doc.items.some(it=>it.ocr==="pending"))recognize(stamp);
       pump(stamp);events.status?.();
     }
-    function pause(){
-      running=false;pass++;recognizing=false;translating=false;phase="";scanPhase="";
+    function pause(manual=false){
+      running=false;manualPause=manual||manualPause;resumeOnVisible=false;pass++;recognizing=false;translating=false;phase="";scanPhase="";
       clearSceneWait();
       stopWork();
       scanCancel?.();scanCancel=null;
       if(visionAbort){visionAttempts.delete(visionAbort.i);visionAbort.controller.abort();visionAbort=null;}
       FerryDevice.cancel();flush();events.status?.();
+    }
+    // A foreground return can safely restart only a paused run. The manual
+    // notification action remains authoritative and requires an explicit
+    // start/select from the reader instead of unexpectedly resuming.
+    function resume(){
+      if(disposed||complete||running||manualPause||!resumeOnVisible)return false;
+      start();
+      return true;
     }
     // Resuming with an updated reservation, or with a local-only permit,
     // must keep already translated panels and manual corrections intact.
@@ -693,7 +707,7 @@ const FerryFlow=(()=>{
       complete=false;start();
     }
     function advance(i){if(Number.isInteger(i)&&i>=0&&i<doc.items.length){priority=i;events.status?.();pump(pass);}}
-    return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,applyPermit,start,pause,retry,retryRemaining,advance,flush,restoreEdits,saveItem,getBlob:i=>images.get(i),
+    return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,applyPermit,start,resume,pause,retry,retryRemaining,advance,flush,restoreEdits,saveItem,getBlob:i=>images.get(i),
       dispose(){pause();disposed=true;images.clear();}, async forget(){await flush();await FerryData.write("session",[...keys,token+"/position"].map(k=>[k,null]));}};
   }
   return {create,preserveCorrections,statusLabel,needsReview,lineContext};

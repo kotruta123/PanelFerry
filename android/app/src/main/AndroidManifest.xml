@@ -19,6 +19,6 @@
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/chapter_exports"/>
     </provider>
     <service android:name=".TranslationService" android:exported="false"
-      android:foregroundServiceType="dataSync" android:stopWithTask="true"/>
+      android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
   </application>
 </manifest>

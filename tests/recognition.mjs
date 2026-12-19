@@ -170,6 +170,13 @@ for(const dots of [[[432,34],[451,406]],[[1,12],[888,520]],[[689,92],[724,101],[
 }
 assert.ok(dims[0][0]<width*.4&&dims[0][1]<height*.5);
 assert.equal(dims[1][0],width,"Two isolated edge marks protect the entire span.");
+
+// Low-contrast screenshots get a single histogram-stretched detector retry;
+// normal scans never allocate this second buffer.
+const washed=new Uint8ClampedArray(64*64*4);
+for(let i=0;i<washed.length;i+=4){washed[i]=washed[i+1]=washed[i+2]=i%32?118:154;washed[i+3]=255;}
+const enhanced=worker.contrastRetry(washed);
+assert.ok(enhanced&&enhanced[0]>200&&enhanced[4]<80,"Low-contrast detector retry expands the sampled range.");
 console.log("Compact Korean detector preserves every marked location, including page edges.");
 
 // All shape tests use hand-constructed pixels rather than platform fonts.

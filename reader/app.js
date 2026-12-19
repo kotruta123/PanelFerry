@@ -2457,6 +2457,8 @@
   document.addEventListener("visibilitychange",()=>{
     if(document.hidden)flushProgress();
     else{
+      const status=live?.flow?.status?.();
+      if(screen==="read"&&status&&!status.complete&&!status.running&&live?.rec?.inFlight)live.flow.resume?.();
       FerryLibrary.foreground();
       FerryAccount.foreground();
       if(screen==="settings")checkNotifications();
