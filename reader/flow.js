@@ -4,6 +4,22 @@ const FerryFlow=(()=>{
     const edits=previous.filter(r=>r.edited&&(Array.isArray(r.box)||r.unplaced&&Number.isInteger(r.publisherLine)));
     if(!edits.length)return regions;
     const updated=[...regions];
+    // OCR retries can briefly publish two nearly identical boxes for one
+    // bubble. Applying an old correction to the first overlap causes the
+    // correction and its translated text to jump to the wrong line. Pick a
+    // clearly best geometric match and leave ambiguous candidates untouched.
+    function bestMatch(edit){
+      const area=edit.box[2]*edit.box[3];
+      const ranked=updated.map((region,index)=>{
+        if(!Array.isArray(region.box))return {index,score:0};
+        const other=region.box[2]*region.box[3];
+        const score=FerryDialogue.coverage(edit.box,region.box)*Math.min(area,other)/Math.max(area,other);
+        return {index,score};
+      }).filter(row=>row.score>=.75).sort((a,b)=>b.score-a.score);
+      if(!ranked.length||ranked[0].score<.78)return null;
+      if(ranked[1]&&ranked[1].score>=ranked[0].score*.93)return null;
+      return ranked[0];
+    }
     for(const edit of edits){
       if(edit.unplaced){
         const index=updated.findIndex(r=>r.publisherLine===edit.publisherLine);
@@ -11,16 +27,10 @@ const FerryFlow=(()=>{
           translated:edit.translated,edited:true,incomplete:false,translationIssue:""};
         continue;
       }
-      const area=edit.box[2]*edit.box[3];
-      const matches=updated.map((region,index)=>{
-        if(!Array.isArray(region.box))return {index,overlap:0};
-        const other=region.box[2]*region.box[3];
-        return {index,overlap:FerryDialogue.coverage(edit.box,region.box)*Math.min(area,other)/Math.max(area,other)};
-      });
-      const match=matches.find(row=>row.overlap>=.75);
+      const match=bestMatch(edit);
       if(match&&!updated[match.index].edited)updated[match.index]={...updated[match.index],
         text:edit.text,lang:edit.lang,translated:edit.translated,edited:true,manual:edit.manual,incomplete:false,translationIssue:""};
-      else if(edit.manual&&matches.every(row=>row.overlap<.15)&&
+      else if(edit.manual&&updated.every(region=>!Array.isArray(region.box)||FerryDialogue.coverage(edit.box,region.box)<.15)&&
         !updated.some(region=>Array.isArray(region.box)&&FerryDialogue.coverage(edit.box,region.box)>=.15))updated.push(edit);
     }
     return updated;

@@ -87,6 +87,15 @@ assert.equal(corrected[2].text,"Missed caption");
 const joined={box:[.099,.25,.203,.22],text:"A newly recognized second line"};
 assert.equal(FerryFlow.preserveCorrections([joined],[{...edited,manual:true}]).length,1);
 assert.equal(FerryFlow.preserveCorrections([joined],[edited])[0].text,joined.text);
+const ambiguous=[
+  {box:[.1,.25,.2,.1],text:"First OCR"},
+  {box:[.1,.35,.2,.1],text:"Second OCR"}
+];
+const ambiguousEdit={box:[.1,.25,.2,.2],text:"Manual source",translated:"Manual target",edited:true};
+const ambiguousResult=FerryFlow.preserveCorrections(ambiguous,[ambiguousEdit]);
+assert.equal(ambiguousResult.length,2);
+assert.ok(ambiguousResult.every(row=>!row.edited),
+  "Do not move a saved correction when two OCR boxes are equally plausible matches.");
 console.log("Rescanning preserves edits at matching positions and keeps newly discovered dialogue.");
 
 const scan=env.FerryLanguage.analyze;
