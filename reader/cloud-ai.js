@@ -82,6 +82,12 @@ const FerryCloudAI=(()=>{
       return {top:y,height:cropHeight,coversMissing};
     }).sort((a,b)=>Number(b.coversMissing)-Number(a.coversMissing));
   }
+  const maxVisionBytes=384*1024;
+  function encodedBytes(data){
+    if(typeof data!=="string"||!data.length)return Infinity;
+    const padding=data.endsWith("==")?2:data.endsWith("=")?1:0;
+    return Math.max(0,Math.floor(data.length*3/4)-padding);
+  }
   function encode(img,tile){
     const width=img.naturalWidth,scale=Math.min(1,1280/Math.max(width,tile.height));
     const canvas=document.createElement("canvas"),prefix="data:image/jpeg;base64,";
@@ -99,8 +105,10 @@ const FerryCloudAI=(()=>{
         ctx.drawImage(img,0,tile.top,width,tile.height,0,0,canvas.width,canvas.height);
         for(const quality of [.82,.66,.50,.36,.24]){
           const url=canvas.toDataURL("image/jpeg",quality);
-          if(url.startsWith(prefix)&&url.length-prefix.length<=524288)
-            return {mime:"image/jpeg",data:url.slice(prefix.length)};
+          if(url.startsWith(prefix)){
+            const data=url.slice(prefix.length);
+            if(encodedBytes(data)<=maxVisionBytes)return {mime:"image/jpeg",data};
+          }
         }
       }
       return null;

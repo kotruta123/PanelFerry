@@ -130,6 +130,9 @@ test("Vision accepts only a bounded JPEG and isolates it from prompt text",()=>{
     {...vision.image,data:"a".repeat(524292)},
     {...vision.image,data:oversized.toString("base64")}
   ])assert.equal(validateBatch({...vision,image}),null);
+  const padded=Buffer.alloc(384*1024+1,0xff).toString("base64");
+  assert.equal(validateBatch({...vision,image:{mime:"image/jpeg",data:padded}}),null,
+    "A base64 string that decodes above the provider byte cap must be rejected.");
   assert.equal(validateBatch({...vision,texts:["hi"]}),null);
   assert.ok(estimateNeurons(payload)<=90,"Small vision requests fit the full daily request count");
   assert.ok(estimateNeurons(requestForModel(validateBatch({...vision,context:"한".repeat(1600)})))>90);

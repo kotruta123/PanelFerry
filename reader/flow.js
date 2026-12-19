@@ -35,6 +35,56 @@ const FerryFlow=(()=>{
     }
     return updated;
   }
+  // Providers normally preserve the OCR array order, but a retry, a cloud
+  // vision merge, or a model that groups repeated lines can return the same
+  // bubbles in another order. Committing those rows by index moves words and
+  // their lettering mask to a different bubble. Match by source text and
+  // geometry first, and leave an ambiguous row unchanged until it is safe.
+  function mergeTranslations(original,translated){
+    // A malformed partial result must never shorten or reorder the visible
+    // source list. The caller can retry the panel while the original artwork
+    // and transcript remain intact.
+    if(!Array.isArray(original)||!Array.isArray(translated)||original.length!==translated.length)
+      return Array.isArray(original)?original:translated;
+    const used=new Set(),out=[];
+    const area=box=>Array.isArray(box)?Math.max(0,box[2])*Math.max(0,box[3]):0;
+    const center=(box,axis)=>Array.isArray(box)?box[axis]+box[axis+2]/2:Infinity;
+    const same=(a,b)=>{
+      if(typeof a!=="string"||typeof b!=="string")return false;
+      try{return FerryDialogue.equivalent(a,b)||FerryDialogue.normalize(a)===FerryDialogue.normalize(b);}catch{return a.trim()===b.trim();}
+    };
+    for(let index=0;index<original.length;index++){
+      const source=original[index];
+      const ranked=translated.map((row,candidate)=>{
+        if(used.has(candidate)||!row)return {candidate,score:-Infinity};
+        const text=same(source?.text,row.text),overlap=Array.isArray(source?.box)&&Array.isArray(row.box)?
+          FerryDialogue.coverage(source.box,row.box):0;
+        const sizes=area(source?.box)&&area(row.box)?Math.min(area(source.box),area(row.box))/Math.max(area(source.box),area(row.box)):0;
+        const distance=Array.isArray(source?.box)&&Array.isArray(row.box)?
+          Math.abs(center(source.box,0)-center(row.box,0))+Math.abs(center(source.box,1)-center(row.box,1)):1;
+        // Source text is the identity. Geometry disambiguates repeated words.
+        // Index is only a small tie breaker when both signatures agree.
+        const score=(text?4:0)+overlap*3+sizes-distance*.25+(candidate===index?.15:0);
+        return {candidate,score,text,overlap};
+      }).filter(row=>Number.isFinite(row.score)).sort((a,b)=>b.score-a.score);
+      const best=ranked[0],next=ranked[1];
+      if(source?.edited){
+        // Reserve the provider row belonging to a manual edit so a repeated
+        // source line later in the same panel cannot consume it.
+        if(best?.text&&(best.overlap>=.18||best.candidate===index))used.add(best.candidate);
+        out.push(source);continue;
+      }
+      const textMatches=ranked.filter(row=>row.text);
+      const uniqueText=textMatches.length===1;
+      const reliable=best&&best.text&&(uniqueText||best.overlap>=.18||next&&!next.text&&best.candidate===index||best.candidate===index&&best.overlap>=.08);
+      // Two identical source rows with equally plausible boxes are unsafe to
+      // assign. Keeping the original row avoids a visible word swap.
+      const ambiguous=!uniqueText&&best&&next&&next.text&&Math.abs(best.score-next.score)<.35;
+      if(!reliable||ambiguous){out.push(source);continue;}
+      used.add(best.candidate);out.push(translated[best.candidate]);
+    }
+    return out;
+  }
   function statusLabel(status){
     if(status.complete)return status.failed+status.partial>0?"Review needed":"Ready";
     return status.running?"Preparing chapter":"Paused";
@@ -594,10 +644,10 @@ const FerryFlow=(()=>{
           }
           doc.engine=[...engines].join(" · ")||"Original language";doc.target=target;
           selected.forEach((i,j)=>{
-            const dest=doc.items[i],out=result.items[j];dest.outputTarget=target;
+            const dest=doc.items[i],out=result.items[j]||dest;dest.outputTarget=target;
             if(dest.type==="text"){dest.translated=out.translated;dest.translationIssue=out.translationIssue||"";dest.translationProvider=out.translationProvider;}
             else{
-              dest.regions=out.regions.map((r,k)=>dest.regions[k]?.edited?dest.regions[k]:r);
+              dest.regions=mergeTranslations(dest.regions||[],out.regions);
               dest.translationIssue=dest.regions.find(r=>r.translationIssue)?.translationIssue||"";
               firstArtwork||=dest.regions.some(r=>r.translated&&!r.translationIssue);
             }
@@ -720,5 +770,5 @@ const FerryFlow=(()=>{
     return {doc,token,keys,initialBlobs,offline:Object.keys(initialBlobs).length>0,header,status:getStatus,state,select,applyPermit,start,resume,pause,retry,retryRemaining,advance,flush,restoreEdits,saveItem,getBlob:i=>images.get(i),
       dispose(){pause();disposed=true;images.clear();}, async forget(){await flush();await FerryData.write("session",[...keys,token+"/position"].map(k=>[k,null]));}};
   }
-  return {create,preserveCorrections,statusLabel,needsReview,lineContext};
+  return {create,preserveCorrections,mergeTranslations,statusLabel,needsReview,lineContext};
 })();

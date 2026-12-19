@@ -96,6 +96,28 @@ const ambiguousResult=FerryFlow.preserveCorrections(ambiguous,[ambiguousEdit]);
 assert.equal(ambiguousResult.length,2);
 assert.ok(ambiguousResult.every(row=>!row.edited),
   "Do not move a saved correction when two OCR boxes are equally plausible matches.");
+const swappedOriginal=[
+  {box:[.12,.10,.24,.10],text:"First bubble",translated:"Old first"},
+  {box:[.12,.42,.24,.10],text:"Second bubble",translated:"Old second"}
+];
+const swappedOutput=[
+  {...swappedOriginal[1],translated:"New second"},
+  {...swappedOriginal[0],translated:"New first"}
+];
+const swappedResult=FerryFlow.mergeTranslations(swappedOriginal,swappedOutput);
+assert.deepEqual(Array.from(swappedResult,row=>row.translated),["New first","New second"],
+  "A reordered provider response must stay attached to the matching OCR bubble.");
+const repeatedOriginal=[
+  {box:[.12,.10,.24,.10],text:"Same bubble",translated:"Old top"},
+  {box:[.12,.42,.24,.10],text:"Same bubble",translated:"Old bottom"}
+];
+const repeatedOutput=[
+  {text:"Same bubble",translated:"Unsafe A"},
+  {text:"Same bubble",translated:"Unsafe B"}
+];
+const repeatedResult=FerryFlow.mergeTranslations(repeatedOriginal,repeatedOutput);
+assert.deepEqual(Array.from(repeatedResult,row=>row.translated),Array.from(repeatedOriginal,row=>row.translated),
+  "Repeated source text without geometry must not be assigned by array order.");
 console.log("Rescanning preserves edits at matching positions and keeps newly discovered dialogue.");
 
 const scan=env.FerryLanguage.analyze;

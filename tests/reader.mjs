@@ -265,6 +265,7 @@ env.FerryLanguage.detect=(text,hint)=>hint||"es";
 env.FerryLanguage.base=code=>code?.toLowerCase().split("-")[0]||"";
 const visionCalls=[],crops=[];
 let oversizedVisionAttempts=0;
+const visionDataBytes=data=>Math.floor(data.length*3/4)-(data.endsWith("==")?2:data.endsWith("=")?1:0);
 env.Image=class {naturalWidth=720;naturalHeight=2900;async decode(){}};
 env.document.createElement=()=>({
   width:0,height:0,
@@ -289,6 +290,8 @@ await imageAI.recover(new Blob(["test panel"]),{
 },new AbortController().signal,({regions})=>imageRegions.push(...regions));
 assert.equal(visionCalls.length,3,"The 2,900-pixel strip is covered by three overlapping tiles.");
 assert.ok(oversizedVisionAttempts>0,"Cloud vision retries oversized JPEGs at a smaller raster before sending them.");
+  assert.ok(visionCalls.every(request=>visionDataBytes(request.image.data)<=384*1024),
+    "Every cloud vision crop stays below the decoded provider byte cap.");
 assert.equal(imageRegions.length,3,"Out-of-bounds model boxes are discarded.");
 assert.ok(crops.every(([, , , , , ,w,h])=>w<=1280&&h<=1280));
 assert.ok(imageRegions.every((r,i,list)=>i===0||r.box[1]>list[i-1].box[1]));

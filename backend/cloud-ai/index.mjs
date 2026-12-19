@@ -3,7 +3,10 @@ import {chapterRequest,serveShelf,expireShelf} from "./chapters.mjs";
 
 export const model="@cf/google/gemma-4-26b-a4b-it";
 export const visionModel=model;
-const textBodyLimit=24*1024,encodedImageLimit=512*1024,maxImageDimension=1280,maxRegions=12;
+// Keep the decoded JPEG below every supported vision gateway's one MiB limit.
+// The request body is base64 encoded, so the encoded cap alone is not enough
+// to prove the provider will receive a small image.
+const textBodyLimit=24*1024,encodedImageLimit=512*1024,decodedImageLimit=384*1024,maxImageDimension=1280,maxRegions=12;
 const languageCode=/^[a-z]{2,3}(?:-[A-Za-z]{4})?$/;
 const cyrillicTargets=new Set(["ru","uk"]);
 const dailyNeuronBudget=9000;
@@ -88,7 +91,10 @@ function validImage(image){
   const {mime,data}=image||{};
   if(mime!=="image/jpeg"||typeof data!=="string"||data.length>encodedImageLimit||data.length%4||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(data))return false;
-  const jpeg=atob(data),byte=i=>jpeg.charCodeAt(i),u16=i=>byte(i)*256+byte(i+1);
+  let jpeg;
+  try{jpeg=atob(data);}catch{return false;}
+  if(jpeg.length>decodedImageLimit)return false;
+  const byte=i=>jpeg.charCodeAt(i),u16=i=>byte(i)*256+byte(i+1);
   if(u16(0)!==0xffd8||u16(jpeg.length-2)!==0xffd9)return false;
   // A browser re-encoded JPEG declares its dimensions in its frame header.
   for(let i=2;i+3<jpeg.length;){

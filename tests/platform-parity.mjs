@@ -24,6 +24,13 @@ assert.match(bridge,/private static boolean valid\(String raw, int limit\)/,"Nat
 assert.match(bridge,/if \(!valid\(raw, 171000\)\) return;/,"Large native bridge messages must be bounded.");
 assert.match(read("android/app/src/main/AndroidManifest.xml"),/android:stopWithTask="false"/,
   "Translation service must survive the reader activity being backgrounded.");
+const activity=read("android/app/src/main/java/studio/panelferry/reader/ReaderActivity.java");
+assert.match(activity,/translationWork\.resume\(\)/,"Android foreground return must reattach translation work.");
+assert.match(activity,/setRendererPriorityPolicy\(WebView\.RENDERER_PRIORITY_IMPORTANT, false\)/,
+  "The bundled reader WebView must keep renderer priority while backgrounded.");
+const pauseBody=activity.match(/@Override protected void onPause\(\) \{([\s\S]*?)\n    \}/)?.[1]||"";
+assert.doesNotMatch(pauseBody,/translationWork\.(pause|close)\(/,
+  "Switching apps must not cancel the active translation service.");
 assert.match(android,/assets\.srcDirs\s*=\s*\['\.\.\/\.\.\/reader'\]/,"Android packages the shared reader source.");
 assert.match(pages,/fs\.cp\(reader,destination,\{recursive:true\}\)/,"The web build copies that same reader source.");
 assert.match(readerIndex,/<script src="reader-tools\.js"><\/script>/,"All platforms load the saved translation tools from the shared reader folder.");
