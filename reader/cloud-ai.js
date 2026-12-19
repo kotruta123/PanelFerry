@@ -84,16 +84,24 @@ const FerryCloudAI=(()=>{
   }
   function encode(img,tile){
     const width=img.naturalWidth,scale=Math.min(1,1280/Math.max(width,tile.height));
-    const canvas=document.createElement("canvas");
-    canvas.width=Math.max(1,Math.round(width*scale));canvas.height=Math.max(1,Math.round(tile.height*scale));
+    const canvas=document.createElement("canvas"),prefix="data:image/jpeg;base64,";
+    // Keep every vision request comfortably below the provider and gateway
+    // limits. Complex manga panels can remain over the cap even at JPEG .45,
+    // so reduce the raster as a last resort instead of returning an oversized
+    // image or silently skipping the cloud retry.
+    const sizes=[1,.88,.76,.64,.52].map(f=>Math.max(.25,scale*f));
     try{
-      const ctx=canvas.getContext("2d",{alpha:false});
-      ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);
-      ctx.drawImage(img,0,tile.top,width,tile.height,0,0,canvas.width,canvas.height);
-      for(const quality of [.8,.62,.45]){
-        const url=canvas.toDataURL("image/jpeg",quality);
-        const prefix="data:image/jpeg;base64,";
-        if(url.startsWith(prefix)&&url.length-prefix.length<=524288)return {mime:"image/jpeg",data:url.slice(prefix.length)};
+      for(const rasterScale of sizes){
+        canvas.width=Math.max(1,Math.round(width*rasterScale));
+        canvas.height=Math.max(1,Math.round(tile.height*rasterScale));
+        const ctx=canvas.getContext("2d",{alpha:false});
+        ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(img,0,tile.top,width,tile.height,0,0,canvas.width,canvas.height);
+        for(const quality of [.82,.66,.50,.36,.24]){
+          const url=canvas.toDataURL("image/jpeg",quality);
+          if(url.startsWith(prefix)&&url.length-prefix.length<=524288)
+            return {mime:"image/jpeg",data:url.slice(prefix.length)};
+        }
       }
       return null;
     }finally{canvas.width=canvas.height=1;}

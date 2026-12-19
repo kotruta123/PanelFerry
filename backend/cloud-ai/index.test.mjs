@@ -102,7 +102,10 @@ test("Partial mode preserves valid bubble IDs, with nulls for missing or ambiguo
   assert.deepEqual(parseTranslations(response([translated[0]]),source,true),[null,translated[0].text,null]);
   assert.deepEqual(parseTranslations(response([...translated,translated[0]]),source,true),[translated[1].text,null,null]);
   assert.deepEqual(parseTranslations(response([translated[1],{id:2,text:"\u0000"}]),source,true),[translated[1].text,null,null]);
+  assert.deepEqual(parseTranslations(response([{id:0,text:"First"},{id:0,text:"Second"},{id:1,text:"Second line"}]),source,true),
+    [null,"Second line",null],"A duplicate ID stays ambiguous and cannot be overwritten by a later value.");
   assert.equal(parseTranslations(response([{id:9,text:"No match."}]),source,true),null);
+  assert.equal(parseTranslations(response([{id:0,text:"First"},{id:0,text:"Second"}]),source),null);
 });
 
 test("Vision accepts only a bounded JPEG and isolates it from prompt text",()=>{

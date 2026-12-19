@@ -205,9 +205,19 @@ export function parseTranslations(output,source,partial=false,target=""){
   const value=modelJSON(output);
   if(!Array.isArray(value?.translations)||value.translations.length>source.length||
     !partial&&value.translations.length!==source.length)return null;
-  const results=new Map();
+  const results=new Map(),duplicates=new Set();
   for(const row of value.translations){
     if(!Number.isInteger(row?.id)||row.id<0||row.id>=source.length){
+      if(!partial)return null;
+      continue;
+    }
+    // A repeated ID makes the answer ambiguous. In partial mode preserve the
+    // other valid lines, but never allow a later duplicate to replace the
+    // first value or to re-enable a line that was already rejected.
+    if(duplicates.has(row.id))continue;
+    if(results.has(row.id)){
+      duplicates.add(row.id);
+      results.set(row.id,null);
       if(!partial)return null;
       continue;
     }

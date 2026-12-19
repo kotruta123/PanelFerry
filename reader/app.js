@@ -1532,6 +1532,7 @@
       const el=$("#liveInfo");if(el){
         const remaining=s.failed+s.partial;
         el.hidden=s.complete&&!remaining&&!s.aiIssue&&!s.visionIssue;
+        el.setAttribute("aria-busy",s.running?"true":"false");
         const heading=s.complete&&!remaining&&s.aiIssue?"Completed with on-device fallback":FerryFlow.statusLabel(s);
         const processed=s.ready+remaining;
         const value=FerryUI.engine(s.error)||(heading+" · "+processed+" of "+s.total+" sections processed"+

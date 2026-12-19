@@ -1,6 +1,6 @@
 # Google Play submission checklist
 
-Panel Ferry 2.15.3 (version code 52), package `studio.panelferry.reader` · local preflight on December 18, 2026
+Panel Ferry 2.15.4 (version code 53), package `studio.panelferry.reader` · local preflight on December 19, 2026
 
 This is a release-readiness checklist, not proof of Play Console approval. The repository has no Play Console access and no private signing credentials.
 
@@ -8,7 +8,7 @@ This is a release-readiness checklist, not proof of Play Console approval. The r
 
 - [ ] Build a **release** Android App Bundle with the authorized upload key. The current CI test bundle is unsigned and cannot be uploaded to Play.
 - [ ] Enable or confirm Play App Signing for `studio.panelferry.reader`. Keep the upload certificate and the Play app-signing certificate recorded separately.
-- [ ] Confirm that version code 52 is greater than the highest code already in the Play record. If the record already contains 52 or higher, increment `android/app/build.gradle` before building.
+- [ ] Confirm that version code 53 is greater than the highest code already in the Play record. If the record already contains 53 or higher, increment `android/app/build.gradle` before building.
 - [ ] Keep the R8 mapping file for the exact bundle that is uploaded.
 - [ ] Decide the ads state before completing App content and Data safety. Release builds with no `PANELFERRY_ADMOB_APP_ID` and `PANELFERRY_ADMOB_BANNER_ID` make no ad requests; if ads are enabled, supply production IDs, complete UMP consent configuration and declare the corresponding data collection.
 

@@ -264,11 +264,16 @@ env.Date=class extends Date {static now(){return Date.now()+6*60000;}};
 env.FerryLanguage.detect=(text,hint)=>hint||"es";
 env.FerryLanguage.base=code=>code?.toLowerCase().split("-")[0]||"";
 const visionCalls=[],crops=[];
+let oversizedVisionAttempts=0;
 env.Image=class {naturalWidth=720;naturalHeight=2900;async decode(){}};
 env.document.createElement=()=>({
   width:0,height:0,
   getContext(){return {fillRect(){},drawImage(...args){crops.push(args.slice(1));}};},
-  toDataURL(type){assert.equal(type,"image/jpeg");return "data:image/jpeg;base64,/9j/";}
+  toDataURL(type){
+    assert.equal(type,"image/jpeg");
+    if(this.width>500){oversizedVisionAttempts++;return "data:image/jpeg;base64,"+"a".repeat(524500);}
+    return "data:image/jpeg;base64,/9j/";
+  }
 });
 const cloudText={text:"Esto es una prueba.",translated:"This is a test.",box:[.12,.2,.3,.16],lang:"es",confidence:.9};
 env.fetch=async(url,request)=>{
@@ -283,6 +288,7 @@ await imageAI.recover(new Blob(["test panel"]),{
   from:"",to:"en",context:"Nearby dialogue",regions:[]
 },new AbortController().signal,({regions})=>imageRegions.push(...regions));
 assert.equal(visionCalls.length,3,"The 2,900-pixel strip is covered by three overlapping tiles.");
+assert.ok(oversizedVisionAttempts>0,"Cloud vision retries oversized JPEGs at a smaller raster before sending them.");
 assert.equal(imageRegions.length,3,"Out-of-bounds model boxes are discarded.");
 assert.ok(crops.every(([, , , , , ,w,h])=>w<=1280&&h<=1280));
 assert.ok(imageRegions.every((r,i,list)=>i===0||r.box[1]>list[i-1].box[1]));

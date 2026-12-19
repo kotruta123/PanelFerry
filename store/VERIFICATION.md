@@ -1,5 +1,9 @@
 # Panel Ferry verification
 
+## 2.15.4 · OCR, cloud image bounds and bridge hardening · December 19, 2026
+
+Android build 53 and web. Cloud vision now retries dense crops at smaller rasters before sending them, ambiguous OCR corrections stay attached to their original bubbles, duplicate AI IDs are rejected, and native bridge payloads are bounded. Reader, OCR, multilingual, translation-context, responsive browser, backend cloud AI, Android lint and debug assembly checks passed. Live publisher OCR, production Play signing and physical-device validation remain environment-dependent release steps.
+
 ## 2.15.3 · OCR and release synchronization · December 18, 2026
 
 Android build 52 and web. This follow-up covers the partial-stride OCR fix, stale chapter overlay cleanup, multilingual name/context safeguards and synchronized release metadata. The focused OCR, lettering, translation-context and website-layout suites passed, the broader 26-suite reader matrix passed, the web bundle was rebuilt, and Android release lint plus the debug APK build passed. The optional printed-language OCR fixtures still require `PANELFERRY_OCR_MODELS=1`; production Play signing and physical-device validation remain release steps.

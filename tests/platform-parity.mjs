@@ -19,6 +19,11 @@ assert.ok(read("store/GOOGLE-PLAY.md").includes("Build "+version+" ("+build+")")
 assert.ok(read("store/PLAY-SUBMISSION-CHECKLIST.md").includes("version code "+build),"Play checklist must identify the current version code.");
 assert.match(read("web/install.js"),/updateViaCache:"none"/,"Web releases must bypass stale service-worker script caching.");
 assert.match(read("web/install.js"),/registration\?\.update\(\)/,"Web releases must explicitly check for a new service-worker build.");
+const bridge=read("android/app/src/main/java/studio/panelferry/reader/Bridge.java");
+assert.match(bridge,/private static boolean valid\(String raw, int limit\)/,"Native bridge must reject null and oversized payloads.");
+assert.match(bridge,/if \(!valid\(raw, 171000\)\) return;/,"Large native bridge messages must be bounded.");
+assert.match(read("android/app/src/main/AndroidManifest.xml"),/android:stopWithTask="false"/,
+  "Translation service must survive the reader activity being backgrounded.");
 assert.match(android,/assets\.srcDirs\s*=\s*\['\.\.\/\.\.\/reader'\]/,"Android packages the shared reader source.");
 assert.match(pages,/fs\.cp\(reader,destination,\{recursive:true\}\)/,"The web build copies that same reader source.");
 assert.match(readerIndex,/<script src="reader-tools\.js"><\/script>/,"All platforms load the saved translation tools from the shared reader folder.");
