@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.5 (build 54) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.6 (build 55) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,12 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.6 release notes
+
+- AI Horde standard routing avoids preferred model queues beyond the published capacity threshold when another compatible model is available.
+- Android CI verifies that a synthetic scan and translation continue while the reader app is backgrounded.
+- Keeps app and store metadata synchronized at version 2.15.6, build 55.
 
 ## 2.15.5 release notes
 

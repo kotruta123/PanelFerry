@@ -741,3 +741,27 @@ await assert.rejects(askHorde("Chapter one"),/Sign in/,"Guests cannot reuse the 
 await assert.rejects(vm.runInContext("FerryHorde",webContext).translate({from:"ko",to:"ru",texts:["왜?"]},controller.signal),/Sign in/);
 assert.equal(callsToHorde,13);
 console.log("Signed-in AI Horde requests use chapter context and isolated caching. Guest requests are blocked.");
+
+// A busy preferred model must not hold Standard mode behind a queue that
+// Fast mode would already consider crowded.
+const hordeRoutingContext=vm.createContext({Date,Map,Set,AbortController,URL,setTimeout,clearTimeout,
+  FerryAccount:{aiSession:async()=>new AbortController().signal},FerryDevice:{usableDialogue:()=>true}});
+for(const name of ["model-data","effects","dialogue","horde"])
+  vm.runInContext(fs.readFileSync(new URL(name+".js",root),"utf8"),hordeRoutingContext);
+const hordeRouteRequests=[];
+const routingCards=[
+  {id:"Qwen/Qwen4-35B-A3B",context_length:8192,top_provider:{max_completion_tokens:512},x_horde:{queued:3000,workers:1}},
+  {id:"Qwen/Qwen3.8-Flash-Next",context_length:8192,top_provider:{max_completion_tokens:512},x_horde:{queued:3000,workers:1}},
+  {id:"koboldcpp/gemma-4-12B-it",context_length:8192,top_provider:{max_completion_tokens:512},x_horde:{queued:100,workers:2}}
+];
+hordeRoutingContext.fetch=async(url,options)=>{
+  if(url.endsWith("/models"))return {ok:true,json:async()=>({data:routingCards})};
+  const body=JSON.parse(options.body);hordeRouteRequests.push(body);
+  return {ok:true,json:async()=>({model:"koboldcpp/gemma-4-12B-it",choices:[
+    {finish_reason:"stop",message:{content:'{"0":"Где поезд?"}'}}
+  ]})};
+};
+const route=await vm.runInContext("FerryHorde",hordeRoutingContext).translate({from:"en",to:"ru",texts:["Where is the train?"],mode:"standard"},new AbortController().signal);
+assert.equal(route.texts[0],"Где поезд?");
+assert.equal(hordeRouteRequests[0].model,"koboldcpp/gemma-4-12B-it","Standard mode should skip preferred models already beyond the crowded queue threshold.");
+console.log("AI Horde Standard routing skips crowded preferred queues when a compatible model has capacity.");

@@ -6,7 +6,7 @@ if(!chrome||process.env.PANELFERRY_OCR_MODELS!=="1"){
   console.log("Set PANELFERRY_OCR_MODELS=1 to benchmark the small-print OCR fixtures.");
   process.exit(0);
 }
-const test=async(lang,sizes)=>{
+const test=async(lang,sizes,detailed=false)=>{
   const [font,words]={
     en:["Rubik",["No!","Hi!","WHY?","WAIT!","WHOOSH","BOOM!"]],
     es:["Rubik",["Sí","¿Yo?","¡Ya!","¡Oye!","¡PUM!","¡ZAS!"]],
@@ -39,7 +39,7 @@ const test=async(lang,sizes)=>{
   const snapshot={url:location.origin+"/chapter/"+lang,title:"Generated fixture",local:true,
     items:files.map((_,i)=>({type:"image",localImage:String(i)}))};
   const start=performance.now();
-  const doc=await FerryLanguage.analyze(snapshot,()=>{},()=>true,{}, {artLanguage:lang.split("-")[0]},
+  const doc=await FerryLanguage.analyze(snapshot,()=>{},()=>true,{}, {artLanguage:lang.split("-")[0],ocrDetail:detailed?"detailed":"standard"},
     {localBlob:item=>files[Number(item.localImage)]});
   // Ignore punctuation, case and full-width variants for word accuracy;
   // keep accents and report separate exact-string matches and wrong readings.
@@ -48,7 +48,7 @@ const test=async(lang,sizes)=>{
   for(const [i,item] of doc.items.entries()){
     const output=words.map((_,j)=>item.regions.find(r=>Math.abs((r.box[1]+r.box[3])*640-(58+j*100))<25)?.text||"");
     const matches=output.filter((t,j)=>strip(t)===strip(words[j])).length;
-    results.push({size:sizes[i],status:item.ocr,matches,output});
+    results.push({size:sizes[i],status:item.ocr,matches,output,regions:item.regions.map(r=>({text:r.text,confidence:r.confidence,box:r.box}))});
     exact+=output.filter((t,j)=>t===words[j]).length;
     placed+=matches;
     wrong+=item.regions.length-matches;
@@ -61,16 +61,16 @@ try{
   browser=await openChromium(fixture.url);
   await browser.until('!!window.FerryLanguage && document.readyState==="complete"');
   await browser.evaluate("FerryImports.validKey=()=>true;FerryData.read=async()=>[];FerryData.write=async()=>{};void 0");
-  const chosen=process.argv.slice(2);
+  const args=process.argv.slice(2),detailed=args.includes("--detailed"),chosen=args.filter(arg=>arg!=="--detailed");
   for(const lang of chosen.length?chosen:["en","es","ja","zh","ko"]){
     const sizes=[10,12,14,16,18];
-    await browser.evaluate("window.out=null;void ("+test+")("+JSON.stringify(lang)+","+JSON.stringify(sizes)+").then(r=>window.out=r).catch(e=>window.out={error:String(e)})");
+    await browser.evaluate("window.out=null;void ("+test+")("+JSON.stringify(lang)+","+JSON.stringify(sizes)+","+detailed+").then(r=>window.out=r).catch(e=>window.out={error:String(e)})");
     const result=await browser.until("window.out",120000);
     assert.ifError(result.error);
     if(result.skip){console.log(lang+" skipped: "+result.skip);continue;}
     assert.ok(result.results.every(it=>it.status==="ready"));
     console.log(lang,result.ms+"ms",result.placed+"/"+result.total+" located words",result.exact+" verbatim",result.wrong+" unmatched readings");
-    for(const {size,output} of result.results)console.log(size,output.join("|"));
+    for(const {size,output,regions} of result.results)console.log(size,output.join("|"),lang.startsWith("ko")?JSON.stringify(regions):"");
   }
 }finally{
   await browser?.close();

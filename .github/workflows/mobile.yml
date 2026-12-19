@@ -55,6 +55,7 @@ jobs:
       - run: npm ci && npm test
         working-directory: backend/cloud-ai
       - run: node --test backend/web-import/index.test.mjs
+      - run: node --check tests/android-lifecycle.mjs
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"'
       - run: bash ./gradlew :app:lintRelease :app:assembleDebug :app:bundleRelease
         working-directory: android
@@ -76,6 +77,8 @@ jobs:
           script: |
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             python3 tools/android_smoke.py
+            adb shell am start -W -n studio.panelferry.reader/.ReaderActivity
+            node tests/android-lifecycle.mjs emulator-5554
       - name: Stage Android CI packages
         run: |
           mkdir -p "$RUNNER_TEMP/panelferry-android"

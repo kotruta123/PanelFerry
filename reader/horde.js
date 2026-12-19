@@ -54,7 +54,13 @@ const FerryHorde=(()=>{
     if(chosen&&Date.now()<expires)return chosen;
     const {data}=await request("models",signal);
     const cards=data.filter(card=>card.context_length>=4096&&card.top_provider?.max_completion_tokens>=512);
-    candidates=preferred.map(id=>cards.find(card=>card.id===id)).filter(Boolean);
+    const listed=preferred.map(id=>cards.find(card=>card.id===id)).filter(Boolean);
+    // Standard mode uses only the primary candidate. Avoid selecting the
+    // first preferred model when its public queue is already beyond the same
+    // threshold used by Fast/All routing. Preserve quality preference among
+    // compatible models that still have reasonable queue capacity.
+    const available=listed.filter(responsive),uncrowded=available.filter(card=>!crowded(card));
+    candidates=uncrowded.length?uncrowded:available.length?available:listed;
     [chosen,alternate]=candidates;
     if(!chosen)throw Error("AI Horde has no compatible translator online. Retry remaining later.");
     expires=Date.now()+60000;
