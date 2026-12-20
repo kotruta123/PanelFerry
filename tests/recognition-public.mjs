@@ -11,7 +11,10 @@ if(process.env.PANELFERRY_LIVE_OCR!=="1"){
 }
 assert.ok(chrome,"Chrome or Chromium is needed for the real OCR worker.");
 const cases=["en11","en12","en31","en32","es21","es22","es31","es32","ja31","ja32","kr11","kr32","cn11","cn12"];
-const selected=process.argv.length>2?process.argv.slice(2):cases;
+const extra=["en41","en42","es43","es44","fr41","de42","it43","ru44","ja41","kr42","cn43",
+  "ru42","it42","fr42","ja42","cn42",...["en","es","fr","de","it","ru","ja","kr","cn"]
+    .flatMap(lang=>[1,2,3,4].map(page=>lang+"5"+page))];
+const selected=process.argv.includes("--extended")?[...cases,...extra,"xkcd"]:process.argv.length>2?process.argv.slice(2):cases;
 const transcripts=new Map();
 const normalize=text=>text.replace(/&[^;]+;/g,"").normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
 async function publisher(url){
@@ -80,9 +83,10 @@ try{
       }
       continue;
     }
-    assert.ok(cases.includes(key),"Unknown language/episode/page: "+key);
+    assert.ok(cases.includes(key)||extra.includes(key),"Unknown language/episode/page: "+key);
     const language=key.slice(0,2),n=key[2],page=key[3];
-    const ep=["","ep01_Potion-of-Flight","ep02_Rainbow-potions","ep03_The-secret-ingredients"][n];
+    const ep=["","ep01_Potion-of-Flight","ep02_Rainbow-potions","ep03_The-secret-ingredients",
+      "ep04_Stroke-of-genius","ep05_Special-holiday-episode"][n];
     const url="https://www.peppercarrot.com/"+language+"/webcomic/"+ep+".html";
     const src="https://www.peppercarrot.com/0_sources/"+ep+"/low-res/"+language+"_Pepper-and-Carrot_by-David-Revoy_E0"+n+"P0"+page+".jpg";
     const image=await fetch(src,{signal:AbortSignal.timeout(20000),redirect:"error"});
@@ -94,7 +98,8 @@ try{
     const result=await browser.until("window.out",120000);
     assert.ifError(result.error);
     assert.equal(result.hint,({cn:"zh",kr:"ko"})[language]||language);
-    const phrases=["en","es"].includes(language)?await reference(url,page,result.rows):"not scored";
+    assert.equal(result.status,"ready");
+    const phrases=reference(url,page,result.rows);
     console.log(key,result.hint,result.status,result.ms+"ms",result.rows.length+" lines",result.unplaced+" transcript-only",phrases+" normalized phrases");
     if(profile)console.log(key,createHash("sha256").update(JSON.stringify(result.rows)).digest("hex").slice(0,12),JSON.stringify(result.profile));
     if(key==="es22"){assert.equal(phrases,"17/17");assert.equal(result.sounds,1);}

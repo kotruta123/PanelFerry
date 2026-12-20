@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.8 (build 57) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.9 (build 58) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,12 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.9 release notes
+
+- Scanner 59 rereads a cut-off Chinese or Japanese caption on Android at twice its original size. Two crops must agree on the longer text, preserve the visible beginning and fit the same lines without overlapping another balloon.
+- The recovery pass checks up to three incomplete captions per page. It skips complete lines and never sends the crops to a cloud provider. Use **Reprocess chapter** to refresh a saved scan.
+- The web reader and Android build 58 share the updated scanner. The extra image check uses Android's existing native OCR.
 
 ## 2.15.8 release notes
 

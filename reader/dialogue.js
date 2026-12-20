@@ -808,11 +808,38 @@ const FerryDialogue=(()=>{
     return voices;
   }
 
+  // The same extended reading has to survive a change of crop. Repeated
+  // punctuation and uncertain single-glyph marks cannot anchor a repair.
+  function confirmedExpansion(prior,first,second,others){
+    if(!prior?.incomplete||prior.edited||prior.manual||prior.effect||!prior.ink?.length||
+       !first||!second||first.incomplete||second.incomplete||first.effect||second.effect||
+       first.lang!==prior.lang||second.lang!==prior.lang||!["zh","ja"].includes(prior.lang))return;
+    const fold=s=>normalize(s).normalize("NFKC").replace(/\s+/gu,"");
+    const a=fold(prior.text),b=fold(first.text);
+    if(b!==fold(second.text)||!/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{P}0-9]+$/u.test(b))return;
+    const digits=s=>s.match(/[0-9]+/gu)?.join("/")||"";
+    if(digits(a)!==digits(b))return;
+    const before=Array.from(a.replace(/\P{L}/gu,"")),after=Array.from(b.replace(/\P{L}/gu,""));
+    if(before.length<5||after.length<=before.length||after.length>before.length*2+2)return;
+    let differences=0;
+    for(let i=0;i<before.length;i++)if(before[i]!==after[i]){
+      if(/[一二三四五六七八九十百千万億亿零不无無没別别]/u.test(before[i]+after[i]))return;
+      differences++;
+    }
+    if(differences>(prior.confidence<.72&&before.length>=9?1:0))return;
+    for(const row of [first,second]){
+      if(!(row.confidence>=.53)||!validBox(row.box)||!row.ink?.length||row.ink.length!==prior.ink.length||
+          !row.ink.every((line,i)=>validBox(line)&&coverage(line,prior.ink[i])>.72&&coverage(line,first.ink[i])>.86)||
+          others.some(r=>r!==prior&&r.box&&coverage(row.box,r.box)>.12))return;
+    }
+    return first.confidence>=second.confidence?first:second;
+  }
+
   function visible(region){
     return !!region&&!!normalize(region.text)&&(region.edited||region.publisherLine!==undefined||
       region.isolated&&region.confidence>=.94&&/^[가-힣]$/u.test(region.text)||
       region.effect==="illustrated"&&region.confidence>=.75||
       region.effect==="tilted"&&region.graphic?.print&&region.confidence>=.81||sensible(region.text,region.confidence,!!region.cropped));
   }
-  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,reversedOrder,directQuestion,caption,spanishVoices,localInput,localNarration,savedLookup,chapterVocabulary,introduced};
+  return {coverage,normalize,clean,sensible,isEffect,spanishPanel,finish,visible,confirmedExpansion,promotion,promotionHeader,equivalent,needsLettering,translationUnits,changesKoreanQuestion,localReply,reversedOrder,directQuestion,caption,spanishVoices,localInput,localNarration,savedLookup,chapterVocabulary,introduced};
 })();

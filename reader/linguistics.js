@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=58;
+  const recognitionVersion=59;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -581,6 +581,45 @@
         }catch{check();}
       }
     }
+    // A phone can truncate the last line of a horizontal caption even
+    // after a packed retry. Read just that balloon at original resolution
+    // with extra context on each side, preserving its original coordinates.
+    async function expandCaption(img,prior,regions,script){
+      const W=img.naturalWidth,H=img.naturalHeight;
+      const [x,y,w,h]=prior.box;
+      const unit=h*H/prior.ink.length;
+      if(unit<9||unit>48||w*W<4*unit||w*W>620||h*H>300)return;
+      async function read(pad){
+        check();
+        const left=Math.max(0,Math.floor(x*W-pad*unit)),top=Math.max(0,Math.floor(y*H-pad*unit));
+        const width=Math.min(W,Math.ceil((x+w)*W+pad*unit))-left;
+        const height=Math.min(H,Math.ceil((y+h)*H+pad*unit))-top;
+        if(width*height>210000)return;
+        const c=document.createElement("canvas");c.width=width*2;c.height=height*2;
+        c.getContext("2d").drawImage(img,left,top,width,height,0,0,c.width,c.height);
+        const image=c.toDataURL("image/png").split(",")[1];c.width=c.height=1;
+        const result=await device.call("vision",{script,image});check();
+        if(result.lines?.length!==prior.ink.length)return;
+        const rows=result.lines.slice().sort((a,b)=>a.box[1]-b.box[1]);
+        if(rows.some(row=>!row.text||!(row.confidence>=.48)||!row.box?.every(v=>v>=0&&v<=1)))return;
+        const ink=rows.map(({box:[a,b,c,d]})=>[(left+a*width)/W,(top+b*height)/H,c*width/W,d*height/H]);
+        const l=Math.min(...ink.map(r=>r[0])),t=Math.min(...ink.map(r=>r[1]));
+        const box=[l,t,Math.max(...ink.map(r=>r[0]+r[2]))-l,Math.max(...ink.map(r=>r[1]+r[3]))-t];
+        const text=FerryDialogue.clean(rows.map(r=>r.text).join(" "),script);
+        const row={text,lang:script,box,ink,cropped:true,confidence:rows.reduce((s,r)=>s+r.confidence,0)/rows.length};
+        checkLineCoverage([row],regions.evidence,regions.uncertain);
+        if(!row.incomplete&&text.length>prior.text.length)return row;
+      }
+      const a=await read(1),b=await read(.625);
+      const confirm=(one,two)=>FerryDialogue.confirmedExpansion(prior,one,two,regions);
+      const match=confirm(a,b);
+      if(match||!a&&!b||a?.text===b?.text)return match;
+      // A marginal crop can change a single character. Require agreement
+      // on the entire reading, never splice together pieces of two guesses.
+      const tie=await read(1.4);
+      return confirm(a,tie)||confirm(b,tie);
+    }
+
     async function recognize(img,language,vertical=false,detailed=false,portable=false){
       const width=img.naturalWidth,height=img.naturalHeight;
       const wanted=detailed?1170:840,scale=Math.min(detailed?1.85:1.55,(detailed?1580:1500)/width,Math.max(1,wanted/width));
@@ -1183,6 +1222,15 @@
       regions.uncertain=shortBanner?[]:unread.filter(b=>b[1]>=trimTop);
       regions.readings=readings;
       regions.review=checkLineCoverage(regions,regions.evidence,regions.uncertain);
+      if(usedNative&&regions.review&&!vertical&&(script==="zh"||script==="ja")){
+        const candidates=regions.filter(r=>r.incomplete&&!r.effect&&r.lang===script&&
+          r.ink?.length>=2&&r.ink.length<=5&&r.text.length>=5);
+        for(const prior of candidates.slice(0,3)){
+          const fix=await expandCaption(img,prior,regions,script).catch(()=>null);check();
+          if(fix)regions[regions.indexOf(prior)]=fix;
+        }
+        if(candidates.length)regions.review=checkLineCoverage(regions,regions.evidence,regions.uncertain);
+      }
       if(!forced&&regions.length&&device.identify&&script==="latin"){
         const latin=regions.filter(r=>/^[\p{Script=Latin}\p{N}\P{L}]+$/u.test(r.text));
         if(latin.some(row=>row.lang==="und")){

@@ -17,6 +17,24 @@ for(const name of ["raster","dialogue","panels"]){
   vm.runInContext(readFileSync(new URL("../reader/"+name+".js",import.meta.url),"utf8"),env);
 }
 const panels=vm.runInContext("FerryPanels",env);
+{
+  const confirm=vm.runInContext("FerryDialogue.confirmedExpansion",env);
+  const ink=[[.2,.4,.2,.02],[.2,.43,.2,.02]];
+  const full={text:"明天早上我们一起坐车去公园",lang:"zh",ink,box:[.2,.4,.2,.05],confidence:.68};
+  const prior={...full,incomplete:true,text:"明天早上我们一起坐军",ink:[ink[0],[.2,.43,.1,.02]]};
+  const agree={...full,confidence:.62};
+  assert.equal(confirm(prior,full,agree,[prior]),full);
+  const ja={...prior,lang:"ja",text:"明日の朝はみんなで"};
+  const complete={...full,lang:"ja",text:"明日の朝はみんなで公園に行こう"};
+  assert.equal(confirm(ja,complete,{...complete},[ja]),complete);
+  for(const change of [{edited:true},{manual:true},{incomplete:false},{confidence:.91},
+    {text:"明天早上我们一起坐车去公园"},{text:"明天早上我们一起坐不"},{text:"明天早上我们一起坐2"}])
+    assert.equal(confirm({...prior,...change},full,agree,[]),undefined);
+  for(const change of [{text:full.text+"吧"},{ink:[ink[0]]},{confidence:.40},{incomplete:true},{lang:"ja"},
+    {ink:[ink[0],[.6,.43,.2,.02]]}])assert.equal(confirm(prior,full,{...agree,...change},[prior]),undefined);
+  assert.equal(confirm(prior,full,agree,[prior,{box:[.35,.43,.12,.025]}]),undefined);
+  console.log("Chinese and Japanese caption expansion needs matching crops, anchors and safe geometry.");
+}
 const language=vm.createContext({URL,window:{},indexedDB:{open:()=>({})}});
 vm.runInContext(readFileSync(new URL("../reader/linguistics.js",import.meta.url),"utf8"),language);
 const {describe}=language.window.FerryLanguage;

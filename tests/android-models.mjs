@@ -2,6 +2,7 @@
 // Node 20: node --experimental-websocket tests/android-models.mjs emulator-5554
 // --translate additionally installs missing ML Kit packs on that emulator.
 // --small tests short signs and reactions in both OCR modes, without a model mock.
+// --public adds five public Pepper & Carrot images without a transcript.
 import {execFileSync} from "node:child_process";
 import {join} from "node:path";
 import assert from "node:assert/strict";
@@ -109,6 +110,43 @@ try{
   const errors=[];
   const full=process.argv.includes("--translate");
   const normalize=text=>text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+  if(process.argv.includes("--public")){
+    for(const edition of ["en","es","ja","cn","kr"]){
+      const lang=({cn:"zh",kr:"ko"})[edition]||edition;
+      const ep="ep03_The-secret-ingredients",site="https://www.peppercarrot.com/";
+      const url=site+edition+"/webcomic/"+ep+".html";
+      const src=site+"0_sources/"+ep+"/low-res/"+edition+"_Pepper-and-Carrot_by-David-Revoy_E03P02.jpg";
+      const response=await fetch(src,{redirect:"error",signal:AbortSignal.timeout(20000)});
+      assert.ok(response.ok&&response.headers.get("content-type")?.startsWith("image/jpeg"));
+      const data=Buffer.from(await response.arrayBuffer()).toString("base64");
+      const result=await evaluate(async function publisher(lang,url,src,bytes,translate){
+        const blob=new Blob([Uint8Array.from(atob(bytes),a=>a.charCodeAt(0))],{type:"image/jpeg"});
+        const snapshot={lang,url,title:"Image-only test "+Date.now(),comic:true,items:[{type:"image",src}]};
+        const start=performance.now();
+        const doc=await FerryLanguage.analyze(snapshot,()=>{},()=>true,FerryDevice,{artLanguage:lang},{localBlob:()=>blob});
+        const before=performance.now(),item=doc.items[0];
+        const summary={lang,status:item.ocr,scanMs:Math.round(before-start),count:item.regions.length,
+          partial:item.regions.filter(r=>r.incomplete).length};
+        if(lang==="zh")summary.name=item.regions.some(r=>!r.incomplete&&r.text.includes("藏红花小姐"));
+        if(!translate)return summary;
+        const output=await FerryDevice.translate({lang,items:doc.items},"ru","",()=>{},()=>true,()=>true,{engine:"device"});
+        const rows=output.items[0].regions;
+        summary.translationMs=Math.round(performance.now()-before);
+        summary.russian=rows.filter(r=>/[а-яё]/iu.test(r.translated||"")).length;
+        const img=new Image();img.src=URL.createObjectURL(blob);
+        try{
+          await img.decode();
+          summary.eligible=rows.filter(r=>FerryLettering.artwork(img,r,rows)).length;
+        }finally{URL.revokeObjectURL(img.src);}
+        return summary;
+      },[lang,url,src,data,full],270000);
+      console.log("Public image",JSON.stringify(result));
+      assert.equal(result.status,"ready");
+      assert.ok(result.count>0);
+      if(lang==="zh")assert.ok(result.name,"The second line lost its final name.");
+      if(full)assert.ok(result.russian>0&&result.eligible>0);
+    }
+  }
   if(process.argv.includes("--small")){
     const balloons={ja:["待って","何？","ドン"],ko:["잠깐","뭐야","쾅쾅"],zh:["等等","什么","砰砰"],
       en:["Wait!","Why?","BOOM!"],es:["¡Oye!","¿Yo?","¡PUM!"]};

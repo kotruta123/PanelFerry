@@ -1,5 +1,17 @@
 # Panel Ferry verification
 
+## 2.15.9 · Android 58 and web · December 20, 2026
+
+The five-language Android image test for [Pepper & Carrot episode 3](https://www.peppercarrot.com/cn/webcomic/ep03_The-secret-ingredients.html) caught a clipped Chinese name on page 2. The standard and detailed scans in 2.15.8 both flagged it. Scanner 59 recovered the complete line from the image on an API 35 emulator. The test supplies no publisher transcript. The extra crops run through native OCR on the device. Automated checks also reject conflicting crops, changed digits, nearby balloons, lost lines and manual edits.
+
+To repeat the Android checks, start the debug reader on a test emulator with the language packs available. Run `node tests/android-models.mjs emulator-5554 --small --public --translate`. The public cases measure recognized regions, incomplete text, output with Russian characters and regions eligible for lettering. Those counts cannot establish semantic accuracy or prove that every word on the page was detected.
+
+### Additional live checks
+
+Set `PANELFERRY_LIVE_OCR=1` and run `node tests/recognition-public.mjs --extended` to scan 66 page variants across episodes 1–5 in nine languages plus five xkcd pages. The extended browser run on 2.15.8 combined OCR and publisher text. It found 121/121 normalized phrases on 18 pages with a comparable transcript. There were 67 transcript-only regions on Pepper & Carrot and two on xkcd. Page variants include the same art in different languages. On episode 5, one snow drawing triggered an incomplete reading that could not be painted. A small cursive inscription on the snow globe still went unread in four editions. Never assume a page with no detected words is silent.
+
+The chapter-level Horde test on 2.15.8 completed all 20 invented lines across five language pairs using live public workers and local translation memory. The four-line batches took 13.8–128.0 seconds. The Chinese-to-English batch took three requests. Production login and live Cloud AI still need verification. Run `node tests/live-horde.mjs` with `PANELFERRY_LIVE_HORDE=1` for another live sample.
+
 ## 2.15.8 · Android 57 and web · December 20, 2026
 
 An additional scan of xkcd 1 found that the standard scanner had missed the opening dialogue. The follow-up checks a publisher's transcript against the visible print and retries an isolated block from the source image. Tests cover the shared mobile and web importers, 2× image variants, malformed transcripts, ambiguous matches and changed numbers.
