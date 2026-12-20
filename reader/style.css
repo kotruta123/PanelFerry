@@ -1922,6 +1922,13 @@ select,textarea {
 .live-info progress { flex:1 1 100%; }
 .pending-piece button { min-height:42px; }
 .provider-source { overflow-wrap:anywhere; }
+.phone-credit {
+  display:inline-flex; align-items:center; justify-content:center;
+  min-height:44px; max-width:100%; width:fit-content; padding:6px 10px;
+  background:white; border:1px solid var(--line); border-radius:10px;
+}
+.phone-credit[hidden] { display:none; }
+.phone-credit img { width:176px; max-width:100%; height:auto; }
 .engine-guide { display:grid; gap:4px; margin:10px 0; padding-inline-start:12px; border-inline-start:3px solid var(--accent); font-size:.88rem; line-height:1.45; }
 .engine-guide span { color:var(--muted); }
 .engine-local {

@@ -139,6 +139,12 @@
         value=value.replace(/^(?:[’']?\)|\/)\s*(?=\p{L})/u,"")
           .replace(/(\p{L})\s+[’']\)\s+(?=\p{L})/gu,"$1 ");
       }
+      // Some compact drafts leave an orphaned apostrophe and closing
+      // bracket where an English contraction used to be. Leave quoted
+      // phrases, deliberate emoticons and real parentheses intact.
+      if(job.from==="en"&&target==="ru"&&/\p{L}['’](?:ll|ve|re|d|m)\b/iu.test(job.text)&&
+        !/[()（）]/u.test(job.text+value.replace(/[’']\)/gu,"")))
+        value=value.replace(/(\p{Script=Cyrillic})\s*[’']\)\s+(?=\p{Script=Cyrillic})/gu,"$1 ");
       if(/^(?:…|\.{3})/u.test(job.text)&&["ru","en"].includes(target)&&!/^…/u.test(value)&&
         !/[»”]/u.test(value)){
         value="…"+value.replace(/^[\s.…«“•·]+/u,"");
@@ -714,10 +720,11 @@
     hits.forEach((value,i)=>{
       if(ai&&!session)return;
       const job=entries[i];
-      const saved=community&&typeof value?.text==="string"?value:null;
+      const saved=(community||!cloud&&compact&&value?.provider==="On-device translation")&&typeof value?.text==="string"?value:null;
       const text=translatedText(saved?saved.text:value,job,to);
       if(usable(text,job,to)){
         job.value=text;job.provider=ai?aiName:"Translation memory";
+        if(!cloud&&saved)job.provider=saved.provider;
         if(saved?.provider==="Context AI"&&hordeMode==="all")job.provider=saved.provider;
         if(saved?.model&&typeof saved.model==="string")job.model=saved.model;
         engines.add(job.provider);done++;
@@ -754,7 +761,8 @@
         if(usable(value,cacheKey==="localKey"&&community?{...job,community:false}:job,to)){
           job.value=value;job.provider=job.selectedProvider||engine;
           engines.add(job.provider);
-          writes.push([job[cacheKey],community&&cacheKey==="key"?{text:value,provider:job.provider,model:job.model}:value]);
+          const attributed=community&&cacheKey==="key"||cacheKey==="localKey"&&compact&&engine==="On-device translation";
+          writes.push([job[cacheKey],attributed?{text:value,provider:job.provider,model:job.model}:value]);
         }
       });
       if(writes.length){
@@ -947,7 +955,11 @@
         }
         if(cloud&&!options.fresh&&pendingJobs().length){
           const missing=pendingJobs(),values=await FerryData.read("phrases",missing.map(job=>job.localKey));check();
-          await accept(missing,values,ai?"On-device translation":"Translation memory");
+          // Legacy plain strings and other local engines have no reliable
+          // provenance. Only explicitly marked compact drafts get the badge.
+          const known=missing.filter((_,i)=>values[i]?.provider==="On-device translation");
+          if(known.length)await accept(known,values.filter(v=>v?.provider==="On-device translation").map(v=>v.text),"On-device translation");
+          await accept(missing,values,"Translation memory");
         }
         if(!pendingJobs().length)continue;
         const modelSource=from.startsWith("zh-")?"zh":from;

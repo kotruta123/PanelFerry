@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.13 (build 62) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.14 (build 63) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,12 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.14 release notes
+
+- Tap the Google Translate badge in the Android translation settings, chapter header or line details for information about automatic translations. The badge stays outside comic artwork. New phone translation cache entries retain the provider. Older plain text entries continue to appear as translation memory.
+- Removed stray closing punctuation in some English contractions translated to Russian. The reader keeps legitimate parentheses.
+- Android build 63 and the web reader include scanner 62 and all previous fixes. The debug APK and unsigned AAB are for testing. Review the [submission checklist](PLAY-SUBMISSION-CHECKLIST.md) before uploading a signed bundle to Play.
 
 ## 2.15.13 release notes
 

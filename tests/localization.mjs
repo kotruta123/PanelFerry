@@ -65,6 +65,11 @@ try{
   await evaluate('window.PanelHost={compact(){}}');
   await click('[data-pref="engine"][data-val="device"]');
   await click('[data-pref="localMode"][data-val="checked"]');
+  await until('document.querySelector(".phone-credit img")?.naturalWidth===528');
+  await click(".phone-credit");
+  assert.match(await evaluate('document.querySelector("#modal").textContent'),/ML Kit/);
+  assert.equal(await evaluate('!!document.querySelector("[data-do=translationTerms]")'),true);
+  await click('#modal [data-do=close]');
   for(const locale of ["ru","en","ru","en"]){
     await language(locale);
     const phone=await evaluate('document.querySelector(".engine-local")?.textContent');
@@ -118,6 +123,7 @@ try{
   await click('[data-do="settings"]');
   await click('[data-pref="engine"][data-val="horde"]');
   await click('[data-pref="finishOffline"][data-val="off"]');
+  assert.equal(await evaluate('!!document.querySelector(".phone-credit")'),false);
   for(const locale of ["ru","en"]){
     await language(locale);
     assert.match(await evaluate('document.querySelector(".engine-local")?.textContent'),
@@ -164,6 +170,9 @@ try{
   assert.equal(await evaluate('!!document.querySelector("#accountForm")'),false);
   assert.equal(await evaluate("navigator.onLine"),false);
   assert.equal(await evaluate('document.querySelector(".reader .bodycopy[lang=en]").textContent'),"Hello world, thanks for coming.");
+  assert.equal(await evaluate('document.querySelector(".chapter-meta .phone-credit").hidden'),false);
+  await click('[data-do=mode][data-val=original]');
+  assert.equal(await evaluate('!!document.querySelector(".chapter-meta .phone-credit")'),false);
   console.log("EN/RU controls, live counters, preserved input and source text, guest AI sign-in, offline choices and sharp responsive hero passed.");
 }finally{
   await chromium?.close();

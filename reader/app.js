@@ -585,6 +585,15 @@
       "Share titles, text, notes and nearby dialogue with Cloud AI for this and future chapters on this device. Operators can read requests. Uses your AI chapter allowance. If offline or out of allowance, translation continues on this device.",
       active?action("contextOff","Use on-device instead","check"):action("contextOn","Enable Cloud first","globe","btn primary"));
   }
+  const phoneResult=provider=>/(?:^| · )On-device (?:translation|preview)(?:$| · )/u.test(provider||"");
+  function translateButton(){
+    return page?.id!==sample.id&&selectedEngine()==="device"&&!cloudFirst()&&FerryDevice.compact&&
+      prefs.target!=="zh-Hant"?"Translate with Google":"Translate to "+lang(prefs.target);
+  }
+  function phoneCredit(hidden=false){
+    return '<button type="button" class="phone-credit" data-do="translationAbout"'+(hidden?" hidden":"")+'>'+
+      '<img src="assets/google-translate.png" width="176" height="16" alt="Powered by Google Translate"></button>';
+  }
   function engineControls(){
     const engines=[["device","On-device"],["portable","Offline language packs"],["horde","AI translation"]];
     if(contextReady())engines.push(["ai","Cloud AI"]);
@@ -599,7 +608,7 @@
       '<div class="engine-local"><strong>When AI misses a line</strong>'+
       picker("finishOffline",[["on","Finish on device"],["off","Keep original"]])+
       '<span>'+(prefs.finishOffline==="on"?"Installed packs preview dialogue while AI works. Missing lines can use a phone translation, which may need a download.":"Unfinished lines stay visible for another attempt.")+'</span></div>':"";
-    const tabs=picker("engine",engines)+local+(FerryAccount.profile()&&online?guide:"");
+    const tabs=picker("engine",engines)+local+(local?phoneCredit():"")+(FerryAccount.profile()&&online?guide:"");
     if(!FerryAccount.profile())return tabs+'<p class="small muted">AI can improve dialogue using story context. Sign in and connect to the internet to use it.</p>';
     if(selectedEngine()==="ai")return tabs+'<p class="small muted">The cloud service receives recognized text and nearby dialogue. If the daily allowance runs out, you can retry the remaining passages later.</p>'+recovery;
     const sharing='<p class="small muted">Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.</p>';
@@ -630,7 +639,7 @@
     const artLanguage=progressive&&counts.images?'<label class="field" for="chapterArtworkLanguage">Artwork language</label><select id="chapterArtworkLanguage"><option value="">Detect automatically</option>'+
       Object.keys(languageNames).filter(c=>c!=="und").map(c=>'<option value="'+c+'" '+(live.flow.header().scanOptions.artLanguage===c?"selected":"")+'>'+esc(lang(c))+'</option>').join("")+'</select>':"";
     const details='<details class="scan-details"><summary>Page details & source language</summary><div class="chips">'+chips(page)+'</div>'+(page.artLanguages?.length?'<p class="small">Artwork: '+esc(page.artLanguages.map(lang).join(", "))+'</p>':"")+(page.id===sample.id?"":'<label class="field" for="sourceLanguage">Source language override</label><select id="sourceLanguage"><option value="">Detect each text block</option>'+Object.keys(languageNames).filter(c=>c!=="und").map(c=>'<option value="'+c+'" '+(sourceOverride===c?"selected":"")+'>'+esc(lang(c))+'</option>').join("")+'</select>')+artLanguage+(progressive?'<button id="liveReview" class="linkbtn" data-do="reviewPage" '+(counts.lines?"":"hidden")+'>Review detected dialogue</button>':counts.lines&&page.id!==sample.id?action("reviewPage","Review detected dialogue","","linkbtn"):"")+warnings(page)+'</details>' ;
-    main.innerHTML='<section class="single setup">'+back("home","Reader")+'<div class="paper scan"><div class="eyebrow">'+ic("scan")+' Page opened</div><h2>'+esc(page.title)+'</h2>'+info+(progressive&&counts.images?'<small id="scanningCount">Recognizing artwork while you choose</small>':"")+details+'</div>'+(readable?'<div class="paper destination"><h2>Read this in…</h2>'+(page.id===sample.id?"":cloudFirstControls())+'<label class="field" for="targetLanguage">Translation language</label><select id="targetLanguage">'+targetOptions(prefs.target)+'</select><div class="quick-langs" aria-label="Choose and translate immediately"><button data-do="target" data-val="en">English</button><button data-do="target" data-val="ru">Русский</button><button data-do="target" data-val="ro">Română</button></div>'+(page.id===sample.id?"":'<details class="scan-details" '+(keepOptions?"open":"")+'><summary>Translation options</summary><p class="field">Engine</p>'+engineControls()+notes+(prefs.engine==="portable"?'<p class="small muted">The larger portable models use more storage and are prepared automatically.</p>':"")+'</details>')+action("translateNow","Translate to "+lang(prefs.target),"arrow","btn primary full")+'</div>':action("artwork","View original artwork","image"))+msg(notice)+'</section>';
+    main.innerHTML='<section class="single setup">'+back("home","Reader")+'<div class="paper scan"><div class="eyebrow">'+ic("scan")+' Page opened</div><h2>'+esc(page.title)+'</h2>'+info+(progressive&&counts.images?'<small id="scanningCount">Recognizing artwork while you choose</small>':"")+details+'</div>'+(readable?'<div class="paper destination"><h2>Read this in…</h2>'+(page.id===sample.id?"":cloudFirstControls())+'<label class="field" for="targetLanguage">Translation language</label><select id="targetLanguage">'+targetOptions(prefs.target)+'</select><div class="quick-langs" aria-label="Choose and translate immediately"><button data-do="target" data-val="en">English</button><button data-do="target" data-val="ru">Русский</button><button data-do="target" data-val="ro">Română</button></div>'+(page.id===sample.id?"":'<details class="scan-details" '+(keepOptions?"open":"")+'><summary>Translation options</summary><p class="field">Engine</p>'+engineControls()+notes+(prefs.engine==="portable"?'<p class="small muted">The larger portable models use more storage and are prepared automatically.</p>':"")+'</details>')+action("translateNow",translateButton(),"arrow","btn primary full")+'</div>':action("artwork","View original artwork","image"))+msg(notice)+'</section>';
     if(progressive&&page.id!==sample.id&&cloudReady())main.querySelector('.destination')?.insertAdjacentHTML('beforeend',action('cloudRestore','Restore cloud translation','download','btn full'));
   }
 
@@ -1037,7 +1046,8 @@
       (d.originalOnly?"":mini("language","Change translation language","swap"))+mini("fullscreen","Fullscreen","expand")+
       '</div></div><h1 lang="'+esc(mode==="original"?d.lang:d.target)+'">'+esc(mode==="original"?d.title:d.translatedTitle||d.title)+'</h1>'+
       '<div class="chapter-meta"><span>'+esc(d.local?"Imported files":slimUrl(d.url))+'</span><span>'+
-      esc(d.originalOnly?"Original artwork":lang(d.target))+'</span><span id="translationProvider">'+esc(FerryUI.engine(d.engine))+'</span></div>'+
+      esc(d.originalOnly?"Original artwork":lang(d.target))+'</span><span id="translationProvider">'+esc(FerryUI.engine(d.engine))+'</span>'+
+      (mode==="original"?"":phoneCredit(!phoneResult(d.engine)))+'</div>'+
       (d.originalOnly?"":'<div class="bar">'+modePicker+action("exportChapter","Download or share","download","btn primary")+'</div>')+
       '<div class="chapter-tools">'+action("findChapter","Find","search")+
       (illustrated?action("jumpPanels","Panels","panels"):"")+
@@ -1572,6 +1582,8 @@
       const name=main.querySelector(".reader h1");if(name&&prefs.mode!=="original"){const title=ctx.flow.doc.translatedTitle||ctx.flow.doc.title;if(name.textContent!==title)name.textContent=title;}
       const provider=$("#translationProvider"),engine=FerryUI.engine(ctx.flow.doc.engine);
       if(provider&&provider.textContent!==engine)provider.textContent=engine;
+      const credit=main.querySelector(".chapter-meta .phone-credit");
+      if(credit)credit.hidden=!phoneResult(ctx.flow.doc.engine);
     }
     showNext();
   }
@@ -2317,6 +2329,16 @@
       '<p>Access normally continues through the paid period. Uninstalling the app or deleting your account leaves renewal active.</p>'+
       '<p>To request a refund, follow the Google Play instructions below. Eligibility depends on the purchase, your location and applicable law.</p>'+
       action("refundHelp","Google Play refund policy","globe","linkbtn")+'</div>');
+    if(a==="translationAbout")return dialog("On-device translation",
+      '<div class="stack"><p>Google Translate powers automatic translation with ML Kit on Android. Language packs run on your phone. A chapter can also contain reader edits or other translations.</p>'+
+      '<p>Automatic translations may be inaccurate. Google makes no guarantees about their accuracy, reliability, suitability or freedom from infringement. See the full disclaimer below.</p>'+
+      action("translationTerms","Google Translate disclaimer","globe","linkbtn")+
+      action("translationHelp","About Google Translate","globe","linkbtn")+'</div>');
+    if(a==="translationTerms"||a==="translationHelp"){
+      const url=a==="translationTerms"?"https://cloud.google.com/translate/attribution#disclaimer":"https://cloud.google.com/translate";
+      if(browser)return window.open(url,"_blank","noopener,noreferrer");
+      return FerryDevice.call("catalog",{op:"external",url});
+    }
     if(a==="privacy"||a==="accountRemoval"||a==="refundHelp"||a==="terms"){
       const folder=a==="privacy"?"privacy/":a==="terms"?"terms/":"account-deletion/";
       const url=a==="refundHelp"?"https://support.google.com/googleplay/answer/2479637?hl="+FerryUI.language:
@@ -2369,6 +2391,7 @@
       esc(r.lang) + '">' + esc(r.text) + '</p></div><div><div class="eyebrow">' + esc(lang(current.doc.target)) + '</div><p lang="' + esc(current.doc.target) +
       '">' + esc(r.translated || r.text) + '</p></div>' + (r.translationProvider ? '<p class="small muted provider-source">'+esc(FerryUI.engine(r.translationProvider))+
         (r.translationProvider.includes("AI Horde")&&r.translationModel?' · '+esc(r.translationModel):'')+'</p>' : '') +
+      (phoneResult(r.translationProvider)?phoneCredit():"")+
       (r.aiIssue||r.translationIssue ? '<p class="small muted">'+esc(FerryUI.engine(r.aiIssue||r.translationIssue))+'</p>' : '') +
       (r.confidence < .55 ? '<p class="small muted">Low OCR confidence. Compare with the original lettering.</p>' : '') +
       '<button class="btn" data-do="editLine" data-item="'+(r.continued===undefined?i:i-1)+'" data-line="'+(r.continued??j)+'">Edit dialogue</button></div>');
@@ -2388,7 +2411,7 @@
   document.addEventListener("change",e=>{
     if(e.target.id==="chapterArtworkLanguage"){changeArtworkLanguage(e.target.value);return;}
     if(e.target.id==="sourceLanguage"){sourceOverride=e.target.value;if(live&&live.flow.doc===page)remember(live);else if(page&&page.id!==sample.id)draftWrite({stage:"ready",page,override:sourceOverride});}
-    if(e.target.id==="targetLanguage"){prefs.target=e.target.value;savePrefs();const b=main.querySelector('[data-do="translateNow"]');if(b)b.innerHTML=ic("arrow")+esc("Translate to "+lang(prefs.target));}
+    if(e.target.id==="targetLanguage"){prefs.target=e.target.value;savePrefs();const b=main.querySelector('[data-do="translateNow"]');if(b)b.innerHTML=ic("arrow")+esc(translateButton());}
     if(e.target.dataset.setting){
       const key=e.target.dataset.setting;
       if(!["target","artLanguage","scope","theme"].includes(key))return;

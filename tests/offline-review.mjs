@@ -22,7 +22,8 @@ const env=vm.createContext({
       "He arrived. The train left.":"Он приехал.","He arrived.":"Он приехал.","The train left.":"Поезд ушёл.",
       "We leave at dawn":"Уходим.","We leave at dawn.":"Выходим на рассвете.",
       "Уходим.":"Go.","Выходим на рассвете.":"We leave at dawn.",
-      "Only 17 minutes remain.":"Осталось 17 минут.","He is here.":"Он тут."
+      "Only 17 minutes remain.":"Осталось 17 минут.","He is here.":"Он тут.",
+      "I'll buy only four.":"Я ') куплю только четыре.","I'll buy (only four).":"Я куплю (только четыре)."
     })[t]);
     env.panelDeviceReply({id:r.id,texts});
   }}
@@ -43,6 +44,8 @@ assert.equal(online,0);
 assert.equal(native.length,3,"One primary batch, one alternate batch and one comparison. No calls on repeat.");
 assert.deepEqual(native.at(-1).texts,["Уходим.","Выходим на рассвете."]);
 assert.equal((await request(lines,{engine:"device"}))[0].translated,"Он приехал.","Fast and checked caches are independent.");
+const punctuation=await request(["I'll buy only four.","I'll buy (only four)."],{engine:"device"});
+assert.deepEqual(Array.from(punctuation,row=>row.translated),["Я куплю только четыре.","Я куплю (только четыре)."]);
 
 const partial=["He is here.","Only 17 minutes remain."];
 for(const engine of ["horde","ai"]){
@@ -62,6 +65,7 @@ for(const engine of ["horde","ai"]){
   assert.deepEqual(native.map(r=>r.texts),[[partial[1]]]);
   const again=await request([partial[1]],{engine:"device"});
   assert.equal(again[0].translated,result[1].translated);
+  assert.equal(again[0].translationProvider,"On-device translation","Cache hits must retain the real phone provider.");
   assert.equal(native.length,1,"Local repair must be readable from phone memory.");
   const strict=await request(partial,{engine});
   assert.ok(strict[1].translationIssue,"A local repair cannot masquerade as an AI response.");

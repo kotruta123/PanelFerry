@@ -1,6 +1,6 @@
 # Panel Ferry on Google Play
 
-Build 2.15.13 (62) · Android package `studio.panelferry.reader` · December 21, 2026
+Build 2.15.14 (63) · Android package `studio.panelferry.reader` · December 21, 2026
 
 Use the [submission checklist](PLAY-SUBMISSION-CHECKLIST.md) for the current blockers and final preflight. The repository contains an unsigned test bundle only; Play upload still requires the private upload key and Play App Signing setup.
 
@@ -36,6 +36,8 @@ Translate manga and webtoons, compare dialogue and save chapters for later.
 
 Open a comic from your device or paste a supported chapter link. Panel Ferry finds dialogue in the artwork and places the translation inside speech bubbles. Tap a line to compare it with the original, edit a word or add a missed bubble.
 
+Google Translate powers on-device translation with ML Kit on Android. Tap its badge for information about automatic translations. [Google Translate information](https://cloud.google.com/translate)
+
 Choose a reading language, switch between the original and translation, and adjust the appearance for day or night. Add names and story notes to help online translation follow the conversation. Recognition and translation quality depend on the page and language.
 
 Save chapters for offline reading, bookmark your place and follow series for updates. Export a PDF or transcript of material you have permission to share.
@@ -57,6 +59,8 @@ Panel Ferry: Перевод манги
 **Полное описание**
 
 Выберите комикс на устройстве или вставьте ссылку на главу с поддерживаемого сайта. Panel Ferry распознаёт диалоги и размещает перевод в речевых облачках. Нажмите на реплику, чтобы увидеть оригинал, исправить слово или добавить пропущенный текст.
+
+На Android для перевода на устройстве через ML Kit используется Google Переводчик. Нажмите на его логотип, чтобы узнать об автоматическом переводе. [О Google Переводчике](https://cloud.google.com/translate)
 
 Выберите язык чтения, переключайтесь между оригиналом и переводом, настройте светлую или тёмную тему. Укажите имена героев и детали сюжета, чтобы онлайн-перевод точнее передавал смысл разговора. Качество распознавания и перевода зависит от изображения и языка.
 

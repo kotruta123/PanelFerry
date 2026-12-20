@@ -1,5 +1,11 @@
 # Panel Ferry verification
 
+## 2.15.14 · Android 63 and web · December 21, 2026
+
+The Android phone option now shows the [official Google Translate badge](https://cloud.google.com/translate/attribution) and opens a provider explanation with links to the service and its disclaimer. The bundled color badge comes unchanged from the official package. It sits outside the lettering layer. Tests cover English and Russian controls, original mode, saved phone results, mixed-provider fallbacks and account cancellation. The reader keeps legacy cache strings without claiming their provider.
+
+Run `node tests/localization.mjs`, `node tests/offline-review.mjs` and `node tests/responsive.mjs` for the relevant UI and cache tests. These checks do not certify legal or Google Play compliance. The production upload key, account path, phone testing and Play review remain separate requirements. Scanner 62 and the multilingual corpus introduced in 2.15.13 are unchanged.
+
 ## 2.15.13 · Android 62 and web · December 21, 2026
 
 **New holdout pages.** Extending the corpus from episodes 1–5 to 1–9 exposed a missing accent in Spanish episode 6, page 2. The scanner split a sentence across two regions. It also read an opening exclamation mark as a letter, duplicating a phrase in Page text. Both are now covered by `tests/publisher-transcript.mjs` and the live `tests/recognition-public.mjs --extended` check with `PANELFERRY_LIVE_OCR=1`.
