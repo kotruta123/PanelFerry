@@ -13,6 +13,24 @@ const art=vm.runInContext("FerryLettering",env);
 const dialog=vm.runInContext("FerryDialogue",env);
 vm.runInContext(fs.readFileSync(new URL("paddle.js",reader),"utf8"),env);
 const paddle=vm.runInContext("FerryPaddle",env);
+assert.equal(dialog.clean("/あら、こんにちは","ja"),"あら、こんにちは");
+assert.equal(dialog.clean("/home/abc","ja"),"/home/abc");
+assert.equal(dialog.clean("•..a moment","en"),"… a moment");
+assert.equal(dialog.clean("«.. ¿por qué?","es"),"… ¿por qué?");
+assert.equal(dialog.clean("«.. ¿por qué?»","es"),"«.. ¿por qué?»");
+{
+  const replies=paddle.regions([
+    {box:[.42,.4,.18,.03],text:"… 무슨 대회",confidence:.92},
+    {box:[.46,.456,.15,.03],text:"… 오늘이야?",confidence:.96}
+  ],900,1250);
+  assert.equal(replies.length,2,"Keep separated replies in their own balloons.");
+  const damaged=paddle.regions([
+    {box:[.4,.4,.16,.03],text:"그3H,",confidence:.93},
+    {box:[.4,.436,.20,.03],text:"오늘은 어때?",confidence:.96}
+  ],900,1250);
+  assert.ok(damaged.review&&damaged[0].incomplete);
+  assert.equal(art.candidate(damaged[0],damaged,900,1250),null);
+}
 // Regression from a tall Korean chapter. Short reactions, repeated denials
 // and detached consonants used to be dropped even at high confidence.
 const koreanReplies=paddle.regions([

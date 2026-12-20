@@ -18,6 +18,25 @@ for(const name of ["raster","dialogue","panels"]){
 }
 const panels=vm.runInContext("FerryPanels",env);
 {
+  const width=210,height=50;
+  const scan=(side,count,tint=false)=>{
+    const data=new Uint8ClampedArray(width*height*4).fill(255);
+    for(let i=0;i<count;i++){
+      const start=side<0?62-i*8:135+i*8;
+      for(let x=start;x<start+3;x++)for(let y=22;y<25;y++){
+        const index=(y*width+x)*4;
+        data.fill(20,index,index+3);
+        if(tint)data[index]=235;
+      }
+    }
+    return panels.adjacentDots(data,width,height,[70,14,130,34],side);
+  };
+  assert.equal(scan(-1,6),21);
+  assert.equal(scan(1,3),155);
+  for(const n of [1,2,4,5,7])assert.equal(scan(-1,n),undefined);
+  assert.equal(scan(1,3,true),undefined);
+}
+{
   const confirm=vm.runInContext("FerryDialogue.confirmedExpansion",env);
   const ink=[[.2,.4,.2,.02],[.2,.43,.2,.02]];
   const full={text:"明天早上我们一起坐车去公园",lang:"zh",ink,box:[.2,.4,.2,.05],confidence:.68};

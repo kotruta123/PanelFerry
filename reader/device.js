@@ -128,6 +128,16 @@
     if(typeof value!=="string")return value;
     value=value.trim();
     if(job.dialogue){
+      // Compact engines may add a closing bracket or slash at the start
+      // of a new speech bubble. Preserve intentional marks and fractions.
+      if(!/[\/()（）]/u.test(job.text)&&/^[\p{L}¡¿「“]/u.test(job.text)){
+        value=value.replace(/^(?:[’']?\)|\/)\s*(?=\p{L})/u,"")
+          .replace(/(\p{L})\s+[’']\)\s+(?=\p{L})/gu,"$1 ");
+      }
+      if(/^(?:…|\.{3})/u.test(job.text)&&["ru","en"].includes(target)&&!/^…/u.test(value)&&
+        !/[»”]/u.test(value)){
+        value="…"+value.replace(/^[\s.…«“•·]+/u,"");
+      }
       value=FerryDialogue.reversedOrder?.(job.text,job.from,target,value)||value;
       // Short questions can lose punctuation in isolation. Restore it only
       // when the source and output positively ask for the same information.
@@ -152,6 +162,27 @@
       }
     }
     if(!["en","ru"].includes(target))return value;
+    if(target==="ru"&&job.dialogue){
+      // Protect explicit titles and vocatives from a literal lower-case
+      // noun after a pivot. A title alone does not establish a name.
+      if(/\b(?:Miss|Mr\.?|Mrs\.?|Ms\.?)\s+\p{Lu}\p{L}{2,}|\bseñorit[ao]\s+\p{Lu}\p{L}{2,}|[\p{Script=Han}]{2,5}小姐/u.test(job.text)){
+        value=value.replace(/(^|[\s,])((?:мисс|мистер|миссис|сеньорита)\s+)(\p{Ll})(?=\p{Ll}{2,}[.!?…]*$)/iu,
+          (_,space,title,initial)=>space+title+initial.toUpperCase());
+      }
+      if(job.from==="es"&&/\bdos\s+docenas\b/iu.test(job.text)){
+        value=value.replace(/(^|\s)два\s+десятка(?!\p{L})/giu,"$1две дюжины");
+      }
+      if(job.from==="en"&&/\btwo\s+dozen\b/iu.test(job.text)){
+        value=value.replace(/(^|\s)два\s+дюжина(?!\p{L})/giu,"$1две дюжины");
+      }
+      // Disambiguate a magic potion from a medical or narcotic drug only
+      // with explicit fantasy vocabulary. Preserve the case of the noun.
+      if(/魔法薬|魔法藥|魔药|魔藥/u.test(job.text)){
+        value=value.replace(/(^|\s)(?:волшебн(?:ый|ое|ых)\s+)?(?:конкурс|соревнование)\s+(?:наркотиков|лекарств)(?!\p{L})/giu,
+          (_,space)=>space+(space?"конкурс":"Конкурс")+" зелий")
+          .replace(/(^|\s)наркотиков(?!\p{L})/giu,"$1зелий");
+      }
+    }
     // Impersonal forecasts in Russian have no dummy subject, unlike the
     // English pivot commonly produced by compact models ("it will be ...").
     if(target==="ru"&&job.from==="ja"&&/晴れ|天気|曇り|曇る|蒸し暑い|寒い/u.test(job.text)){

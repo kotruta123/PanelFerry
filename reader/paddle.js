@@ -348,6 +348,13 @@ const FerryPaddle=(()=>{
     }
     for(const r of result){
       r.paddle=true;
+      // Handwritten Hangul can be decoded as a digit plus Latin strokes.
+      // Preserve mixed-language labels, measurements and actual model
+      // numbers. An isolated damaged syllable inside Hangul needs review.
+      if(r.sourceLines?.some(line=>/^[가-힣][3E][Hh][,，.?!]$/u.test(line))&&
+        r.sourceLines.some(line=>/^[가-힣 ]{4,}[.,!?…]*$/u.test(line))){
+        r.incomplete=true;r.uncertainScript=true;rescan=true;
+      }
       if(!badge(r,rows,width,height))continue;
       r.nameBadge=true;
       const [x,,w]=r.box;
@@ -357,6 +364,7 @@ const FerryPaddle=(()=>{
     const uncovered=uncertain.filter(box=>!result.some(r=>r.ink.some(line=>FerryDialogue.coverage(box,line)>.65))&&
       !accepted.some(r=>r.confidence>=.9&&FerryDialogue.coverage(box,r.box)>.94&&
         result.some(other=>other.text.includes(r.text.replace(/[,.!?…]$/u,""))&&FerryDialogue.coverage(other.box,r.box)>.7)));
+    for(const r of result)if(r.uncertainScript)uncovered.push(r.box);
     result.review=uncovered.length>0;
     if(result.review)result.uncertain=uncovered;
     result.rescan=rescan;

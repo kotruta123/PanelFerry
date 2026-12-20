@@ -1,5 +1,13 @@
 # Panel Ferry verification
 
+## 2.15.11 · Android 60 and web · December 20, 2026
+
+Inspecting the source, erasure and translated layers side by side exposed issues that a simple count of non-empty translations missed. In the Japanese edition of Pepper & Carrot episode 3, a detached pause remained beside a short reaction. In Chinese, the scanner omitted leading dots on two captions. In Korean, two separate replies shared a single translated block. Scanner 60 recovered the punctuation and separated those replies.
+
+On the API 35 emulator, image-only checks on five editions of page 2 detected 42 regions, up from 41 after the split. Of these, 41 produced Russian text, and 40 passed the lettering check. One Chinese translation remained outside the artwork. One merged Korean passage contained a damaged handwritten syllable and was flagged for review. The previous renderer had overpainted the gap in that passage. Preserving it for review avoids losing source art. Offline translation still misinterprets some names, idioms and register.
+
+Run `node tests/recognition.mjs` for detached-dot controls and `node tests/lettering.mjs` for grouping, review flags and cleanup. Live website and Android test commands are in the 2.15.9 section below.
+
 ## 2.15.10 · Android 59 and web · December 20, 2026
 
 The local lettering comparison used eight strings in seven source languages with five treatments per string. Each case compared the repaired canvas with a clean copy of the same balloon. Before the fix, one Chinese example retained eight shadow pixels with a channel difference of at least 18 on a scale of 255. After the fix, no case had a difference that large, and the maximum was 11. All eight shadowed samples were identified, with no shadows added to the 32 plain controls. This measures a generated set. Text over characters, fine artwork, elaborate handwriting and exact font matching still need visual review. The Chromium suite in `tests/lettering.mjs` includes the narrow-panel regression.

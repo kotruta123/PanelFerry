@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.10 (build 59) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.11 (build 60) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,13 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.11 release notes
+
+- Scanner 60 looks for evenly spaced dots just outside Japanese and Chinese text boxes and includes confirmed pauses in the replacement.
+- Separated Korean replies with their own pauses keep distinct positions. If handwritten Korean contains a suspicious mix of characters, the reader requests another pass and keeps the original artwork when still uncertain.
+- The reader recognizes a drawn Japanese hesitation and checks stray punctuation, forms of address and some quantity and fantasy terms in Russian output.
+- Android build 60 and the web reader share the same scanner. Use **Reprocess chapter** for older scans. **AI translation → Standard** is the recommended starting point for everyday dialogue.
 
 ## 2.15.10 release notes
 

@@ -725,6 +725,9 @@ const FerryHorde=(()=>{
   ]);
   function soundEffect(text,to,drawn=false,graphic,recent=[]){
     if(!text)return;
+    if((to==="ru"||to==="en")&&/^うむ{2,5}(?:…+|\.{2,}|[っッ!！]+)$/u.test(text.trim())){
+      return (to==="ru"?"Хм-м":"Hmm")+(/[!！]$/u.test(text.trim())?"!":"…");
+    }
     // Let the same exact, bounded lookup serve every model, including
     // offline packs. The Korean EN/RU entries below additionally account
     // for strokes split over panel boundaries and their surrounding sounds.

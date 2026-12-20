@@ -865,5 +865,49 @@ const FerryPanels = (() => {
       }
     }
   }
-  return {hasContent,spots,latinSpots,cjkSpots,sheet,locate,missingLines,outlinedStrokes,confirmReply};
+  // Some recognizers omit a whole ellipsis next to Han or kana. Require
+  // three or six isolated dots on white paper, with even spacing and no
+  // continuation into a panel border. Coordinates are in the source tile.
+  function adjacentDots(data,width,height,box,direction){
+    const [l,t,r,b]=box,h=b-t,edge=direction<0?Math.floor(l):Math.ceil(r);
+    if(h<12||h>84||r-l<h*.7||t<1||b>=height-1)return;
+    const limit=Math.ceil(h*2.85),dots=[];
+    let active;
+    for(let d=0;d<limit;d++){
+      const x=direction<0?edge-d-1:edge+d;
+      if(x<0||x>=width)break;
+      let first=Infinity,last=-1,ink=0,paper=0;
+      for(let y=Math.floor(t);y<Math.ceil(b);y++){
+        const p=4*(y*width+x);
+        const lo=Math.min(data[p],data[p+1],data[p+2]),hi=Math.max(data[p],data[p+1],data[p+2]);
+        if(lo>=218)paper++;
+        if(hi<=145&&hi-lo<48){first=Math.min(first,y);last=y;ink++;}
+      }
+      if(!ink){
+        if(paper<h*.7)break;
+        if(active){dots.push(active);active=null;}
+        if(!dots.length&&d>h*.54)break;
+        if(dots.length&&d-dots.at(-1).end>=Math.ceil(h*.46))break;
+        continue;
+      }
+      if(d<2&&!active&&!dots.length)continue;
+      if(paper+ink<h*.66||last-first+1>h*.32)return;
+      if(!active)active={start:d,top:first,bottom:last,ink:0};
+      active.end=d;active.ink+=ink;
+      active.top=Math.min(active.top,first);active.bottom=Math.max(active.bottom,last);
+    }
+    if(active||dots.length!==3&&dots.length!==6)return;
+    const boundary=edge+direction*(dots.at(-1).end+2);
+    if(boundary<1||boundary>=width-1)return;
+    const step=(dots.at(-1).start-dots[0].start)/(dots.length-1);
+    if(step<h*.22||step>h*.68||dots[0].start>h*.5)return;
+    for(const [i,dot] of dots.entries()){
+      const a=dot.end-dot.start+1,b=dot.bottom-dot.top+1;
+      if(a<2||b<2||Math.max(a,b)>h*.31||dot.ink<a*b*.43||Math.max(a,b)>2*Math.min(a,b)||
+        Math.abs(dot.top-dots[0].top)>Math.max(1,h*.08)||dot.top<t+h*.19||
+        i&&Math.abs(dot.start-dots[i-1].start-step)>step*.30)return;
+    }
+    return boundary;
+  }
+  return {hasContent,spots,latinSpots,cjkSpots,sheet,locate,missingLines,outlinedStrokes,confirmReply,adjacentDots};
 })();

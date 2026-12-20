@@ -39,6 +39,10 @@ const FerryDialogue=(()=>{
   function clean(s,lang){
     let result=normalize(s).replace(/(?:\.(?: *\.)* *)?…+(?: *\.)*|\.(?: *\.){2,}/gu,"…")
       .replace(/\s*([,.!?:;…])/gu,"$1").replace(/…(?=[\p{L}¡¿])/gu,"… ");
+    if(lang==="en"||lang==="es")result=result.replace(/^(?:[•·]|«(?!.*»))\.{2}\s*(?=[¿¡\p{L}])/u,"… ");
+    // A stroke at the edge of a balloon can precede a kana interjection.
+    // Avoid changing file paths, paired slashes, ratios and technical prose.
+    if(lang==="ja")result=result.replace(/^[/／]\s*(?=(?:あら|あれ|ええ|おや|あの|ねえ)[、!?！？][^/／]+$)/u,"");
     if(lang==="en")result=result.replace(/^\|(?=\s+(?:am|was|do|did|have|had|can|will|would|should|could)(?:n['’]t)?\b)/iu,"I");
     if(lang==="ja"||lang==="zh"||lang?.startsWith("zh-")){
       result=result.replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー。！？、，])/gu,"$1");
@@ -229,6 +233,10 @@ const FerryDialogue=(()=>{
     const sameCrop=typeof a.group==="string"&&a.group.startsWith("crop")&&a.group===b.group;
     const overlapLimit=a.outlined&&b.outlined?.61:sameCrop&&a.group==="crop-paddle"?.43:.34;
     if(!sameLanguage||gap<-overlapLimit*letterHeight||gap>Math.min(64,letterHeight*(sameCrop?.98:.72)))return -1;
+    // The detector shares a group ID across the entire page. Two far
+    // apart, separately paused replies must not share an erasure mask.
+    if(a.group==="crop-paddle"&&sameCrop&&gap>letterHeight*.62&&
+       /^[.…]/u.test(a.text)&&/^[.…]/u.test(b.text))return -1;
     const overlap=dx/Math.min(A[2],B[2]);
     if(overlap<(sameCrop?.28:.58)||Math.min(A[3],B[3])<Math.max(A[3],B[3])*.45)return -1;
     const center=Math.abs(A[0]+A[2]/2-B[0]-B[2]/2)/Math.max(A[2],B[2]);

@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=59;
+  const recognitionVersion=60;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -55,7 +55,7 @@
     for(const region of regions){
       // The line may be entirely present while the edge of a name tag is
       // cut off. Line coverage alone cannot validate a missing syllable.
-      if(region.nameBadge&&region.incomplete)continue;
+      if((region.nameBadge||region.uncertainScript)&&region.incomplete)continue;
       delete region.incomplete;
       const connected=spots.filter(lines=>lines.some(line=>region.ink.some(box=>FerryDialogue.coverage(line,box)>.55)));
       if(connected.some(lines=>FerryPanels.missingLines(lines,region.ink).length)||
@@ -1156,11 +1156,17 @@
           }
           check();
           if(language==="es")recoverAcute(pixels,W,spot,reading);
-          const actualText=latin&&fromSheet?tinyPunctuation(pixels,W,spot,reading.text,reading.confidence,language):reading.text;
+          let actualText=latin&&fromSheet?tinyPunctuation(pixels,W,spot,reading.text,reading.confidence,language):reading.text;
           const originalBox=reading.box;
-          const [a,b,c,d]=script==="ko"&&/[~～:!?…]\s*$/u.test(actualText)?
+          let [a,b,c,d]=script==="ko"&&/[~～:!?…]\s*$/u.test(actualText)?
             FerryHangul.includePunctuation(pixels,W,H,originalBox,!!spot?.inverted):originalBox;
           const ellipsis=fromSheet&&spot?.ellipsisLeft!==undefined;
+          if(cjk&&!vertical&&!spot?.reflow&&!spot?.inverted&&!ellipsis&&reading.confidence>=.50){
+            const left=FerryPanels.adjacentDots?.(pixels,W,H,originalBox,-1);
+            const right=FerryPanels.adjacentDots?.(pixels,W,H,originalBox,1);
+            if(left!==undefined){a=left;if(!/^[.…]/u.test(actualText))actualText="… "+actualText;}
+            if(right!==undefined){c=right;if(!/[.…]$/u.test(actualText))actualText+="…";}
+          }
           decoded.push({text:ellipsis?"… "+actualText:actualText,localBox:[ellipsis?spot.ellipsisLeft:a,b,c,d],confidence:reading.confidence||0,lang:raw.lang,
             vertical:!!spot?.reflow,glowing:!!spot?.glowing,
             uncertainBox:uncertain?shape.box:null,clearMargin:spot&&clearSpot(spot),inverted:!!spot?.inverted,
