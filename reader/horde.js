@@ -1100,14 +1100,17 @@ const FerryHorde=(()=>{
       }
     }
   }
-  async function attempt({from,to,texts,context,positions,captions,dialogue,mode,revision=false,finalPass=false},signal,first){
+  async function attempt({from,to,texts,context,positions,captions,dialogue,mode,revision=false,finalPass=false,recovery=false},signal,first){
     const controller=new AbortController();
     const cancel=()=>controller.abort();
     if(signal.aborted)cancel();
     signal.addEventListener("abort",cancel,{once:true});
     const started=Date.now();
     const reviewLimit=mode==="all"||first?.reviewer?.id===flash?8000:20000;
-    const generationLimit=mode!=="all"?105000:revision||texts.length<=2?40000:75000;
+    // Let a slow worker yield to another compatible queue. A small scene
+    // previously spent over five minutes on three consecutive timeouts.
+    const generationLimit=mode==="fast"?38000:mode==="all"?revision||texts.length<=2?40000:75000:
+      revision||recovery?45000:texts.length<=4?65000:85000;
     const timer=setTimeout(cancel,first?reviewLimit:generationLimit),combined=controller.signal;
     let requested;
     try{
@@ -1126,7 +1129,7 @@ const FerryHorde=(()=>{
       // Keep just one job in the queue, even when Flash goes offline.
       // If every worker has been slow, let the first compatible one answer.
       let pool=[model];
-      if(fast||routeAll){
+      if(fast||routeAll||recovery&&mode==="standard"&&!first){
         const suitable=candidates.filter(card=>card===model||card.context_length>=8192);
         const available=suitable.filter(card=>responsive(card)&&!crowded(card));
         pool=available.length?available:suitable;
@@ -1150,7 +1153,7 @@ const FerryHorde=(()=>{
         first?"Independently check the supplied draft against each source line and the surrounding scene. Correct missing clauses, reversed comparisons, wrong speakers, honorifics, names, grammar or literal idioms. Retain accurate wording. Return all keys, including unchanged ones, in the same order.":"",
         first?.alternative?"Compare draft and alternative with the original. Resolve disagreements using the source and chapter history. Keep a complete coherent sentence across joined balloons.":"",
         from==="ja"?"Use particles, politeness and speech endings to resolve omitted subjects. Distinguish names, vocatives and honorifics. Keep negation, implied questions and changes of speaker. Translate sound effects by their action and sound.":"",
-        language==="zh"?"Read traditional and simplified forms. Preserve aspect, negation, measure words, kinship and rank. Infer omitted subjects from the active speaker. Distinguish names and titles from literal common nouns. Translate short particles and sound effects by their role in the scene.":"",
+        language==="zh"?"Read traditional and simplified forms. Preserve aspect, negation, measure words, kinship and rank. Infer omitted subjects from the active speaker. Distinguish names and titles from literal common nouns. Default to Mandarin readings of Chinese names unless the story establishes a different reading. Translate short particles and sound effects by their role in the scene.":"",
         from==="en"?"Use the surrounding dialogue to resolve you, they, contractions and phrasal verbs. Preserve possessives, grammatical number, idioms and sarcasm.":"",
         positions?"positions[i] locates line i at [position] in context. Identical lines can have different speakers or referents.":"",
         connected?"A vertical bar | marks a speech bubble break inside ONE sentence. Translate the sentence as a whole. Then put exactly the same number of | separators in that string at natural breaks. Text on BOTH sides is mandatory. Move words across | for natural grammar. Keep negation attached to the right verb.":"",
@@ -1180,6 +1183,13 @@ const FerryHorde=(()=>{
       const draft=aligned(first?.texts),alternative=aligned(first?.alternative);
       const sentences=input.map(t=>t.replaceAll(" | "," "));
       let notes=from==="ko"?koreanContext(context,sentences,to):from==="es"?spanishContext(sentences,to):"";
+      if(language==="zh")sentences.forEach((text,i)=>{
+        // 离 + 开船/开车 can look like the verb 离开 when there are no
+        // spaces. Disambiguate only when there is a countdown to the event.
+        const event=text.replace(/\s/gu,"").match(/[离離]([开開][船车車])[还還]有(?:[约約只近]|不到)?(?:[0-9０-９一二两兩三四五六七八九十半几幾]+)(?:个|個)?(?:分|秒|小[时時]|[钟鐘]头|刻)/u);
+        if(event)notes+=" Line "+i+" gives the time until "+(event[1].endsWith("船")?
+          "the boat sets sail (开船). No passenger is leaving the boat.":"a scheduled vehicle departs (开车). No passenger is getting off.");
+      });
       if(from==="es")input.forEach((text,i)=>{
         if(text!==units[i].text)notes+=" Line "+i+" echoes the earlier word "+text+" with hesitation. Use the same translation.";
       });

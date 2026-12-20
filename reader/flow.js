@@ -344,7 +344,7 @@ const FerryFlow=(()=>{
     }
     // Let the native shell protect only the active translation. A retry or a
     // restored chapter has its own run so a delayed Pause cannot stop it.
-    let run="",lastProgress="";
+    let run="",lastProgress="",lastDetail="",lastReportAt=0;
     function sendWork(data){
       const message={token,run,...data};
       try{
@@ -352,12 +352,18 @@ const FerryFlow=(()=>{
         else globalThis.webkit?.messageHandlers?.panel?.postMessage({kind:"translationWork",...message});
       }catch{} // The chapter is still usable if the host is detaching.
     }
-    function reportWork(){
+    function reportWork(detail=""){
       if(!run)return;
+      // Some language packs take much longer than a single panel. Renew
+      // Android's CPU protection on real progress even when the counters
+      // have not advanced. Never send text, URLs or phase labels to the host.
+      if(detail&&(!globalThis.PanelHost?.translationWork||!globalThis.document?.hidden||
+        detail===lastDetail||Date.now()-lastReportAt<15000))return;
       const {scanned,panels,ready,partial,failed,total}=getStatus();
       const processed=ready+partial+failed,scanning=!target,progress=[scanning,scanned,processed,total].join("/");
-      if(progress===lastProgress)return;
-      lastProgress=progress;
+      if(!detail&&progress===lastProgress)return;
+      lastProgress=progress;lastReportAt=Date.now();
+      if(detail)lastDetail=detail;
       sendWork({running:true,scanning,scanned,panels,processed,total});
     }
     function pauseFromNotification(request){
@@ -387,7 +393,7 @@ const FerryFlow=(()=>{
     function stopWork(){
       if(!run)return;
       sendWork({running:false});
-      run=lastProgress="";
+      run=lastProgress=lastDetail="";lastReportAt=0;
       if(globalThis.panelPauseTranslation===pauseFromNotification)delete globalThis.panelPauseTranslation;
       globalThis.document?.removeEventListener?.("visibilitychange",saveHidden);
     }
@@ -444,6 +450,7 @@ const FerryFlow=(()=>{
         },
         tile:percent=>{
           if(!valid(stamp))return;
+          if(percent>0)reportWork("scan/"+scanning+"/"+percent);
           scanPhase=scanning+" · "+percent+"%";events.status?.();
         },
         onCancel:cb=>scanCancel=cb,localBlob:(it,i)=>initialBlobs[it.src]||images.get(i),blob:saveBlob,ready:i=>{
@@ -718,7 +725,10 @@ const FerryFlow=(()=>{
           const vocabulary=!options.fresh&&!retrying&&FerryDialogue.chapterVocabulary(doc.items,first,subset.items,target,lookup);
           phase="Translating text and dialogue";events.status?.();
           const result=await FerryDevice.translate(subset,target,override,(p,d,t)=>{
-            if(valid(stamp)){phase=t&&d?p+" · "+d+" / "+t:p;events.status?.();}
+            if(valid(stamp)){
+              if(t>0&&d>0)reportWork("translate/"+p+"/"+d+"/"+t);
+              phase=t&&d?p+" · "+d+" / "+t:p;events.status?.();
+            }
           },events.packs,()=>valid(stamp),{...options,neighbors,chapter,vocabulary,prose:!doc.comic,retrying,preview:items=>{
             if(valid(stamp))selected.forEach((i,j)=>showDraft(i,items[j].regions));
           }});

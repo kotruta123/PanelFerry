@@ -579,7 +579,7 @@ const delays=[];
 let clock=Date.now();
 webContext.Date=class extends Date {static now(){return clock;}};
 webContext.setTimeout=(callback,delay)=>{
-  if(delay===105000)return setTimeout(callback,delay);
+  if([38000,45000,65000,85000].includes(delay))return setTimeout(callback,delay);
   delays.push(delay);
   return setTimeout(()=>{clock+=delay;callback();},0);
 };
@@ -789,6 +789,23 @@ await ask("en");await ask("es");
 assert.deepEqual(queueChoices,[routingCards[1].id,routingCards[2].id,routingCards[1].id]);
 assert.equal(capacityChecks,1,"Reusing an active roster must not request fresh metadata for each panel.");
 console.log("Horde uses public wait estimates and keeps rejected worker feedback specific to a language pair.");
+{
+  const requests=[],deadlines=[];
+  estimated.setTimeout=(fn,ms)=>{deadlines.push(ms);return setTimeout(fn,ms);};
+  estimated.fetch=async(url,opts)=>{
+    const data=JSON.parse(opts.body);requests.push(data);
+    const model=data.models?.[0]||data.model;
+    return {ok:true,json:async()=>({model,choices:[{finish_reason:"stop",message:{content:'{"0":"Где поезд?"}'}}]})};
+  };
+  for(const [mode,recovery] of [["standard",false],["standard",true],["fast",false]]){
+    await ranking.translate({from:"en",to:"ru",texts:["Where is the train?"],mode,recovery},new AbortController().signal);
+  }
+  assert.deepEqual(deadlines,[65000,45000,38000]);
+  assert.equal(requests[0].model,routingCards[2].id);
+  assert.equal(requests[1].models.length,2);
+  assert.ok(requests[1].models.every(id=>id!==routingCards[1].id));
+  assert.equal(requests.length,3,"A recovery request goes to one queue, never a fan-out.");
+}
 // A review can be fluent and still contradict a number. Prefer a
 // complete alternative, preserve the source of each bubble on cache hits.
 const mixedAI=vm.createContext({
@@ -830,11 +847,32 @@ for(let pass=0;pass<2;pass++){
   assert.deepEqual([rec.translated,rec.translationProvider,rec.translationModel],["У неё 12 ключей.","AI Horde",routingCards[2].id]);
 }
 assert.equal(generations,3,"An attributed cache hit must not send another AI request.");
+// Fresh and cached drafts must not silently change a visible countdown.
+const clockScene=()=>mixedAI.FerryDevice.translate({lang:"en",items:[{type:"image",regions:[
+  {text:"Only 17 minutes remain.",lang:"en"}
+]}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",hordeMode:"standard",chapter:"A timetable"});
+let minutes="71";
+mixedAI.fetch=async(url,options)=>{
+  if(url.endsWith("/models"))return {ok:true,json:async()=>({data:[routingCards[2]]})};
+  return {ok:true,json:async()=>({model:JSON.parse(options.body).model,choices:[
+    {finish_reason:"stop",message:{content:JSON.stringify({0:"Осталось всего "+minutes+" минут."})}}]})};
+};
+assert.ok((await clockScene()).items[0].regions[0].translationIssue);
+minutes="семнадцать";
+assert.equal((await clockScene()).items[0].regions[0].translated,"Осталось всего семнадцать минут.");
 for(const [lang,line] of [["ko","문을 열지 마!"],["ja","ドアを開けないで！"],["zh","别开门！"],["es","¡No abras la puerta!"],["en","Don't open the door!"]]){
   assert.equal(mixedAI.FerryDevice.usableDialogue("Открой дверь!",line,lang,"ru"),false,lang);
   assert.equal(mixedAI.FerryDevice.usableDialogue("Не открывай дверь!",line,lang,"ru"),true,lang);
 }
 const horde=vm.runInContext("FerryHorde",mixedAI);
+for(const [source,good,bad] of [
+  ["离开船还有八分钟。","The ship sails in eight minutes.","We leave the ship in eight minutes."],
+  ["離開船還有15分鐘。","The ferry departs in 15 minutes.","We get off the ferry in 15 minutes."]
+]){
+  assert.ok(mixedAI.FerryDevice.usableDialogue(good,source,"zh","en"));
+  assert.equal(mixedAI.FerryDevice.usableDialogue(bad,source,"zh","en"),false);
+}
+assert.ok(mixedAI.FerryDevice.usableDialogue("We leave the ship now.","现在我们离开船。","zh","en"));
 mixedAI.fetch=async()=>({ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{
   content:'{"0":"А","\\u0030":"Б"}'
 }}]})});

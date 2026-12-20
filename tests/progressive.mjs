@@ -134,6 +134,22 @@ console.log("The first panel was translated while the second was held. Resume re
   assert.equal(new Set(messages.map(m=>m.run)).size,1,"Retries keep the same foreground notification.");
   assert.equal(messages.filter(m=>!m.running).length,1);
   assert.equal(messages.at(-1).running,false);
+  {
+    let now=100000;
+    hidden.Date=class extends Date {static now(){return now;}};
+    hidden.FerryDevice.translate=async(subset,_to,_from,progress)=>{
+      const start=messages.length;
+      for(const [delta,done] of [[1000,1],[19000,2],[20000,2],[20000,8]]){
+        now+=delta;progress("private download name",done,10);
+      }
+      assert.equal(messages.length-start,2,"Only new progress can renew background CPU protection.");
+      assert.ok(!JSON.stringify(messages).includes("private download name"));
+      return {engine:"test",items:subset.items.map(i=>({...i,regions:i.regions.map(r=>({...r,translated:"Да"}))}))};
+    };
+    const transferred=await run([image("Yes")]);
+    assert.equal(transferred.status().ready,1);
+    hidden.Date=Date;
+  }
   let permanentCalls=0;
   hidden.FerryDevice.translate=async subset=>{permanentCalls++;return {engine:"test",
     items:subset.items.map(it=>({...it,regions:it.regions.map(r=>({...r,translationIssue:"Daily allowance reached."}))}))};};

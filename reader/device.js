@@ -259,6 +259,9 @@
     if((job.dialogue||job.prose||target==="en"||target==="ru")&&targetLetters*2<value.match(/\p{L}/gu).length)return false;
     if(job.dialogue||job.prose){
       if(job.dialogue&&reversedCommand(job.text,job.from,value,target))return false;
+      if(job.dialogue&&job.from?.startsWith("zh")&&/[离離][开開]船[还還]有[0-9０-９一二两兩三四五六七八九十半几幾]+(?:分|秒|小[时時])/u.test(job.text.replace(/\s/gu,""))&&
+        (target==="en"&&/\b(?:leave|leaving|get off|getting off|disembark from) (?:the |our )?(?:ship|boat|ferry)(?!\s+behind)\b/iu.test(value)||
+         target==="ru"&&/покин\p{L}* (?:судно|корабль|лодку)|сойти с (?:судна|корабля|лодки)/iu.test(value)))return false;
       if(job.ai&&/[\u0000-\u0008\u000b\u000c\u000e-\u001f]|^(?:\x60\x60\x60|(?:translation|перевод)\s*[:：])/iu.test(value))return false;
       if(finalQuestion.test(job.text)&&!finalQuestion.test(value))return false;
       if(job.dialogue&&finalQuestion.test(job.text)){
@@ -672,7 +675,7 @@
                 check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);
                 const request={from,to,context,dialogue:batch[0].dialogue,texts:batch.map(j=>j.text),
                   chapterKey:options.chapterKey,positions:batch.map(j=>j.position),captions:batch.map(j=>j.caption),
-                  mode:hordeMode,revision,finalPass:limit===1};
+                  mode:hordeMode,revision,finalPass:limit===1,recovery:!!options.retrying};
                 const result=await FerryHorde.translate(request,controller.signal,seconds=>
                   progress("AI Horde is busy · retrying in "+seconds+"s",done,entries.length),
                   (values,sameModel)=>{
@@ -707,7 +710,12 @@
                   const numbers=text=>text.normalize("NFKC").match(/\d+/gu)?.sort().join(",")||"";
                   const expected=numbers(part.map(job=>job.text).join(" "));
                   const choices=[result.review,result.texts,result.alternative].filter(complete);
-                  const selected=choices.find(lines=>numbers(lines.slice(start,start+count).join(" "))===expected)||choices[0];
+                  const digits=lines=>numbers(lines.slice(start,start+count).join(" "));
+                  // A number spelled out in words is a valid alternative.
+                  // A different explicit number is unsafe even when all
+                  // available drafts disagree with the original.
+                  const selected=choices.find(lines=>digits(lines)===expected)||
+                    choices.find(lines=>!expected||!digits(lines));
                   if(selected){
                     if(selected===result.review)reviewed+=count;
                     const cloudLine=selected===result.alternative;

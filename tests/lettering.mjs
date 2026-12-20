@@ -1518,6 +1518,42 @@ if(chrome){
         assert.equal(color,"#39334a");
       }
     }
+    // Measure a real font at the native scale of a narrow panel. Compare
+    // the erasure to clean paper, independently of the new text on top.
+    const narrow=await browser.evaluate(`(async()=>{
+      const results=[];
+      for(const shadow of [false,true]){
+        const c=document.createElement("canvas");c.width=340;c.height=132;
+        const ctx=c.getContext("2d",{willReadFrequently:true});
+        ctx.fillStyle="#91abb9";ctx.fillRect(0,0,c.width,c.height);
+        ctx.fillStyle="#fff";ctx.strokeStyle="#13131c";ctx.lineWidth=3;
+        ctx.beginPath();ctx.ellipse(170,66,147,51,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+        const base=ctx.getImageData(0,0,340,132).data;
+        ctx.font="700 31px Arial, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
+        const text="WAIT!",m=ctx.measureText(text);
+        ctx.save();ctx.fillStyle="#242836";
+        if(shadow){
+          ctx.shadowColor="rgba(33,22,55,.52)";ctx.shadowOffsetX=2;ctx.shadowOffsetY=3;ctx.shadowBlur=2;
+        }
+        ctx.fillText(text,170,66);ctx.restore();
+        const img=new Image();img.src=c.toDataURL();await img.decode();
+        const box=[(168-m.actualBoundingBoxLeft)/340,(64-m.actualBoundingBoxAscent)/132,
+          (m.actualBoundingBoxLeft+m.actualBoundingBoxRight+4)/340,(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent+4)/132];
+        const row={box,ink:[box],text,translated:"STOP!",lang:"en",cropped:true,confidence:.99};
+        const layer=FerryLettering.inspect(img,row,[row]);
+        const mask=document.createElement("canvas");mask.width=layer.w;mask.height=layer.h;
+        mask.getContext("2d").putImageData(new ImageData(layer.rgba,layer.w),0,0);
+        ctx.drawImage(mask,Math.round(layer.box[0]*340),Math.round(layer.box[1]*132));
+        const clean=ctx.getImageData(0,0,340,132).data;
+        let worst=0;
+        for(let i=0;i<base.length;i++)worst=Math.max(worst,Math.abs(clean[i]-base[i]));
+        const output=FerryLettering.artwork(img,row,[row]),paint=output.canvas.getContext("2d");
+        results.push({shadow:paint.shadowBlur>0,px:parseFloat(paint.font.match(/[0-9.]+px/)[0]),worst});
+      }
+      return results;
+    })()`);
+    assert.deepEqual(narrow.map(row=>row.shadow),[false,true]);
+    assert.ok(narrow.every(row=>row.px>19&&row.worst<18),JSON.stringify(narrow));
     const tips=await browser.evaluate(`(()=>{
       const results=[];
       for(const color of ["#171717","#555555","#000d5a","#909090"]){

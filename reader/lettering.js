@@ -320,20 +320,24 @@ const FerryLettering=(()=>{
     const protect=bg.mean>=215&&chroma(...bg.central)<25&&color&&chroma(...color)<30;
     let accents;
     const rgba=new Uint8ClampedArray(w*h*4);
-    let flat=!!bg.gradients,reserve=0;
+    let flat=!!bg.gradients,smooth=true,reserve=0;
     for(let i=0;i<marked.length;i++){
       const k=i*3,j=i*4;
       if(protect&&marked[i]&&chroma(data[j],data[j+1],data[j+2])>52&&(accents??=decorations(data,w,h))[i]===2){
-        flat=false;
+        flat=smooth=false;
         if(i%w<w*.25||i%w>w*.75)reserve=Math.max(reserve,Math.min(i%w+1,w-i%w));
         continue;
       }
       if(marked[i]){rgba[j]=estimated[k];rgba[j+1]=estimated[k+1];rgba[j+2]=estimated[k+2];rgba[j+3]=255;}
       const pixels=marked[i]?rgba:data;
-      if(flat&&deviation(sample(pixels,j),bg.central)>10)flat=false;
+      if(smooth){
+        const diff=deviation(sample(pixels,j),bg.central);
+        if(diff>10)flat=false;
+        if(diff>15)smooth=false;
+      }
     }
     const foregroundColor=color&&Math.abs(luminance(color)-bg.mean)>112?"rgb("+color.join(",")+")":bg.mean>150?"#201819":"#fffaf0";
-    return {rgba,foreground:foregroundColor,background:bg.central,flat,reserve};
+    return {rgba,foreground:foregroundColor,background:bg.central,flat,smooth,reserve};
   }
   // Sample unlettered paper on a coarse grid. Interpolate through the masked cells
   // in both directions so a highlight beside one letter cannot become a long stripe.
@@ -962,7 +966,7 @@ const FerryLettering=(()=>{
   // stem concentrates in fewer columns when we undo its slant. Comparing
   // both directions keeps rounded letters and random diagonals upright.
   function printStyle(data,w,h,lines,layer,text){
-    if(!layer?.background||(!layer.flat&&!layer.uniform&&!layer.pastel)||layer.tint||layer.textured)return;
+    if(!layer?.background||(!layer.flat&&!layer.smooth&&!layer.uniform&&!layer.pastel)||layer.tint||layer.textured)return;
     const eastAsian=/[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
     const letters=eastAsian?text.match(/[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu):
       text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu);
@@ -977,7 +981,20 @@ const FerryLettering=(()=>{
     const colors=new Uint32Array(16*4);
     const paper=luminance(layer.background),dark=paper>=143;
     const threshold=(dark?paper:255-paper)*.42;
-    let runs=0,count=0,top=end,bottom=start;
+    let runs=0,count=0,top=end,bottom=start,shade=0,reverseShade=0;
+    const dx=Math.round(b*.06),dy=Math.round(b*.09),offset=dy*w+dx;
+    const shaded=p=>{
+      if(layer.rgba[p*4+3]<220||p<w||p>=w*(h-1))return false;
+      const tone=luminance(sample(data,p*4));
+      if(tone<paper-126||tone>paper-26)return false;
+      // Unlike a one-pixel grey edge, a blurred shadow has soft neighbors.
+      let soft=0;
+      for(const q of [p-1,p+1,p-w,p+w]){
+        const level=data[q*4+1];
+        if(level>paper-141&&level<paper-12)soft++;
+      }
+      return soft>=3;
+    };
     for(let row=start;row<end;row++){
       const shift=Math.round((row-start)*.22);
       let prior=0;
@@ -986,6 +1003,11 @@ const FerryLettering=(()=>{
         const value=(77*data[i]+150*data[i+1]+29*data[i+2])/256;
         if(layer.rgba[i+3]<224||(dark?paper-value:value-paper)<threshold){above[col]=prior=0;continue;}
         top=Math.min(top,row);bottom=row;count++;
+        if(dark&&b>=19&&paper>226&&value<paper-155&&row>=dy&&row+dy<h&&left+col>=dx&&left+col+dx<w){
+          const p=i/4;
+          if(shaded(p+offset))shade++;
+          if(shaded(p-offset))reverseShade++;
+        }
         runs+=2-above[col]-prior;above[col]=prior=1;
         upright[col]++;lean[col+pad+shift]++;reverse[col+pad-shift]++;
         const bin=(Math.floor(dark?value:255-value)>>4)*4;
@@ -993,6 +1015,9 @@ const FerryLettering=(()=>{
       }
     }
     const height=bottom-top+1;
+    // A shadow consistently follows the dark stems in the same direction.
+    // Symmetric antialiasing and isolated decorations should not qualify.
+    const shadow=shade>Math.max(28,count*.11,reverseShade*2.6);
     if(height<10||count<width*height*.08||count>width*height*.57||runs<18)return;
     const score=cols=>cols.reduce((sum,n)=>sum+n*n,0);
     const italic=score(lean)>Math.max(score(upright)*1.035,score(reverse)*1.10);
@@ -1010,7 +1035,7 @@ const FerryLettering=(()=>{
       if(Math.abs(luminance(rgb)-paper)>105)layer.foreground=hexColor(rgb);
       break;
     }
-    return {italic,weight,cap,display:eastAsian&&height>=38};
+    return {italic,weight,cap,display:eastAsian&&height>=38,...(shadow?{shadow:true}:{})};
   }
   // Tighten a single cloud-shaped balloon to its solid black lettering.
   // Artwork in the colored corners must never become part of the mask.
@@ -1100,9 +1125,23 @@ const FerryLettering=(()=>{
     // Do not fill the corners of a speech balloon with the sampled paper.
     // Only the actual strokes and their antialiased edge can be changed.
     spread(distance,w);
+    // At a diagonal, a soft drop shadow can continue past a four-pixel
+    // Manhattan radius. Require a fading path back to a real stroke. The
+    // original repair must already allow every pixel, including rim checks.
+    const shadow=i=>{
+      const p=i*4;
+      if(!layer.rgba[p+3]||chroma(data[p],data[p+1],data[p+2])>12)return false;
+      const tone=luminance(sample(data,p)),delta=luminance(layer.background)-tone;
+      if(delta<3||delta>44||i<w||i>=distance.length-w||i%w===0||i%w===w-1)return false;
+      for(const next of [i-1,i+1,i-w,i+w]){
+        if(distance[next]!==distance[i]-1||!layer.rgba[next*4+3])continue;
+        if(luminance(sample(data,next*4))<=tone-2&&(distance[next]<=4||shadow(next)))return true;
+      }
+      return false;
+    };
     for(let i=0;i<distance.length;i++){
       const p=i*4;
-      if(distance[i]>4||distance[i]>1&&chroma(data[p],data[p+1],data[p+2])>17)layer.rgba[p+3]=0;
+      if(distance[i]>6||distance[i]>4&&!shadow(i)||distance[i]>1&&chroma(data[p],data[p+1],data[p+2])>17)layer.rgba[p+3]=0;
       // The end of a narrow line can sample the illustration outside
       // the balloon. Keep this repair on the verified interior paper.
       else if(layer.rgba[p+3])layer.rgba.set(layer.background,p);
@@ -1904,8 +1943,11 @@ const FerryLettering=(()=>{
         return c;
       }
       const scale=layer.darkTitle?.13:(layer.burst||layer.tint)?.115:.056;
+      // Short, narrow images can contain full-size dialogue. Keep its
+      // measured print cap when it fits inside the verified text frame.
+      const pageCap=layer.style?.display?Math.round(W*.26):Math.max(12,Math.round(W*scale));
       const max=Math.min(layer.style?.cap||100,Math.floor(c.height*.80),
-        layer.style?.display?Math.round(W*.26):Math.max(12,Math.round(W*scale)));
+        layer.style&&!layer.effect&&!layer.tint&&!layer.textured?Math.max(pageCap,32):pageCap);
       // Narrow replies can contain a single long inflected word. Use the
       // actual printable width as well as the page scale for the lower bound.
       const available=Math.round(textWidth*W)-5-2*layer.inset-(layer.style?.italic?Math.ceil(max*.18):0);
@@ -1916,6 +1958,10 @@ const FerryLettering=(()=>{
         image.data.set(layer.rgba);
         ctx.putImageData(image,Math.round((layer.box[0]-x)*W),Math.round((layer.box[1]-y)*H));
         if(layer.textured){ctx.shadowBlur=Math.max(2,size*.12);ctx.shadowColor="rgba(38,20,12,.8)";}
+        else if(layer.style?.shadow&&size>=12){
+          ctx.shadowOffsetX=size*.055;ctx.shadowOffsetY=size*.08;
+          ctx.shadowBlur=size*.065;ctx.shadowColor="rgba(29,23,42,.4)";
+        }
         if(layer.tint){
           const gradient=ctx.createLinearGradient(0,0,0,c.height);
           gradient.addColorStop(0,layer.tint[0]);gradient.addColorStop(1,layer.tint[1]);
@@ -1963,6 +2009,7 @@ const FerryLettering=(()=>{
       else hi=px-1;
     }
     if(fits)el.style.fontSize=fits+"px";
+    el.style.textShadow=fits>=12&&layer.style?.shadow?".055em .08em .065em rgba(29,23,42,.4)":"none";
     el.hidden=!fits;el.style.visibility="";
     return !!fits;
   }
@@ -2022,7 +2069,7 @@ const FerryLettering=(()=>{
       }
       const box=position(layer?.frame||region.box);
       Object.assign(mask.style,box);mask.hidden=false;
-      Object.assign(el.style,box,{color:"transparent",fontSize:"0px"});el.hidden=false;
+      Object.assign(el.style,box,{color:"transparent",fontSize:"0px",textShadow:"none"});el.hidden=false;
       return;
     }
     if(painted.get(mask)!==layer){

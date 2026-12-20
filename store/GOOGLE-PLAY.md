@@ -1,6 +1,6 @@
 # Panel Ferry on Google Play
 
-Build 2.15.9 (58) · Android package `studio.panelferry.reader` · December 20, 2026
+Build 2.15.10 (59) · Android package `studio.panelferry.reader` · December 20, 2026
 
 Use the [submission checklist](PLAY-SUBMISSION-CHECKLIST.md) for the current blockers and final preflight. The repository contains an unsigned test bundle only; Play upload still requires the private upload key and Play App Signing setup.
 

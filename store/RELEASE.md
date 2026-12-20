@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.9 (build 58) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.10 (build 59) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,13 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.10 release notes
+
+- Short panels can use the original lettering size when there is room. Verified drop shadows follow the replacement lettering. Cleanup follows faint corners of a shadow without extending the mask over a balloon outline.
+- When a chapter is running in the background on Android, progress inside long downloads and image strips can renew CPU protection. Pausing or finishing releases it.
+- AI Horde spends less time waiting on stalled requests. Standard recovery can offer one job to several compatible models. The reader checks for conflicting numbers and distinguishes a boat departure from getting off a boat in Chinese countdowns.
+- Android build 59 and the web reader share scanner 59 and the updated lettering and translation logic.
 
 ## 2.15.9 release notes
 

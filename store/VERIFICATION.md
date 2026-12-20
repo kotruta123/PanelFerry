@@ -1,5 +1,13 @@
 # Panel Ferry verification
 
+## 2.15.10 · Android 59 and web · December 20, 2026
+
+The local lettering comparison used eight strings in seven source languages with five treatments per string. Each case compared the repaired canvas with a clean copy of the same balloon. Before the fix, one Chinese example retained eight shadow pixels with a channel difference of at least 18 on a scale of 255. After the fix, no case had a difference that large, and the maximum was 11. All eight shadowed samples were identified, with no shadows added to the 32 plain controls. This measures a generated set. Text over characters, fine artwork, elaborate handwriting and exact font matching still need visual review. The Chromium suite in `tests/lettering.mjs` includes the narrow-panel regression.
+
+For Android, the image-only public test used the five editions of episode 3 page 2. All 41 detected regions produced Russian text, and 40 passed the lettering check. This test reused translation memory. The earlier first read could take over 90 seconds when a portable language pack was required. The background work test checks that new progress can renew a timed lock while repeated status messages do not.
+
+Live public AI Horde testing used invented dialogue. The initial harder set included a Spanish timeout and a Chinese countdown that two workers interpreted as leaving a ship. A later test with the new checks recovered the intended departure and preserved the bicycle owner, recipient and 15-minute deadline in Spanish. The two repaired examples took 53.4 and 35.5 seconds, respectively. A spelled-out number can be correct even if a digit-only comparison fails. These examples were used to develop the checks. They do not establish which model is most accurate on unseen material.
+
 ## 2.15.9 · Android 58 and web · December 20, 2026
 
 The five-language Android image test for [Pepper & Carrot episode 3](https://www.peppercarrot.com/cn/webcomic/ep03_The-secret-ingredients.html) caught a clipped Chinese name on page 2. The standard and detailed scans in 2.15.8 both flagged it. Scanner 59 recovered the complete line from the image on an API 35 emulator. The test supplies no publisher transcript. The extra crops run through native OCR on the device. Automated checks also reject conflicting crops, changed digits, nearby balloons, lost lines and manual edits.
