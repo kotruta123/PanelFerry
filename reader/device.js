@@ -26,12 +26,17 @@
   function call(kind,payload) {
     if(browser&&kind==="catalog")return browser.catalog(payload);
     if(browser&&kind==="account"&&typeof FerryWebAccount!=="undefined")return FerryWebAccount.handle(payload);
-    const key=id(),wait=kind==="catalog"?35000:kind==="account"?38000:kind==="ocr"?150000:kind==="compact"?210000:kind==="vision"?30000:kind==="cloud"?120000:
+    const key=id(),wait=kind==="catalog"?35000:kind==="account"?38000:kind==="ocr"?150000:kind==="compact"?(payload.preview?8000:210000):kind==="vision"?30000:kind==="cloud"?120000:
       ios||kind==="billing"||kind==="ads"||kind==="notifications"&&payload.op==="request"?180000:20000;
     return new Promise(resolve=>{
-      let left=wait,at=Date.now();
-      const timer=setInterval(()=>{const now=Date.now(),delta=now-at;at=now;
-        if(!document.hidden && delta<5000 && !(kind==="cloud"&&payload.op==="configure"))left-=delta;
+      // Background chapter work must be able to recover from a missing
+      // bridge response. Do not count hidden time spent in a user dialog.
+      const processing=!ios&&!!window.PanelHost&&(["vision","compact","ocr","identify","translate"].includes(kind)||
+        kind==="cloud"&&payload.op==="translate");
+      const clock=()=>globalThis.performance?.now?.()??Date.now();
+      let left=wait,at=clock();
+      const timer=setInterval(()=>{const now=clock(),delta=Math.max(0,now-at);at=now;
+        if(processing||!document.hidden&&delta<5000&&!(kind==="cloud"&&payload.op==="configure"))left-=delta;
         if(left<=0)window.panelDeviceReply({id:key,timeout:true});
       },1000);
       pending.set(key,{resolve,timer});const message={...payload,id:key};
@@ -272,7 +277,13 @@
       affirmative:/^(?:please open\b|open\b|откр(?:ой|ывай)(?:те)?(?!\p{L}))/iu},
     {en:/^(?:do not|don['’]t|never) touch\b/iu,es:/^¡?no toques?\b/iu,ko:/만지지\s*마(?:라|세요|요)?[.!…]*$/u,
       ja:/触らないで(?:ください)?[!。…]*$/u,zh:/^(?:请|請)?(?:别|別|不要|不准)碰/u,
-      affirmative:/^(?:(?:please )?touch\b|тр(?:онь|огай)(?:те)?(?!\p{L}))/iu}
+      affirmative:/^(?:(?:please )?touch\b|тр(?:онь|огай)(?:те)?(?!\p{L}))/iu},
+    {en:/^(?:do not|don['’]t|never) move\b/iu,es:/^¡?no te muevas\b/iu,ko:/움직이지\s*마(?:라|세요|요)?[.!…]*$/u,
+      ja:/動かないで(?:ください)?[!。…]*$/u,zh:/^(?:请|請)?(?:别|別|不要|不准)[动動]/u,
+      affirmative:/^(?:(?:please )?move\b|(?:двигай(?:тесь|ся)|шевели(?:тесь|сь))(?!\p{L}))/iu},
+    {en:/^(?:do not|don['’]t|never) look back\b/iu,es:/^¡?no mires atrás/iu,ko:/돌아보지\s*마(?:라|세요|요)?[.!…]*$/u,
+      ja:/振り(?:返ら|向か)ないで(?:ください)?[!。…]*$/u,zh:/^(?:请|請)?(?:别|別|不要|不准)回[头頭]/u,
+      affirmative:/^(?:(?:please )?look back\b|(?:оберни(?:тесь|сь)|огляни(?:тесь|сь))(?!\p{L}))/iu}
   ];
   function reversedCommand(source,from,value,target){
     if(!["en","ru"].includes(target)||/[,，;；?？]/u.test(source))return false;
@@ -289,6 +300,13 @@
     const targetLetters=scriptLetters(value,target);
     if((job.dialogue||job.prose||target==="en"||target==="ru")&&targetLetters*2<value.match(/\p{L}/gu).length)return false;
     if(job.dialogue||job.prose){
+      // Horde checks joined sentences as one unit. Elsewhere a different
+      // explicit number in a single dialogue line is unsafe, including in
+      // cached drafts. Spelled-out numbers may legitimately have no digits.
+      if(job.dialogue&&!job.community&&/[0-9０-９]/u.test(job.text)&&/[0-9０-９]/u.test(value)){
+        const digits=s=>s.normalize("NFKC").match(/\d+/gu).sort().join(",");
+        if(digits(job.text)!==digits(value))return false;
+      }
       if(job.dialogue&&reversedCommand(job.text,job.from,value,target))return false;
       if(job.dialogue&&job.from?.startsWith("zh")&&/[离離][开開]船[还還]有[0-9０-９一二两兩三四五六七八九十半几幾]+(?:分|秒|小[时時])/u.test(job.text.replace(/\s/gu,""))&&
         (target==="en"&&/\b(?:leave|leaving|get off|getting off|disembark from) (?:the |our )?(?:ship|boat|ferry)(?!\s+behind)\b/iu.test(value)||
@@ -350,6 +368,68 @@
     }
     return {texts:[...distinct.keys()],expand:values=>positions.map(i=>values[i])};
   }
+  // An optional second reading with the same phone packs. A compact
+  // decoder can skip one of two sentences or mistake display lettering
+  // for a name. Keep the whole utterance as the primary draft.
+  async function checkLocal(batch,values,from,to,check){
+    const variants=new Map(),parts=new Set();
+    for(const [i,job] of batch.entries()){
+      const source=job.localText;
+      if(!job.dialogue||source.length>240||source.length<2)continue;
+      let chunks=source.split(/(?<=[。！？!?])\s*(?=[\p{L}¡¿])|(?<=[\p{Ll}]{2}\.)\s+(?=[\p{Lu}¡¿])/u);
+      if(chunks.length>4||chunks.some(s=>!/\p{L}/u.test(s)))continue;
+      if(chunks.length===1){
+        const plain=source.replace(/^[…\s]+|[…~～〜]+$/gu,"").trim();
+        if(!plain)continue;
+        const alt=/[.!?。！？]$/u.test(plain)?plain:plain+(/^(?:zh|ja)/u.test(from)?"。":".");
+        if(alt===source)continue;
+        chunks=[alt];
+      }
+      variants.set(i,chunks);
+      for(const s of chunks)parts.add(s);
+    }
+    if(!parts.size)return values;
+    async function decode(inputs,source,target){
+      const output=new Map(),lines=[...inputs];
+      for(let i=0;i<lines.length;i+=24){
+        check();
+        const texts=lines.slice(i,i+24);
+        const reply=await call("compact",{from:source,to:target,texts});check();
+        if(!valid(reply.texts,texts.length))break;
+        texts.forEach((s,k)=>{if(typeof reply.texts[k]==="string")output.set(s,reply.texts[k]);});
+      }
+      return output;
+    }
+    const drafts=await decode(parts,from,to),alternatives=new Map(),reverse=new Set();
+    const key=s=>s?.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+    const result=values.slice();
+    for(const [i,chunks] of variants){
+      const job=batch[i],primary=translatedText(values[i],job,to);
+      const segments=chunks.map(text=>translatedText(drafts.get(text),{...job,text},to));
+      if(segments.some((v,k)=>!usable(v,{...job,text:chunks[k]},to)))continue;
+      const other=stitch(segments,to);
+      if(!usable(other,job,to))continue;
+      if(!usable(primary,job,to)){result[i]=other;continue;}
+      if(key(other)===key(primary))continue;
+      // Positive evidence that the first decoder dropped a complete turn.
+      if(segments.length>1&&segments.some(s=>key(s)===key(primary))){
+        result[i]=other;continue;
+      }
+      if(key(job.localText).length<4||from==="zh-Hant")continue;
+      alternatives.set(i,[primary,other]);reverse.add(primary);reverse.add(other);
+    }
+    // Back-translation is a tie breaker, never a quality percentage.
+    // Only switch on exact recovery and substantial loss in the first
+    // draft. No reverse model is opened when both forward readings agree.
+    if(reverse.size){
+      const readings=await decode(reverse,to,from);
+      for(const [i,[primary,other]] of alternatives){
+        const source=key(batch[i].localText),first=key(readings.get(primary));
+        if(first&&first.length<source.length*.65&&key(readings.get(other))===source)result[i]=other;
+      }
+    }
+    return result;
+  }
   function* cloudBatches(jobs,ai,community=false,limit=ai?8:12){
     let batch=[],characters=0;
     for(const job of jobs){
@@ -409,7 +489,9 @@
     const cloud=deepL||ai,shared=deepL&&options.relay===true;
     const compact=typeof window.PanelHost?.compact==="function"&&!fallbackOnly;
     const contextAvailable=(ai||options.cloudVision)&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
+    const rescue=onlineOnly&&compact&&options.finishOffline===true;
     const assisted=ai&&!onlineOnly;
+    const checked=compact&&!cloud&&options.localMode==="checked";
     let session=null,offlineReason="";
     const check=()=>{
       if(session?.aborted)throw Error("Sign in again to use online AI.");
@@ -431,7 +513,7 @@
       ...(options.neighbors?.before||[]).slice(-8),...speech
     ]):new Map();
     const scenes=new Map(),previous=new Map();
-    if((!cloud||assisted)&&speech.size){
+    if((!cloud||assisted||rescue)&&speech.size){
       const localLines=[...(options.neighbors?.before||[]).filter(r=>r.lettering!==false).slice(-12),
         ...all.filter(r=>speech.has(r)&&!FerryDialogue.isEffect(r)&&!r.incomplete),...(options.neighbors?.after||[]).slice(0,4)];
       localLines.forEach((row,i)=>{
@@ -523,7 +605,7 @@
         lines.every(line=>FerryDialogue.clean(line,from)===lines[0]);
       const contextual=cloud&&!repetition?(ai?"ai":true):false;
       const units=lettering?FerryDialogue.translationUnits(rec.text,from||"und",contextual,lines):[rec.text];
-      const backup=assisted&&lettering&&!FerryDialogue.isEffect(rec)?
+      const backup=(assisted||rescue)&&lettering&&!FerryDialogue.isEffect(rec)?
         FerryDialogue.localReply(rec.text,from,to,previous.get(rec),rec)||
         (scenes.has(rec)&&typeof FerryHorde!=="undefined"&&FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec))):
         narrativeBackup.get(rec);
@@ -595,7 +677,7 @@
           }
         }
         const localText=FerryDialogue.localInput(text,e.from);
-        const localKey=JSON.stringify(["pf30",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,localText,...(e.voice?[e.voice]:[])]);
+        const localKey=JSON.stringify(["pf30",checked&&dialogue?"checked":compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,localText,...(e.voice?[e.voice]:[])]);
         // Identical lines in the same scene can have different speakers or referents.
         const key=community?JSON.stringify(["pf29","horde-v16",hordeMode,dialogue,e.from,to,context,position,text]):
           ai?JSON.stringify(["pf29","context-ai-v11",dialogue,e.from,to,context,indexed?position:null,text]):
@@ -664,10 +746,10 @@
       const writes=[];
       batch.forEach((job,i)=>{
         const value=translatedText(values[i],job,to);
-        if(usable(value,job,to)){
+        if(usable(value,cacheKey==="localKey"&&community?{...job,community:false}:job,to)){
           job.value=value;job.provider=job.selectedProvider||engine;
           engines.add(job.provider);
-          writes.push([job[cacheKey],community?{text:value,provider:job.provider,model:job.model}:value]);
+          writes.push([job[cacheKey],community&&cacheKey==="key"?{text:value,provider:job.provider,model:job.model}:value]);
         }
       });
       if(writes.length){
@@ -684,6 +766,26 @@
       if(!pendingJobs().length)continue;
       const {from,context}=group[0],pairId=from+":"+to;
       let reason="";
+      let previewOpen=true;
+      const localDrafts=new Map();
+      if(rescue&&session&&options.preview&&group[0].dialogue&&!options.retrying&&!globalThis.document?.hidden&&
+        compactLanguages.has(from.split("-")[0])&&compactLanguages.has(to.split("-")[0])){
+        const batch=pendingJobs().slice(0,12),{texts,expand}=localBatch(batch);
+        // Never block the online request, download a pack for a preview,
+        // publish beyond this group, or save a draft as a final response.
+        call("compact",{from,to,texts,preview:true}).then(reply=>{
+          if(!previewOpen||session.aborted||!active()||!valid(reply.texts,texts.length))return;
+          expand(reply.texts).forEach((value,i)=>{
+            const job=batch[i],text=translatedText(value,job,to);
+            if(!job.value&&usable(text,{...job,community:false},to))localDrafts.set(job,text);
+          });
+          const preview=new Map();
+          for(const [rec,refs] of links)if(refs.every(job=>localDrafts.has(job)))
+            preview.set(rec,{...rec,translated:stitch(refs.map(job=>localDrafts.get(job)),to),translationProvider:"On-device preview"});
+          if(preview.size&&!document.hidden)options.preview(doc.items.map(item=>item.regions?
+            {...item,regions:item.regions.map(r=>preview.get(r)||r)}:item));
+        }).catch(()=>{});
+      }
       try{
         const providerName=ai?aiName:shared?"DeepL · shared":"DeepL · contextual";
         const aiReady=ai&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
@@ -710,6 +812,7 @@
                 const result=await FerryHorde.translate(request,controller.signal,seconds=>
                   progress("AI Horde is busy · retrying in "+seconds+"s",done,entries.length),
                   (values,sameModel)=>{
+                    previewOpen=false;
                     progress(sameModel?"Checking the draft":"Checking the draft with a second model",done,entries.length);
                     if(!options.preview||!request.dialogue||!valid(values,batch.length))return;
                     const drafts=new Map();
@@ -727,11 +830,7 @@
                 // Choose one complete version of a sentence. Mixing halves
                 // can move a name or a negation into the wrong balloon.
                 const sizes=new Map(result.groups);
-                if(request.dialogue&&result.primary?.id){
-                  const good=batch.filter((job,i)=>usable(translatedText(result.texts[i],job,to),job,to)).length;
-                  FerryHorde.feedback?.(result.primary.id,from,to,good,batch.length);
-                }
-                let reviewed=0;
+                let reviewed=0,primaryGood=0,reviewGood=0;
                 for(let start=0;start<batch.length;){
                   const count=sizes.get(start)||1;
                   const part=batch.slice(start,start+count);
@@ -742,6 +841,9 @@
                   const expected=numbers(part.map(job=>job.text).join(" "));
                   const choices=[result.review,result.texts,result.alternative].filter(complete);
                   const digits=lines=>numbers(lines.slice(start,start+count).join(" "));
+                  const reliable=lines=>choices.includes(lines)&&(!expected||!digits(lines)||digits(lines)===expected);
+                  if(reliable(result.texts))primaryGood+=count;
+                  if(reliable(result.review))reviewGood+=count;
                   // A number spelled out in words is a valid alternative.
                   // A different explicit number is unsafe even when all
                   // available drafts disagree with the original.
@@ -761,11 +863,21 @@
                   }
                   start+=count;
                 }
+                if(request.dialogue&&result.primary?.id){
+                  FerryHorde.feedback?.(result.primary.id,from,to,primaryGood,batch.length);
+                  if(result.reviewModel&&result.reviewModel!==result.primary.id)
+                    FerryHorde.feedback?.(result.reviewModel,from,to,reviewGood,batch.length);
+                }
                 if(reviewed)engines.add("AI Horde review");
                 const save=!["team","all"].includes(hordeMode)||!request.dialogue||reviewed===batch.length||result.agreement;
                 await accept(batch,result.texts,aiName,save?"key":null);
               }
             }
+          }catch(error){
+            check();
+            if(!rescue||controller.signal.aborted||!session||
+               !/busy|retry remaining|connection|took too long|unavailable/iu.test(error.message))throw error;
+            reason=error.message;
           }finally{if(communityRequest===controller)communityRequest=null;}
         }else if(offlineReason)reason=offlineReason;
         else if(ai&&!aiReady)reason=typeof FerryCloudAI!=="undefined"&&FerryCloudAI.configured()?
@@ -813,12 +925,20 @@
         if(ai&&pendingJobs().length){
           reason||=aiName+" could not produce a usable translation for this passage.";
           for(const job of pendingJobs())job.aiIssue=reason;
-          if(onlineOnly)throw Error(reason);
+          if(onlineOnly&&(!rescue||!session||/sign in|verif(?:y|ied)|blocked|permission|paused|cancelled/iu.test(reason)))throw Error(reason);
+          // A chapter can retry gaps without losing the successful lines.
+          // Give Cloud AI one smaller batch before falling back. Horde has
+          // already retried missing keys, but a lost connection can recover.
+          if(rescue&&options.retryBeforeOffline&&
+            (!community&&/incomplete|could not produce/iu.test(reason)||
+             community&&/connection/iu.test(reason)))throw Error(reason);
           progress("Using on-device translation",done,entries.length);
           // A contextual reply belongs to this scene only. Do not write
           // it as the default translation of this phrase in other chapters.
           const backups=pendingJobs().filter(job=>job.backup);
           if(backups.length)await accept(backups,backups.map(job=>job.backup),"Translation memory");
+          const prepared=pendingJobs().filter(job=>localDrafts.has(job));
+          if(prepared.length)await accept(prepared,prepared.map(job=>localDrafts.get(job)),"On-device translation","localKey");
         }
         if(cloud&&!options.fresh&&pendingJobs().length){
           const missing=pendingJobs(),values=await FerryData.read("phrases",missing.map(job=>job.localKey));check();
@@ -839,10 +959,14 @@
             const r=await call("compact",{from,to,texts});check();
             if(valid(r.texts,texts.length)){
               readyPairs.add(pairId);
-              await accept(batch,expand(r.texts),"On-device translation","localKey");
+              const values=expand(r.texts);
+              await accept(batch,checked?await checkLocal(batch,values,from,to,check):values,"On-device translation","localKey");
             }else break;
           }
         }
+        // Explicit online modes may use the small Android model after
+        // validation fails. Never start a large portable pack download.
+        if(rescue&&pendingJobs().length)throw Error(reason||"No translation model is available for this passage.");
         if(browser&&!fallbackOnly&&from&&pendingJobs().length&&window.Translator){
           progress("Preparing browser translation",done,entries.length);
           const translator=await prepareBrowser(from,to);check();
@@ -908,7 +1032,7 @@
         check();
         for(const job of pendingJobs())job.issue=error.message||"Translation was unavailable for this passage.";
         done+=pendingJobs().length;update();
-      }
+      }finally{previewOpen=false;}
     }
     check();
     for(const [rec,refs] of links){

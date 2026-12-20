@@ -10,13 +10,21 @@ const FerryHorde=(()=>{
   // Learn only from structural and language checks in this session.
   // Keep model IDs and language pairs, never the reader's sentences.
   const rejected=new Map();
+  const recent=new Map();
   let roster=[];
   const pairKey=(from,to)=>from+"→"+to;
   function feedback(model,from,to,usable,total){
     if(!model||!total)return;
     const key=pairKey(from,to)+"/"+model;
+    // A worker that repeatedly drops one line per batch can waste more
+    // requests than a single failed scene. Count only distinct batches
+    // within the current session, and forgive old failures after a pause.
+    const now=Date.now(),last=recent.get(key);
+    const misses=last&&last.at>now-180000?last.misses:0;
+    if(recent.size>=64)recent.delete(recent.keys().next().value);
+    recent.set(key,{at:now,misses:usable===total?0:misses+1});
     if(usable===total){rejected.delete(key);return;}
-    if(usable*2>=total)return;
+    if(usable*2>=total&&misses<1)return;
     if(rejected.size>=64)rejected.delete(rejected.keys().next().value);
     rejected.set(key,Date.now()+180000);
   }
@@ -1234,7 +1242,10 @@ const FerryHorde=(()=>{
         slowUntil.set(served,Date.now()+90000);
         expires=Math.min(expires,Date.now()+15000);
       }
-      if(reply?.finish_reason!=="stop")return {texts:[]};
+      if(reply?.finish_reason!=="stop"){
+        if(dialogue&&served)feedback(served,from,to,0,texts.length);
+        return {texts:[]};
+      }
       const output=parse(reply.message?.content,input,starts);
       // Missing and extra dividers can both shift later answers by a slot.
       // A repeated tail after a mismatch means the intervening keys are unsafe.
@@ -1297,6 +1308,9 @@ const FerryHorde=(()=>{
       const translator=pool.find(card=>card.id===served)||model;
       const reviewer=!first&&team?
         candidates.find(card=>card!==translator&&responsive(card)&&!crowded(card))||
+          // A worker skipped as the lead translator may still offer an
+          // independent review. Every reviewed line must pass validation.
+          roster.find(card=>card!==translator&&responsive(card)&&!crowded(card))||
           (mode==="all"&&responsive(translator)&&!crowded(translator)?translator:undefined):undefined;
       return {texts:values,groups:units.filter(u=>u.count>1).map(({start,count})=>[start,count]),reviewer,primary:translator};
     }catch(error){

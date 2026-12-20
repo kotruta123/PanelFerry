@@ -65,6 +65,8 @@
   prefs.notifyUpdates??="off";
   prefs.notifyReady??="off";
   prefs.engine=translationEngine(prefs.engine);
+  prefs.localMode=prefs.localMode==="checked"?"checked":"fast";
+  prefs.finishOffline=prefs.finishOffline==="off"?"off":"on";
   if(!["fast","team","all"].includes(prefs.hordeMode))prefs.hordeMode="standard";
   delete prefs.deepLDefault;
   delete prefs.lettering;
@@ -588,9 +590,18 @@
     if(contextReady())engines.push(["ai","Cloud AI"]);
     const guide='<div class="engine-guide"><strong>Recommended for manga dialogue</strong>'+
       '<span>Choose AI translation → Standard for everyday reading. Use Multiple AI checks for difficult scenes or Fast for shorter waits.</span></div>';
-    const tabs=picker("engine",engines)+(FerryAccount.profile()?guide:"");
+    const online=["ai","horde"].includes(selectedEngine());
+    const local=FerryDevice.compact&&!online&&selectedEngine()==="device"&&!cloudFirst()?
+      '<div class="engine-local"><strong>Offline dialogue</strong>'+
+      picker("localMode",[["fast","Fast"],["checked","Double-check"]])+
+      '<span>'+(prefs.localMode==="checked"?"Compares alternate readings of tricky dialogue on your phone. Takes longer. No chapter limit.":"Fastest after the first language download. No chapter limit.")+'</span></div>':"";
+    const recovery=online&&FerryDevice.compact?
+      '<div class="engine-local"><strong>When AI misses a line</strong>'+
+      picker("finishOffline",[["on","Finish on device"],["off","Keep original"]])+
+      '<span>'+(prefs.finishOffline==="on"?"Installed packs preview dialogue while AI works. Missing lines can use a phone translation, which may need a download.":"Unfinished lines stay visible for another attempt.")+'</span></div>':"";
+    const tabs=picker("engine",engines)+local+(FerryAccount.profile()&&online?guide:"");
     if(!FerryAccount.profile())return tabs+'<p class="small muted">AI can improve dialogue using story context. Sign in and connect to the internet to use it.</p>';
-    if(selectedEngine()==="ai")return tabs+'<p class="small muted">The cloud service receives recognized text and nearby dialogue. If the daily allowance runs out, you can retry the remaining passages later.</p>';
+    if(selectedEngine()==="ai")return tabs+'<p class="small muted">The cloud service receives recognized text and nearby dialogue. If the daily allowance runs out, you can retry the remaining passages later.</p>'+recovery;
     const sharing='<p class="small muted">Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.</p>';
     if(selectedEngine()!=="horde")return tabs+(screen==="choose"&&!canUseCloud()?sharing:"");
     const help={
@@ -601,7 +612,7 @@
     };
     return '<div class="horde-options">'+tabs+'<p class="field">AI mode</p>'+
       picker("hordeMode",[["standard","Standard"],["fast","Fast"],["team","Second opinion"],["all","Multiple AI checks"]])+
-      '<p class="small muted">'+help[prefs.hordeMode]+'</p>'+(screen==="choose"?sharing:"")+'</div>';
+      '<p class="small muted">'+help[prefs.hordeMode]+'</p>'+recovery+(screen==="choose"?sharing:"")+'</div>';
   }
   const dialogueCount=value=>value+(value===1?" dialogue line":" dialogue lines");
   const pendingNotes=new WeakMap();
@@ -1450,6 +1461,10 @@
       const phrases=FerryReaderTools.phrases();if(phrases.length)options.savedPhrases=phrases;
     }
     if(options.engine==="horde"&&prefs.hordeMode!=="standard")options.hordeMode=prefs.hordeMode;
+    if(FerryDevice.compact){
+      if(options.engine==="device"&&!cloudFirst()&&prefs.localMode==="checked")options.localMode="checked";
+      if(["horde","ai"].includes(options.engine)&&prefs.finishOffline==="on")options.finishOffline=true;
+    }
     if(cloudFirst())options.contextAI=true;
     if((["team","all"].includes(options.hordeMode)||!["portable","horde"].includes(options.engine))&&visionEnabled())options.cloudVision=true;
     if(notes?.trim()&&(options.contextAI||["ai","horde"].includes(options.engine)))options.translationNotes=notes.trim().slice(0,320);
@@ -2119,7 +2134,11 @@
         if(a==="removePreset"){FerryReaderTools.removePreset(index);return presetDialog();}
         if(a==="removePhrase"){FerryReaderTools.removePhrase(index);return phrasesDialog();}
         const preset=FerryReaderTools.presets()[index];if(!preset||!FerryTargets[preset.target]||!allowEngine(preset.engine))return;
-        const {name,...values}=preset;Object.assign(prefs,values);savePrefs();closeModal();if(screen==="settings")settings();else if(screen==="choose")chooseView(true);toast("Preset applied.");
+        const {name,...values}=preset;Object.assign(prefs,{localMode:"fast",finishOffline:"on"},values);
+        if(["portable","device"].includes(prefs.engine)){
+          prefs.cloudVision=false;prefs.contextAI=false;delete prefs.visionOwner;delete prefs.contextOwner;
+        }
+        savePrefs();closeModal();if(screen==="settings")settings();else if(screen==="choose")chooseView(true);toast("Preset applied.");
       }catch{toast("Could not save reader tools. Check device storage.");}
       return;
     }

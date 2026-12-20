@@ -5,9 +5,11 @@ import android.graphics.BitmapFactory;
 import android.graphics.Rect;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.common.model.RemoteModelManager;
 import com.google.mlkit.nl.languageid.LanguageIdentification;
 import com.google.mlkit.nl.languageid.LanguageIdentifier;
 import com.google.mlkit.nl.translate.TranslateLanguage;
+import com.google.mlkit.nl.translate.TranslateRemoteModel;
 import com.google.mlkit.nl.translate.Translation;
 import com.google.mlkit.nl.translate.Translator;
 import com.google.mlkit.nl.translate.TranslatorOptions;
@@ -38,6 +40,8 @@ final class ComicModels implements Closeable {
     private final ExecutorService decoder = Executors.newSingleThreadExecutor();
     private final Map<String, TextRecognizer> readers = new LinkedHashMap<>();
     private final Map<String, Translator> translators = new LinkedHashMap<>(8, .75f, true);
+    // Shared only for the lifetime of a warm translator on the UI thread.
+    private final Map<String, Task<Void>> ready = new LinkedHashMap<>();
     private LanguageIdentifier identifier;
 
     ComicModels(ReaderActivity activity) {
@@ -165,11 +169,32 @@ final class ComicModels implements Closeable {
         }
         if (from.equals(to)) { reply(id,"texts",new JSONArray(inputs)); return; }
         String pair = from + ":" + to;
+        if (request.optBoolean("preview") && !ready.containsKey(pair)) {
+            // A speculative first draft must never trigger a download.
+            RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel.class).addOnCompleteListener(result -> {
+                if (activity.isDestroyed()) return;
+                boolean source = "en".equals(from), target = "en".equals(to);
+                if (result.isSuccessful()) for (TranslateRemoteModel model : result.getResult()) {
+                    if (model.getLanguage().equals(from)) source = true;
+                    if (model.getLanguage().equals(to)) target = true;
+                }
+                if (source && target) translateBatch(id, from, to, pair, inputs, true);
+                else reply(id, "unavailable", true);
+            });
+        } else translateBatch(id, from, to, pair, inputs, false);
+    }
+
+    private void translateBatch(String id, String from, String to, String pair, List<String> inputs, boolean installed) {
         Translator translator = translators.computeIfAbsent(pair, key -> Translation.getClient(
             new TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build()));
-        translator.downloadModelIfNeeded().addOnCompleteListener(model -> {
+        ready.computeIfAbsent(pair, key -> installed ? Tasks.forResult(null) : translator.downloadModelIfNeeded()).addOnCompleteListener(model -> {
             if (activity.isDestroyed()) return;
+            if (ready.get(pair) != model) {
+                reply(id, "error", "MODEL_UNAVAILABLE");
+                return;
+            }
             if (!model.isSuccessful()) {
+                ready.remove(pair);
                 reply(id, "error", "MODEL_UNAVAILABLE");
                 return;
             }
@@ -177,10 +202,16 @@ final class ComicModels implements Closeable {
             for (String line : inputs) jobs.add(translator.translate(line));
             Tasks.<String>whenAllSuccess(jobs).addOnCompleteListener(done -> {
                 if (done.isSuccessful()) reply(id, "texts", new JSONArray(done.getResult()));
-                else reply(id, "error", "TRANSLATION_UNAVAILABLE");
+                else {
+                    ready.remove(pair, model);
+                    reply(id, "error", "TRANSLATION_UNAVAILABLE");
+                }
                 if (translators.size() > 3) {
                     String oldest = translators.keySet().iterator().next();
-                    if (!oldest.equals(pair)) translators.remove(oldest).close();
+                    if (!oldest.equals(pair)) {
+                        ready.remove(oldest);
+                        translators.remove(oldest).close();
+                    }
                 }
             });
         });
@@ -194,6 +225,7 @@ final class ComicModels implements Closeable {
 
     @Override public void close() {
         decoder.shutdownNow();
+        ready.clear();
         for (TextRecognizer reader : readers.values()) reader.close();
         for (Translator translator : translators.values()) translator.close();
         if (identifier != null) identifier.close();

@@ -127,7 +127,14 @@ try{
         const before=performance.now(),item=doc.items[0];
         const summary={lang,status:item.ocr,scanMs:Math.round(before-start),count:item.regions.length,
           partial:item.regions.filter(r=>r.incomplete).length};
-        if(lang==="zh")summary.name=item.regions.some(r=>!r.incomplete&&r.text.includes("藏红花小姐"));
+        if(lang==="zh"){
+          summary.name=item.regions.some(r=>!r.incomplete&&r.text.includes("藏红花小姐"));
+          summary.longLine=item.regions.some(r=>!r.incomplete&&r.text.includes("老板早晨好")&&r.text.includes("品质最好"));
+        }
+        if(lang==="ko"){
+          summary.separate=item.regions.some(r=>r.text.includes("후추잖아")&&!r.text.includes("그래"))&&
+            item.regions.some(r=>!r.incomplete&&r.text.startsWith("그래,"));
+        }
         if(!translate)return summary;
         const output=await FerryDevice.translate({lang,items:doc.items},"ru","",()=>{},()=>true,()=>true,{engine:"device"});
         const rows=output.items[0].regions;
@@ -144,6 +151,8 @@ try{
       assert.equal(result.status,"ready");
       assert.ok(result.count>0);
       if(lang==="zh")assert.ok(result.name,"The second line lost its final name.");
+      if(lang==="zh")assert.ok(result.longLine,"The weak multiline caption needs both confirmed readings.");
+      if(lang==="ko")assert.ok(result.separate,"Do not combine the two touching balloons or drop the short reply.");
       if(full)assert.ok(result.russian>0&&result.eligible>0);
     }
   }
@@ -179,6 +188,54 @@ try{
     },[to],220000);
     console.log(JSON.stringify(result));
     if(!word.test(result.output)||!/[?？]/u.test(result.output))errors.push("Reverse translation: "+to);
+  }
+  if(full){
+    // Real ML Kit packs on a test emulator, with a controlled online reply.
+    // Keep the network blocked at the provider boundary. Never touch an account.
+    const checks=await evaluate(async()=>{
+      const session=new AbortController(),saved=FerryAccount.aiSession;
+      const original=FerryHorde.translate,cloud=FerryCloudAI.translate,available=FerryCloudAI.available;
+      const result=[];
+      const page={lang:"en",comic:true,items:[{type:"image",regions:[
+        {lang:"en",text:"The train leaves tomorrow.",confidence:1}
+      ]}]};
+      const run=options=>FerryDevice.translate(page,"ru","",()=>{},()=>false,()=>true,{fresh:true,...options});
+      try{
+        FerryAccount.aiSession=async()=>session.signal;
+        FerryCloudAI.available=()=>true;
+        for(const engine of ["horde","ai"]){
+          const start=performance.now();
+          let preview,resolve;
+          const delayed=new Promise(done=>resolve=done);
+          const timer=setTimeout(()=>resolve({texts:["Поезд уходит завтра."]}),12000);
+          FerryHorde.translate=FerryCloudAI.translate=()=>delayed;
+          const edition=await run({engine,finishOffline:true,preview:items=>{
+            const r=items[0].regions[0];
+            if(r.translationProvider!=="On-device preview")return;
+            preview={text:r.translated,ms:Math.round(performance.now()-start)};
+            resolve({texts:["Поезд уходит завтра."]});
+          }});
+          clearTimeout(timer);
+          const row=edition.items[0].regions[0];
+          result.push({engine,preview,text:row.translated,provider:row.translationProvider});
+        }
+        page.items[0].regions[0].text="The train leaves tomorrow. Take your ticket.";
+        const checked=await run({engine:"device",localMode:"checked"});
+        result.push({engine:"checked",text:checked.items[0].regions[0].translated});
+        return result;
+      }finally{
+        FerryAccount.aiSession=saved;FerryHorde.translate=original;
+        FerryCloudAI.translate=cloud;FerryCloudAI.available=available;
+      }
+    },[],60000);
+    console.log("Installed models and simulated online replies",JSON.stringify(checks));
+    for(const entry of checks.slice(0,2)){
+      assert.match(entry.preview?.text||"",/поезд/iu);
+      assert.equal(entry.text,"Поезд уходит завтра.");
+      assert.equal(entry.provider,entry.engine==="ai"?"Context AI":"AI Horde");
+    }
+    assert.match(checks[2].text,/поезд/iu);
+    assert.match(checks[2].text,/билет/iu);
   }
   assert.deepEqual(errors,[]);
 }finally{

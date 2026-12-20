@@ -17,7 +17,7 @@ const env=vm.createContext({
   PanelHost:{compact:raw=>{
     const r=JSON.parse(raw);
     native.push(r);
-    env.panelDeviceReply({id:r.id,texts:r.texts.map((_,i)=>"Пример "+i+".")});
+    env.panelDeviceReply({id:r.id,texts:r.texts.map((line,i)=>"Пример "+(line.match(/\d+$/u)?.[0]??i)+".")});
   }},
   Worker:class {
     postMessage({id,pair,texts}){
@@ -637,6 +637,14 @@ console.log("Image review recovers only well-localized known sounds or unambiguo
 // never a cross-chapter phrase or an embedded name list.
 const panel=(text,lang,other={})=>({type:"image",ocr:"ready",regions:[{lang,text,confidence:.97,...other}]});
 const introductions=[
+  ["nl","Ik heet Luna.","LUNA","Луна"],
+  ["sv","Jag heter Freja.","FREJA","Фрея"],
+  ["da","Mit navn er Astrid.","ASTRID","Астрид"],
+  ["cs","Jmenuji se Eliška.","ELIŠKA","Элишка"],
+  ["fi","Nimeni on Aino.","AINO","Айно"],
+  ["ja","僕はアキラと言います。","アキラ","Акира"],
+  ["ko","난 지우라고 해요.","지우","Чиу"],
+  ["zh","可以叫我月华。","月华","Юэхуа"],
   ["es","¡Hola! Me llamo Iris.","IRIS","Ирис"],
   ["ko","안녕하세요! 저는세라라고합니다.","세라","Сэра"],
   ["ja","こんにちは！ミソラと申します。","ミソラ","Мисора"],
@@ -653,7 +661,7 @@ for(const [lang,intro,name,rendered] of introductions){
     const body=JSON.parse(options.body);calls.push(body);
     return reply(body.texts.map((text,i)=>body.texts.length===2?
       (/[?？]/u.test(text)?"…"+rendered+"?":rendered+"!"):
-      i===0?"Меня зовут "+rendered+".":"Событие номер "+i+"."));
+      i===0?"Меня зовут "+rendered+".":"Событие номер "+(i-1)+"."));
   };
   const panels=[panel(intro,lang),...Array.from({length:7},(_,i)=>panel("Panel "+i+".",lang)),
     panel(name+"!",lang),panel("…"+name+"？",lang)];

@@ -24,6 +24,7 @@ jobs:
       - run: node tests/translation.mjs && node tests/reader.mjs && node tests/reader-tools.mjs && node tests/progressive.mjs && node tests/sync.mjs && node tests/import.mjs && node tests/hangul.mjs && node tests/platform-parity.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/lettering.mjs
       - run: node tests/translation-context.mjs
+      - run: node tests/offline-review.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/effects.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/recognition.mjs
       - run: CHROME_PATH="$(command -v google-chrome)" node tests/preparation.mjs

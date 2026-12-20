@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.11 (build 60) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.12 (build 61) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,15 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.12 release notes
+
+- On Android, choose **On-device → Double-check** to compare tricky dialogue using local language packs. The free offline modes have no chapter allowance. Fast stays the default.
+- For signed-in reading, start with **AI translation → Standard**. Use **Multiple AI checks** when an independent review matters more than speed. The reader learns which workers repeatedly miss lines for the current language pair during this session.
+- **Finish on device** previews installed phone translations while online AI works. If lines remain missing, they can be filled locally. Tap a line to inspect its source. **Keep original** leaves unfinished lines for review.
+- Scanner 61 checks weak Chinese and Japanese captions with a second OCR engine, separates touching Korean speech balloons, and protects colored artwork beside lettering. Use **Reprocess chapter** to update old scans.
+- Chapter work on Android can now time out and recover from a missing scanner or translator reply while another app is open. Manual pauses, account checks and Android service limits still apply.
+- Android build 61 and the web reader share the same source. The additional phone modes need Android's translation bridge. The APK is for testing and the AAB still requires the Play upload signature.
 
 ## 2.15.11 release notes
 

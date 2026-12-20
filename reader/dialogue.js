@@ -222,7 +222,7 @@ const FerryDialogue=(()=>{
   }
   function affinity(a,b,height){
     // A reflowed line already represents the complete vertical balloon.
-    if(a.vertical||b.vertical)return -1;
+    if(a.vertical||b.vertical||b.newBalloon)return -1;
     if(a.paperTone&&b.paperTone&&a.paperTone!==b.paperTone)return -1;
     if(a.standaloneEffect||b.standaloneEffect)return -1;
     const A=a.box,B=b.box;
@@ -520,7 +520,12 @@ const FerryDialogue=(()=>{
     ko:/^(?:제|내) ?이름은 ?(.+?)(?:입니다|이에요|예요|이야|야|이다|다)$/u,
     zh:/^(?:我叫|我的名字(?:叫|是))(.+)$/u,
     tr:/^benim adım (.+)$/iu,ar:/^اسمي (.+)$/u,vi:/^tôi tên (?:là )?(.+)$/iu,
-    th:/^(?:ผม|ฉัน)ชื่อ(.+)$/u,id:/^(?:nama saya|namaku) (.+)$/iu,hi:/^मेरा नाम (.+) है$/u
+    th:/^(?:ผม|ฉัน)ชื่อ(.+)$/u,id:/^(?:nama saya|namaku) (.+)$/iu,hi:/^मेरा नाम (.+) है$/u,
+    nl:/^(?:mijn naam is|ik heet|noem me) (.+)$/iu,
+    sv:/^(?:mitt namn är|jag heter|kalla mig) (.+)$/iu,
+    da:/^(?:mit navn er|jeg hedder|kald mig) (.+)$/iu,
+    fi:/^(?:nimeni on|minun nimeni on) (.+)$/iu,
+    cs:/^(?:jmenuji se|jmenuju se|mé jméno je) (.+)$/iu
   };
   const nameScripts={ja:/^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}ー]{2,10}$/u,
     zh:/^[\p{Script=Han}]{2,5}$/u,ko:/^[가-힣]{2,6}$/u,ar:/^[\p{Script=Arabic}\p{M}]{2,20}$/u,
@@ -548,9 +553,9 @@ const FerryDialogue=(()=>{
     const body=normalize(text).replace(/^[¡「«“"]+|[.!…。！।»」”"]+$/gu,"")
       .replace(/^(?:hello|hi|hey|hola|bonjour|ciao|olá|привет|здравствуйте)[,!]\s+/iu,"")
       .replace(/^(?:こんにちは|你好|您好|안녕하세요)[！!。，,、.]\s*/u,"");
-    const alias=lang==="ja"?/^(?:私は)?(.+?)(?:と申します|と呼んで(?:ください)?)$/u:
-      lang==="ko"?/^(?:저는\s*|나는\s*)?([가-힣]{2,6}?)(?:이)?라고\s*(?:합니다|해요|불러(?:줘|\s*주세요))$/u:
-      lang==="zh"?/^(?:请|請)叫我(.+)$/u:lang==="ru"?/^(?:зовите|зови) меня (.+)$/iu:null;
+    const alias=lang==="ja"?/^(?:(?:私|僕|俺)は)?(.+?)(?:と申します|と言います|といいます|と呼んで(?:ください)?)$/u:
+      lang==="ko"?/^(?:저는\s*|나는\s*|난\s*)?([가-힣]{2,6}?)(?:이)?라고\s*(?:합니다|해요|불러(?:줘|\s*주세요))$/u:
+      lang==="zh"?/^(?:请|請|可以)叫我(.+)$/u:lang==="ru"?/^(?:зовите|зови) меня (.+)$/iu:null;
     const name=(body.match(namePatterns[lang])?.[1]||alias?.exec(body)?.[1])?.trim();
     if(nameToken(name,lang))return name;
   }
@@ -819,7 +824,8 @@ const FerryDialogue=(()=>{
   // The same extended reading has to survive a change of crop. Repeated
   // punctuation and uncertain single-glyph marks cannot anchor a repair.
   function confirmedExpansion(prior,first,second,others){
-    if(!prior?.incomplete||prior.edited||prior.manual||prior.effect||!prior.ink?.length||
+    const weak=prior?.cropped&&!prior.incomplete&&prior.confidence>=.42&&prior.confidence<.56&&prior.text.length>=10;
+    if(!prior?.incomplete&&!weak||prior.edited||prior.manual||prior.effect||!prior.ink?.length||
        !first||!second||first.incomplete||second.incomplete||first.effect||second.effect||
        first.lang!==prior.lang||second.lang!==prior.lang||!["zh","ja"].includes(prior.lang))return;
     const fold=s=>normalize(s).normalize("NFKC").replace(/\s+/gu,"");
@@ -828,13 +834,21 @@ const FerryDialogue=(()=>{
     const digits=s=>s.match(/[0-9]+/gu)?.join("/")||"";
     if(digits(a)!==digits(b))return;
     const before=Array.from(a.replace(/\P{L}/gu,"")),after=Array.from(b.replace(/\P{L}/gu,""));
-    if(before.length<5||after.length<=before.length||after.length>before.length*2+2)return;
+    if(weak){
+      // Permit same-length corrections on weak captions only when both
+      // independent scales agree on every character and its punctuation.
+      if(before.length<9||after.length!==before.length||Math.min(first.confidence,second.confidence)<.78||
+         a.replace(/\p{L}/gu,"_")!==b.replace(/\p{L}/gu,"_"))return;
+    }else if(before.length<5||after.length<=before.length||after.length>before.length*2+2)return;
     let differences=0;
     for(let i=0;i<before.length;i++)if(before[i]!==after[i]){
+      // Neighboring substitutions may be a different name or a shifted
+      // line. Only isolated glyph repairs qualify for the second engine.
+      if(weak&&i&&before[i-1]!==after[i-1])return;
       if(/[一二三四五六七八九十百千万億亿零不无無没別别]/u.test(before[i]+after[i]))return;
       differences++;
     }
-    if(differences>(prior.confidence<.72&&before.length>=9?1:0))return;
+    if(differences>(weak?Math.floor(before.length*.16):prior.confidence<.72&&before.length>=9?1:0))return;
     for(const row of [first,second]){
       if(!(row.confidence>=.53)||!validBox(row.box)||!row.ink?.length||row.ink.length!==prior.ink.length||
           !row.ink.every((line,i)=>validBox(line)&&coverage(line,prior.ink[i])>.72&&coverage(line,first.ink[i])>.86)||

@@ -599,6 +599,39 @@ function repeatedImpact(data,width,box,reading){
   }
   return {text:first.text.repeat(2),confidence:score};
 }
+// Two touching balloons can share a short neck of paper. Verify the
+// inward curve on BOTH sides, with quiet white paper at the join, before
+// treating centered lines as separate speakers.
+function separateBalloons(rows,pixels,width,height){
+  for(let i=1;i<rows.length;i++){
+    const upper=rows[i-1],lower=rows[i];
+    if(upper.paperTone!=="light"||lower.paperTone!=="light"||upper.effect||lower.effect)continue;
+    const [x,y,w,h]=upper.box,[a,b,c,d]=lower.box;
+    const size=Math.round(Math.min(h,d)*height);
+    if(size<15||size>100||Math.abs(x+w/2-a-c/2)*width>size*.6||
+      Math.abs(b-y-h)*height>size*.55||Math.max(w,c)*width>size*5)continue;
+    const center=Math.round((x+w/2+a+c/2)*width/2),reach=Math.min(center,width-center-1,size*5);
+    const start=Math.round((y+h/2)*height),end=Math.round((b+d/2)*height);
+    if(end-start<size*.88||end-start>size*2.3||reach<size*1.6)continue;
+    const span=row=>{
+      let left=reach,right=-reach,white=0;
+      for(let dx=-reach;dx<=reach;dx++){
+        const k=4*(row*width+center+dx);
+        if(Math.min(pixels[k],pixels[k+1],pixels[k+2])<246)continue;
+        left=Math.min(left,dx);right=dx;white++;
+      }
+      return {left,right,white};
+    };
+    const top=span(start),bottom=span(end);
+    for(let k=start+Math.floor(size*.33);k<end-size*.32;k++){
+      const {left,right,white}=span(k);
+      if(left>=-size*.7||right<=size*.7||white<(right-left)*.96)continue;
+      if(left-Math.max(top.left,bottom.left)<size*.3||Math.min(top.right,bottom.right)-right<size*.3)continue;
+      lower.newBalloon=true;
+      break;
+    }
+  }
+}
 // Distinguish captions on white paper from lettering on a dark prop.
 // The gap between two such surfaces can be smaller than the line height.
 function paperStyle(data,width,height,x,y,w,h){
@@ -747,6 +780,46 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
           y+=(h-inkHeight)/2;h=inkHeight;
         }
       }
+      // Handwritten Hangul occasionally splits into a digit and a Latin
+      // capital. Check two different vertical crops at a wider pitch. The
+      // tight crop can clip a comma, so keep the original punctuation.
+      if(/^[가-힣][3E][Hh][,，.?!]$/u.test(reading.text)&&w>h&&w<3*h&&h>=15){
+        const pad=Math.round(h*.09);
+        if(x>=pad&&y>=pad&&x+w+pad<=width&&y+h+pad<=height){
+          const tight=await readLine(x-pad,y+pad,w+2*pad,h-2*pad,1.6);
+          const word=compact(tight.text).replace(/[,，.?!]$/u,"");
+          if(tight.confidence>=.93&&/^[가-힣]{2}$/u.test(word)&&word[0]===reading.text[0]){
+            const full=await readLine(x,y-pad,w,h+2*pad,1.6);
+            if(full.confidence>=.88&&word===compact(full.text).replace(/[,，.?!]$/u,""))
+              reading={text:word+reading.text.at(-1),confidence:Math.min(tight.confidence,full.confidence)};
+          }
+        }
+      }
+      // Neighboring baselines sometimes overlap by half a glyph. Compare
+      // the same line at two heights and pitches, without the next row's
+      // strokes. A very weak first read needs three agreeing crops.
+      if(reading.confidence<.74&&h>=24&&h<=92&&w>h*1.45&&w<h*4&&/[가-힣]{2}/u.test(reading.text)&&
+          lines.some(([l,t,a,b])=>Math.abs(x+w/2-l-a/2)<h*.55&&Math.abs(t-y)>h*.45&&
+            Math.min(t+b,y+h)-Math.max(t,y)>h*.25)){
+        const votes=new Map();
+        for(const [inset,pitch] of [[.15,1.3],[.23,1.3],[.19,1.6],[.23,1.6]]){
+          const dy=Math.round(inset*h);
+          const guess=await readLine(x,y+dy,w,h-2*dy,pitch);
+          const key=compact(guess.text);
+          if(!/^[가-힣]{2,8}[,?!…]?$/u.test(key)||guess.confidence<.45)continue;
+          const vote=votes.get(key)||{count:0,best:guess};
+          if(guess.confidence>vote.best.confidence)vote.best=guess;
+          votes.set(key,vote);
+          if(++vote.count>=2&&vote.best.confidence>=.8)break;
+        }
+        for(const {count,best} of votes.values()){
+          if(best.confidence<reading.confidence+.10||count<2||
+             best.confidence<.8&&(count<3||best.confidence<.65))continue;
+          reading=best;
+          const dy=Math.round(h*.16);y+=dy;h-=2*dy;
+          break;
+        }
+      }
       let outlined=false;
       // Short cries on white paper often lose the vertical vowel when
       // compressed. Compare readings at a wider pitch before discarding them.
@@ -870,6 +943,7 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
       await recoverBands(groups,rows,pixels,width,height,readLine);
       rows.sort((a,b)=>a.box[1]-b.box[1]);
     }
+    separateBalloons(rows,pixels,width,height);
     // A weak, isolated reaction can lose punctuation when the detector sees
     // less paper. Check the original framing before rejecting the only line.
     if(map?.trimmed&&allowGlow&&rows.some(r=>/[가-힣]/u.test(r.text))){

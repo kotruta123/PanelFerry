@@ -1924,7 +1924,19 @@ select,textarea {
 .provider-source { overflow-wrap:anywhere; }
 .engine-guide { display:grid; gap:4px; margin:10px 0; padding-inline-start:12px; border-inline-start:3px solid var(--accent); font-size:.88rem; line-height:1.45; }
 .engine-guide span { color:var(--muted); }
+.engine-local {
+  display:grid; gap:8px; margin-block:12px 4px; padding:12px;
+  border:1px solid var(--line); border-radius:14px; min-width:0;
+  background:color-mix(in srgb,var(--accent) 5%,transparent);
+}
+.engine-local span { color:var(--muted); font-size:.86rem; line-height:1.45; }
+.engine-local .tabs { margin:0; flex-wrap:wrap; }
+.engine-local button { min-height:44px; }
 @media (prefers-reduced-motion:no-preference) {
+  @keyframes ferry-select { from { transform:scale(.97); } }
+  .engine-local span,.provider-source { animation:ferry-rise .18s ease-out backwards; }
+  .tabs button[aria-pressed=true] { animation:ferry-select .16s ease-out; }
+  .engine-local button:active { transform:scale(.97); }
   @keyframes ferry-rise { from {opacity:0; transform:translateY(5px)} }
   @keyframes ferry-scan { 0%,100% {transform:scale(.75);opacity:.55} 50% {transform:scale(1);opacity:1} }
   .setup .destination,.next-card:not([hidden]),.panel-script[open]>:not(summary),.horde-options {

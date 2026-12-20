@@ -77,8 +77,19 @@ try{
       }
       // Signed-in tools must fit too. Use a local identity fixture without network calls.
       await page.setViewportSize({width:320,height:568});
-      await page.evaluate(()=>{FerryAccount.profile=()=>({verified:true});});
+      await page.evaluate(()=>{FerryAccount.profile=()=>({verified:true});window.PanelHost={compact(){}};});
       await page.locator('.bottomnav [data-do=settings]').click();
+      await page.locator("#translationPreferences").evaluate(node=>node.open=true);
+      for(const [engine,mode,value] of [["device","localMode","checked"],["horde","finishOffline","off"]]){
+        await page.locator('[data-pref=engine][data-val='+engine+']').click();
+        await page.locator('[data-pref='+mode+'][data-val='+value+']').click();
+        await page.locator("#translationPreferences").evaluate(node=>node.open=true);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+" "+mode);
+        assert.deepEqual(await buttonTextIssues(page),[],name+" "+mode+" button text layout");
+        assert.equal(await page.locator(".engine-local span").evaluate(el=>getComputedStyle(el).animationName),"none");
+      }
+      await page.locator('[data-pref=engine][data-val=device]').click();
+      await page.evaluate(()=>{delete window.PanelHost;});
       for(const tool of ["translationPresets","savedPhrases"]){
         await page.locator('[data-do='+tool+']').click();
         assert.ok(await page.locator(".dialog").evaluate(el=>el.scrollWidth<=el.clientWidth+1),name+" "+tool);

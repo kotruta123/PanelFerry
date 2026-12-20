@@ -589,11 +589,37 @@ const FerryLettering=(()=>{
       function extend(start,step){
         let edge=start-(gap+1)*step;
         const reach=Math.min(gap*5,step>0?w-start-2:start-1);
+        let coloredInk;
         for(let shift=-gap;shift<reach;shift++){
           const col=start+shift*step;
           if(col<0||col>=w)continue;
           let dark=0;
           for(let row=top;row<bottom;row++)if(data[(row*w+col)*4+1]<155)dark++;
+          // On color pages the edge of a balloon can be a change of
+          // paint, with no black contour. Require clear paper past an
+          // extension before including it in the erasure mask.
+          if(shift>=0&&dark>(bottom-top)*.34){
+            let painted=0;
+            for(let row=top;row<bottom;row++){
+              const i=(row*w+col)*4;
+              if(chroma(data[i],data[i+1],data[i+2])>30)painted++;
+            }
+            if(painted>(bottom-top)*.25){
+              // Colored type has matching strokes throughout the line.
+              // Preserve its detached final stem and trailing punctuation.
+              if(coloredInk===undefined){
+                let count=0,tinted=0;
+                for(let row=top;row<bottom;row+=2)for(let k=Math.floor(x+a*.2);k<x+a*.8;k+=2){
+                  const i=(row*w+k)*4;
+                  if(data[i+1]>=155)continue;
+                  count++;
+                  if(chroma(data[i],data[i+1],data[i+2])>30)tinted++;
+                }
+                coloredInk=tinted>count*.5;
+              }
+              if(!coloredInk)return start;
+            }
+          }
           if(dark>=(bottom-top)*.91&&data[(Math.max(0,top-gap)*w+col)*4+1]<155&&
             data[(Math.min(h-1,bottom+gap)*w+col)*4+1]<155)break;
           if(dark>=2)edge=col;

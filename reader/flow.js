@@ -159,7 +159,7 @@ const FerryFlow=(()=>{
     const prose=!doc.comic&&scene.every(it=>it.type==="text");
     const previous=doc.items.slice(0,first).filter(it=>it.outputTarget===target)
       .flatMap(it=>prose?(it.type==="text"?[it]:[]):it.regions||[])
-      .filter(r=>r.text&&r.translated&&!r.translationIssue&&!r.incomplete&&!personal(r,lookup)&&r.text!==r.translated&&
+      .filter(r=>r.text&&r.translated&&!r.translationIssue&&!r.aiIssue&&!r.incomplete&&!personal(r,lookup)&&r.text!==r.translated&&
         (!FerryDialogue.isEffect(r)||r.graphic?.print&&!knownSound(r)));
     // Keep an earlier translation of a recurring name or term even when it
     // last appeared many panels ago. Korean particles vary with a name's role.
@@ -415,7 +415,10 @@ const FerryFlow=(()=>{
         const draft=rows[j];
         if(r.edited||draft?.text!==r.text||!draft.translated||draft.translated===r.translated)return r;
         updated=true;
-        return {...r,translated:draft.translated};
+        const copy={...r,translated:draft.translated};
+        if(draft.translationProvider==="On-device preview")copy.translationProvider=draft.translationProvider;
+        else if(copy.translationProvider==="On-device preview")delete copy.translationProvider;
+        return copy;
       });
       if(updated)events.item?.(i);
     }
@@ -729,7 +732,8 @@ const FerryFlow=(()=>{
               if(t>0&&d>0)reportWork("translate/"+p+"/"+d+"/"+t);
               phase=t&&d?p+" · "+d+" / "+t:p;events.status?.();
             }
-          },events.packs,()=>valid(stamp),{...options,neighbors,chapter,vocabulary,prose:!doc.comic,retrying,preview:items=>{
+          },events.packs,()=>valid(stamp),{...options,neighbors,chapter,vocabulary,prose:!doc.comic,retrying,
+            retryBeforeOffline:!retrying&&selected.length>0,preview:items=>{
             if(valid(stamp))selected.forEach((i,j)=>showDraft(i,items[j].regions));
           }});
           if(!valid(stamp))return;

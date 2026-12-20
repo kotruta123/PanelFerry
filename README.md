@@ -1,6 +1,6 @@
-# Panel Ferry: Manga Translator 2.15.11
+# Panel Ferry: Manga Translator 2.15.12
 
-Panel Ferry 2.15.11 targets Android (build 60) and the web. It reads translated websites, manga and webtoons from supported publisher links and opens local images or ZIP/CBZ comics.
+Panel Ferry 2.15.12 targets Android (build 61) and the web. It reads translated websites, manga and webtoons from supported publisher links and opens local images or ZIP/CBZ comics.
 
 Guests can translate offline for free without registering or a daily chapter limit. Download the required language packs once while online; opening a website also needs the internet. Sign in for online AI translation that uses story context, with up to two free chapters per UTC day. Retries and language changes on the same chapter that day count once. Panel Ferry Plus removes the AI chapter cap and app ads. Translation services have their own capacity limits. The Android store price is configured in Google Play. [Google Play setup and store listing](store/GOOGLE-PLAY.md)
 
@@ -15,7 +15,12 @@ Try the [Panel Ferry web reader](https://kotruta123.github.io/PanelFerry/). It u
 | Everyday dialogue | **AI translation → Standard** uses chapter context and chooses among available AI Horde workers. Tap a translated line to see its source. |
 | Difficult scenes | **Multiple AI checks** compares drafts when Cloud AI and another worker are available. Cloud AI requires a verified account and remaining allowance. |
 | Shorter waits | **Fast** offers one job to compatible workers. Public queues can still be slow. |
+| No chapter limit on Android | **On-device → Fast** reuses the phone's language packs. **Double-check** can compare alternate readings of difficult dialogue and recover a dropped sentence. Leave Cloud first and cloud image recognition off for local processing. |
 | Privacy or unreliable internet | **On-device** with Cloud first and cloud image review disabled. Download the language packs before disconnecting. |
+
+With **Finish on device** enabled on Android, the reader can show a draft from already installed language packs while an online model is working. Missing lines can use a phone translation after the online checks. Only the fallback can download a missing language pack. Choose **Keep original** to disable these previews and fallbacks. Online chapter allowances still apply. The model shown when tapping a line describes its source. It does not certify the translation.
+
+The phone uses [ML Kit translation](https://developers.google.com/ml-kit/language/translation) and [text recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2/android). Offline translation between non-English languages can lose meaning in the English pivot. [Gemini Nano](https://developers.google.com/ml-kit/genai) has device, quota and foreground restrictions. [Cloud Translation](https://cloud.google.com/translate/pricing), [Vision](https://cloud.google.com/vision/pricing) and the [Gemini API](https://ai.google.dev/gemini-api/docs/rate-limits) have metering or quotas. None is required for offline reading. [AI Horde queue estimates](https://haidra-org.github.io/AI-Horde/explanation/request_feasibility_and_queue_pressure/) vary with worker availability.
 
 The reader retries temporary failures and checks missed text at higher detail. If repeated attempts fail, use **Review sections** to inspect the remaining text. Manual edits, quota limits and the Pause action take priority. See the [test report](store/VERIFICATION.md) for the measured results.
 
@@ -25,10 +30,10 @@ Android is in `android/`, the shared reader in `reader/`, browser packaging in `
 
 ## Install and use
 
-For chapters saved with an older scanner, use **Reprocess chapter** to run scanner 60 on the originals. Existing installed models are reused. In continuous comics, unplaced translations are available through **Page text** in mobile navigation, a speech icon in the desktop margin, or the fullscreen controls while the affected panel is visible. Tap a line there to review or edit it. Compare mode retains the expandable transcript.
+For chapters saved with an older scanner, use **Reprocess chapter** to run scanner 61 on the originals. Existing installed models are reused. In continuous comics, unplaced translations are available through **Page text** in mobile navigation, a speech icon in the desktop margin, or the fullscreen controls while the affected panel is visible. Tap a line there to review or edit it. Compare mode retains the expandable transcript.
 
 - The loading card hides automatic scrolling when you open a chapter. If a site needs interaction on Android, tap **View website**, navigate to the chapter, then **Scan page**. Automatic scanning stops while you're browsing manually. **Prepare next** runs behind the current chapter.
-- Get the Android debug APK from the matching GitHub Actions workflow run and install it on a test device or emulator. An in-place update that retains reading history requires the existing Android signing identity. The package identifier is `studio.panelferry.reader`, version 2.15.11 (build 60).
+- Get the Android debug APK from the matching GitHub Actions workflow run and install it on a test device or emulator. An in-place update that retains reading history requires the existing Android signing identity. The package identifier is `studio.panelferry.reader`, version 2.15.12 (build 61).
 - Paste a link, choose a title in **Library**, or open **New original chapters** for recent releases from NAVER WEBTOON and Shōnen Jump+. Pick a target language. The default **On-device** option prepares the language packs it needs on first use and caches them. No account is required. Android uses ML Kit for supported languages. English, Russian and Romanian are among the choices. Model availability varies with the device and language pair.
 - Android includes OCR models for common Latin, Chinese, Japanese, Korean and Devanagari scripts. The lightweight English, Spanish and Korean Tesseract models are also included as a fallback. The reader groups detected speech and recognizes isolated Hangul inside bubbles as well as large captions. Offline dialogue uses nearby lines to disambiguate short Korean exchanges. Edit a repeated line to apply the correction to other unedited exact matches in that chapter. Less common script models may be fetched automatically.
 - In **Translation options**, signed-in readers can select **Multiple AI checks** under **AI translation**. It uses a second online draft when Cloud AI is available. Add optional **Chapter context** to give the selected services names, relationships and narrative perspective.
@@ -60,7 +65,7 @@ Sign in under **Settings → Account**. A verified account can sync catalog prog
 
 ## Build
 
-- Android uses application ID `studio.panelferry.reader`, version 2.15.11, build 60, minimum Android 9 (API 28), target API 36 and build tools 36.0.0. Use JDK 17 and Android SDK 36. Run `gradlew.bat :app:assembleDebug :app:bundleRelease` from `android` to build locally.
+- Android uses application ID `studio.panelferry.reader`, version 2.15.12, build 61, minimum Android 9 (API 28), target API 36 and build tools 36.0.0. Use JDK 17 and Android SDK 36. Run `gradlew.bat :app:assembleDebug :app:bundleRelease` from `android` to build locally.
 - Set PANELFERRY_KEYSTORE and PANELFERRY_STORE_PASSWORD to the existing private release credentials. Use :app:bundleRelease for the Play bundle and :app:assembleRelease for a universal APK. Pass -PpanelFerryInstallerAbi=arm64-v8a to build only the ARM64 installer.
 - Web: from the repository root, run `node tools/build_pages.mjs` with Node.js 22. Serve `outputs/pages/` over HTTP for local testing. The Pages workflow builds the web reader and Android downloads from one commit.
 - See [store/RELEASE.md](store/RELEASE.md) and [backend/README.md](backend/README.md) for store and Firebase details.

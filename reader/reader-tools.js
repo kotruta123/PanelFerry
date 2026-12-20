@@ -21,6 +21,8 @@ const FerryReaderTools=(()=>{
     if(!value||typeof value!=="object"||!text(value.name,48))return null;
     return {name:text(value.name,48),target:language(value.target)||"en",
       engine:["device","portable","horde","ai"].includes(value.engine)?value.engine:"device",
+      ...(value.localMode==="checked"?{localMode:"checked"}:{}),
+      ...(value.finishOffline==="off"?{finishOffline:"off"}:{}),
       quality:value.quality==="quick"?"quick":"best",ocrDetail:value.ocrDetail==="detailed"?"detailed":"standard",
       artLanguage:languageTag(value.artLanguage),hordeMode:["fast","team","all"].includes(value.hordeMode)?value.hordeMode:"standard"};
   }

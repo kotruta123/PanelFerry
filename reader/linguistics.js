@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=60;
+  const recognitionVersion=61;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -620,6 +620,37 @@
       return confirm(a,tie)||confirm(b,tie);
     }
 
+    // The full page and enlarged ML Kit crop sometimes repeat the same
+    // wrong Han character. Give the independent OCR engine two readings
+    // of the original lettering. Keep the original boxes for intact lines.
+    async function checkCaption(img,prior,regions,script){
+      const W=img.naturalWidth,H=img.naturalHeight;
+      const [x,y,w,h]=prior.box,unit=h*H/prior.ink.length;
+      if(unit<9||unit>48||w*W<4*unit||w*W>620||h*H>300)return;
+      if(globalThis.navigator?.onLine===false&&!blobs.has(ocrCodes[script])&&!await data(ocrCodes[script]).catch(()=>null))return;
+      const left=Math.max(0,Math.round(x*W-.3*unit)),top=Math.max(0,Math.round(y*H-.3*unit));
+      const span=Math.min(W,Math.round((x+w)*W+.3*unit))-left;
+      const depth=Math.min(H,Math.round((y+h)*H+.3*unit))-top;
+      const worker=await workerFor(script,false,false);check();
+      const read=async scale=>{
+        const c=document.createElement("canvas");c.width=span*scale;c.height=depth*scale;
+        const ctx=c.getContext("2d");ctx.imageSmoothingQuality="high";
+        ctx.drawImage(img,left,top,span,depth,0,0,c.width,c.height);
+        try{
+          const {data}=await timed(worker.recognize(c,{tessedit_pageseg_mode:"6"},{text:true}),12000,"Caption scan timed out.");
+          check();
+          const lines=data.text.trim().split(/\r?\n/u);
+          if(data.confidence<78||lines.length!==prior.ink.length||lines.some(s=>!s.trim()))return;
+          const text=FerryDialogue.clean(lines.join(" "),script);
+          return {...prior,text,confidence:data.confidence/100};
+        }finally{c.width=c.height=1;}
+      };
+      const a=await read(1);
+      if(!a)return;
+      const b=await read(2);
+      return FerryDialogue.confirmedExpansion(prior,a,b,regions);
+    }
+
     async function recognize(img,language,vertical=false,detailed=false,portable=false){
       const width=img.naturalWidth,height=img.naturalHeight;
       const wanted=detailed?1170:840,scale=Math.min(detailed?1.85:1.55,(detailed?1580:1500)/width,Math.max(1,wanted/width));
@@ -1228,14 +1259,22 @@
       regions.uncertain=shortBanner?[]:unread.filter(b=>b[1]>=trimTop);
       regions.readings=readings;
       regions.review=checkLineCoverage(regions,regions.evidence,regions.uncertain);
-      if(usedNative&&regions.review&&!vertical&&(script==="zh"||script==="ja")){
-        const candidates=regions.filter(r=>r.incomplete&&!r.effect&&r.lang===script&&
-          r.ink?.length>=2&&r.ink.length<=5&&r.text.length>=5);
-        for(const prior of candidates.slice(0,3)){
-          const fix=await expandCaption(img,prior,regions,script).catch(()=>null);check();
-          if(fix)regions[regions.indexOf(prior)]=fix;
-        }
-        if(candidates.length)regions.review=checkLineCoverage(regions,regions.evidence,regions.uncertain);
+      if(usedNative&&!vertical&&(script==="zh"||script==="ja")){
+        const candidates=regions.filter(r=>!r.effect&&r.lang===script&&r.ink?.length>=2&&r.ink.length<=5&&
+          (r.incomplete&&r.text.length>=5||r.cropped&&r.confidence>=.42&&r.confidence<.56&&r.text.length>=10))
+          .sort((a,b)=>Number(!!b.incomplete)-Number(!!a.incomplete));
+        // The native engine and the local worker are independent. Keep
+        // one read at a time per engine, while letting them overlap.
+        const selected=candidates.slice(0,3);
+        const recheck=async (rows,read)=>{
+          for(const prior of rows){
+            const fix=await read(img,prior,regions,script).catch(()=>null);check();
+            if(fix)regions[regions.indexOf(prior)]=fix;
+          }
+        };
+        await Promise.all([recheck(selected.filter(r=>r.incomplete),expandCaption),
+          recheck(selected.filter(r=>!r.incomplete),checkCaption)]);
+        if(regions.review)regions.review=checkLineCoverage(regions,regions.evidence,regions.uncertain);
       }
       if(!forced&&regions.length&&device.identify&&script==="latin"){
         const latin=regions.filter(r=>/^[\p{Script=Latin}\p{N}\P{L}]+$/u.test(r.text));

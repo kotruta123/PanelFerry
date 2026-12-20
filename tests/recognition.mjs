@@ -52,6 +52,17 @@ const panels=vm.runInContext("FerryPanels",env);
   for(const change of [{text:full.text+"吧"},{ink:[ink[0]]},{confidence:.40},{incomplete:true},{lang:"ja"},
     {ink:[ink[0],[.6,.43,.2,.02]]}])assert.equal(confirm(prior,full,{...agree,...change},[prior]),undefined);
   assert.equal(confirm(prior,full,agree,[prior,{box:[.35,.43,.12,.025]}]),undefined);
+  const weak={...full,cropped:true,confidence:.52,text:"明天早上我们一起坐军去公园"};
+  const twice={...full,confidence:.89};
+  assert.equal(confirm(weak,twice,{...twice},[weak]),twice);
+  const long={...twice,text:full.text+"，"+full.text};
+  const isolated={...weak,text:"明夭早上我们一起坐军去公园，明夭早上我们一起坐军去公园"};
+  assert.equal(confirm(isolated,long,{...long},[isolated]),long);
+  assert.equal(confirm(isolated,long,{...long,confidence:.68},[isolated]),undefined);
+  for(const change of [{text:"明天早上我们一起坐车去公园？"},{confidence:.85},{manual:true},
+    {text:"明天早上我们一起不车去公园"},{text:"明天早上我们一起坐车去河边"}]){
+    assert.equal(confirm({...weak,...change},twice,twice,[]),undefined);
+  }
   console.log("Chinese and Japanese caption expansion needs matching crops, anchors and safe geometry.");
 }
 const language=vm.createContext({URL,window:{},indexedDB:{open:()=>({})}});

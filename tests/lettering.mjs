@@ -636,6 +636,26 @@ for(const light of [true,false]){
   assert.equal(layer.flat,false);
   artwork.fill(255);
 }
+// A nearby sleeve has a dark fill with no outline. It should neither
+// enlarge the line nor become white paper during a wide caption retry.
+{
+  for(let y=145;y<234;y++)for(let x=385;x<450;x++){
+    artwork.set([110,70,53,255],(y*width+x)*4);
+  }
+  for(let x=220;x<376;x+=14)mark(x,184,6,26);
+  for(let x=244;x<338;x+=14)mark(x,151,6,24);
+  const box=relative([217,149,164,65]);
+  const region={text:"고마워요 친구",lang:"ko",paddle:true,cropped:true,box,confidence:.92,
+    ink:[relative([241,149,103,30]),relative([217,182,164,32])]};
+  const layer=art.inspect(img,region,[region]);
+  assert.ok(layer);
+  const left=Math.round(layer.box[0]*width),top=Math.round(layer.box[1]*height);
+  assert.equal(layer.rgba[((190-top)*layer.w+375-left)*4+3],255);
+  for(let y=184;y<=210;y++)for(let x=385;x<Math.min(450,left+layer.w);x++){
+    assert.equal(layer.rgba[((y-top)*layer.w+x-left)*4+3],0,"Never erase the sleeve.");
+  }
+  artwork.fill(255);
+}
 // The detector clips the last narrow stem and punctuation of a tinted
 // caption at the start of a new strip. Check the original ink, including y=0.
 {

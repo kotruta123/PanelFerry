@@ -62,8 +62,14 @@ try{
     }
   }
   await click('[data-do="settings"]');
+  await evaluate('window.PanelHost={compact(){}}');
+  await click('[data-pref="engine"][data-val="device"]');
+  await click('[data-pref="localMode"][data-val="checked"]');
   for(const locale of ["ru","en","ru","en"]){
     await language(locale);
+    const phone=await evaluate('document.querySelector(".engine-local")?.textContent');
+    assert.match(phone,locale==="ru"?/Перепроверка.*не ограничено/:/Double-check.*No chapter limit/);
+    assert.equal(await evaluate('document.querySelector("[data-pref=localMode][aria-pressed=true]").dataset.val'),"checked");
     const labels=await evaluate('[...document.querySelectorAll("[data-pref=engine]")].map(button=>button.textContent)');
     assert.equal(labels[0],locale==="ru"?"На устройстве":"On-device");
     assert.equal(labels[1],locale==="ru"?"Языковые пакеты":"Offline language packs");
@@ -111,8 +117,11 @@ try{
     FerryAccount.profile=()=>({verified:true});`);
   await click('[data-do="settings"]');
   await click('[data-pref="engine"][data-val="horde"]');
+  await click('[data-pref="finishOffline"][data-val="off"]');
   for(const locale of ["ru","en"]){
     await language(locale);
+    assert.match(await evaluate('document.querySelector(".engine-local")?.textContent'),
+      locale==="ru"?/Оставить оригинал.*повторно/:/Keep original.*another attempt/);
     const guide=await evaluate('document.querySelector(".horde-options .engine-guide")?.textContent');
     assert.match(guide,locale==="ru"?/Стандарт.*Проверка несколькими ИИ.*Быстрый/:/Standard.*Multiple AI checks.*Fast/);
     assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-pref=hordeMode]")].map(button=>button.textContent)'),
@@ -125,7 +134,7 @@ try{
       if(locale==="ru")assert.doesNotMatch(help,/\b(?:Uses|Sends|second|Another|available|needs)\b/);
     }
   }
-  await evaluate('FerryAccount.profile=window.originalProfile;delete window.originalProfile');
+  await evaluate('FerryAccount.profile=window.originalProfile;delete window.originalProfile;delete window.PanelHost');
   await click('[data-pref="engine"][data-val="device"]');
   await click('[data-do="home"]');
   await call("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
