@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=61;
+  const recognitionVersion=62;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -352,6 +352,14 @@
       const sourceLang=["ja","ko","zh"].includes(lang)&&/^[\p{Script=Latin}\s\p{P}\p{N}]+$/u.test(text)&&
         /\p{Script=Latin}{2}/u.test(text)?"en":lang;
       let n=1,match=raw.findIndex((value,j)=>!used.has(j)&&value===source[i]);
+      // Hand lettering can turn an opening inverted exclamation into a
+      // lowercase i. Require the complete, unique exclamation on the page
+      // and a capital at the start of the actual word.
+      if(match<0&&lang==="es"&&/^¡\p{Lu}.*!$/u.test(text)&&source[i].length>=4){
+        const choices=rows.flatMap((r,j)=>!used.has(j)&&!r.edited&&!r.manual&&r.box&&
+          /^i\p{Lu}.*!$/u.test(r.text)&&raw[j]==="i"+source[i]&&!source.includes(raw[j])?[j]:[]);
+        if(choices.length===1)match=choices[0];
+      }
       // One balloon can contain several author lines.
       if(match<0)for(let length=2;length<=4&&i+length<=lines.length;length++){
         if(lines[i+length-1].sound!==sound)break;
@@ -369,7 +377,26 @@
       // Conversely OCR sometimes split a line at an unusually wide space.
       const fragments=raw.findIndex((value,j)=>value&&raw[j+1]&&!used.has(j)&&!used.has(j+1)&&value+raw[j+1]===source[i]);
       if(fragments>=0){
-        for(const j of [fragments,fragments+1]){used.add(j);merged.push(rows[j]);}
+        // The entire folded sequence matches. Recover diacritics in the
+        // original positions without moving punctuation, words or boxes
+        // across the break. Reject ambiguous ligature and case expansion.
+        const pair=rows.slice(fragments,fragments+2);
+        const letters=s=>s.normalize("NFC").match(/\p{Script=Latin}/gu)||[];
+        const reference=letters(text),seen=pair.flatMap(r=>letters(r.text));
+        const aligned=!sound&&reference.length===seen.length&&
+          seen.every((c,k)=>fold(c)===fold(reference[k])&&fold(c).length===1)&&
+          pair.every(r=>!r.edited&&!r.manual&&!r.effect);
+        let next=0;
+        for(const [offset,row] of pair.entries()){
+          used.add(fragments+offset);
+          if(!aligned){merged.push(row);continue;}
+          const restored=row.text.normalize("NFC").replace(/\p{Script=Latin}/gu,c=>{
+            const letter=reference[next++];
+            const replacement=c===c.toUpperCase()?letter.toUpperCase():letter.toLowerCase();
+            return replacement.length===1?replacement:c;
+          });
+          merged.push(restored===row.text?row:{...row,text:restored});
+        }
         continue;
       }
       const [candidate]=nearby[i];

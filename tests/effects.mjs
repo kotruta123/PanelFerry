@@ -48,7 +48,9 @@ for(const [word,target,expected] of [
   ["Tchibum!","ru","Плеск!"],["كح","en","Cough"],["SFX: Vút","ja","ヒュッ"],
   ["反応","ru",undefined],["*tap the door*","uk",undefined],["SFX: A","pl",undefined]
 ])assert.equal(sound(word,target),expected,word+" → "+target);
-for(const word of ["GUAU","COF","CRACK","SNAP","SPARKLE","멍","ワン","咳","TAP","HIC","MIA","Serre","Grito","Clic"])
+assert.equal(effects.isSound("¡CRAC!"),true);
+assert.equal(sound("¡CRAC!","ru"),"Треск!");
+for(const word of ["GUAU","COF","CRACK","CRAC","¡Crac!","CRAC!","SNAP","SPARKLE","멍","ワン","咳","TAP","HIC","MIA","Serre","Grito","Clic"])
   assert.equal(effects.isSound(word),false,"Unmarked ambiguous word: "+word);
 console.log(families.length*targetTags.length+" effect/target pairs have the expected script, including repeated beats and explicit sound labels.");
 

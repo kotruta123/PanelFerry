@@ -1,5 +1,15 @@
 # Panel Ferry verification
 
+## 2.15.13 · Android 62 and web · December 21, 2026
+
+**New holdout pages.** Extending the corpus from episodes 1–5 to 1–9 exposed a missing accent in Spanish episode 6, page 2. The scanner split a sentence across two regions. It also read an opening exclamation mark as a letter, duplicating a phrase in Page text. Both are now covered by `tests/publisher-transcript.mjs` and the live `tests/recognition-public.mjs --extended` check with `PANELFERRY_LIVE_OCR=1`.
+
+The new run processed 106 Pepper & Carrot page variants in nine languages and five xkcd pages. All 183 normalized reference phrases on 36 comparable pages were available with transcript assistance, up from 182 in the first expanded run. The comparable pages covered English, Spanish, Korean, French and German. Japanese, Chinese, Russian and Italian had no comparable phrase scores. The reader kept 105 Pepper & Carrot and two xkcd passages in Page text. Three additional historical newspaper scans from Wikimedia Commons still had recognition errors. These results do not establish full OCR or translation accuracy.
+
+**Provider comparison.** Four invented scenes with a departure time or platform number, a prohibition, a question and a sound were translated on the API 35 emulator and through public AI Horde using a simulated session. In the first complete run of this build, all four Horde scenes preserved the number, negation, question and sound. Each took 11–75 seconds including queue time. Five shorter live scenes took 6–35 seconds each. Enable `PANELFERRY_LIVE_HORDE=1` and run `node tests/live-horde.mjs --extended` to repeat these checks. Volunteer worker availability, wording and timings vary.
+
+The phone kept the distinction between time until departure and travel duration, recognized a last train from the platform context and restored a Spanish impact sound. Its phrasing was still less natural in some exchanges. Fast and Double-check returned the same wording for those four longer scenes. AI translation → Standard is the recommended starting point for context. No individual worker has been established as the most accurate. Cloud AI responses and account checks were simulated. No live purchase or Play upload was made.
+
 ## 2.15.12 · Android 61 and web · December 21, 2026
 
 **Recommended starting point.** Choose **AI translation → Standard** for signed-in manga dialogue. It uses scene context and avoids workers that repeatedly miss lines for that language pair. **Multiple AI checks** is useful when comparing a difficult passage. No test establishes a universally most accurate model. Choose **On-device → Fast** for the shortest waits after setup, or **Double-check** for another reading of difficult local dialogue. These phone modes do not consume online chapter allowances when cloud options are off.

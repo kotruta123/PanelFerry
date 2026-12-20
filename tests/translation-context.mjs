@@ -31,6 +31,30 @@ env.window=env;
 for(const name of ["model-data","effects","dialogue","linguistics","horde","cloud-ai","device","flow"])
   vm.runInContext(readFileSync(new URL("../reader/"+name+".js",import.meta.url),"utf8"),env);
 const dialogue=vm.runInContext("FerryDialogue",env);
+// Change only the local input of a complete countdown. Preserve durations,
+// indirect questions, quoted text and ambiguous nouns without scene cues.
+for(const [lang,text,expected,prior] of [
+  ["ja","電車はあと9分で出るよ。","電車は9分後に出発するよ。"],
+  ["ja","船はあと3時間で出る？","船はあと3時間で出る？"],
+  ["ja","バスはあと7分で着く。","バスはあと7分で着く。"],
+  ["zh","小陈，离开船还有21分钟。","小陈，船将在21分钟后离开。"],
+  ["zh-Hant","離開船還有5分鐘！","船將在5分鐘後離開！"],
+  ["zh","我离开船舱。","我离开船舱。"],
+  ["zh","别把票给他！","不要把这张票给他！","开船了！"],
+  ["zh","别把票给他！","别把票给他！","投票了。"],
+  ["es","Pablo, faltan 17 minutos para medianoche.","Pablo, quedan 17 minutos hasta medianoche."],
+  ["es","Faltan 3 minutos para mediodía.","quedan 3 minutos hasta mediodía."],
+  ["es","¿Faltan 2 minutos para medianoche?","¿Faltan 2 minutos para medianoche?"],
+  ["ko","막차를 놓치지 마!","마지막 버스를 놓치지 마!","버스 정류장은 어디야?"],
+  ["ko","막차를 놓치지 마세요!","마지막 기차를 놓치지 마세요!","기차가 옵니다."],
+  ["ko","막차를 놓치지 마!","막차를 놓치지 마!","기차역 버스 정류장"],
+  ["ko","막차를 놓치지 마!","막차를 놓치지 마!"]
+])assert.equal(dialogue.localInput(text,lang,prior),expected);
+assert.equal(dialogue.localReply("¿Ni siquiera hasta medianoche?","es","ru"),"Даже до полуночи?");
+assert.equal(dialogue.localReply("那应该交给谁？","zh","en"),"Then who should get it?");
+assert.equal(dialogue.localReply("魔藥大賽？","zh-Hant","ru"),"Конкурс зелий?");
+assert.equal(dialogue.localReply("…포션 대회가","ko","en"),"…Potion contest");
+assert.equal(dialogue.localReply("대회","ko","en"),undefined);
 const flow=vm.runInContext("FerryFlow",env);
 const translate=async(lang,rows,to,engine="device",options={})=>{
   const regions=rows.map(row=>({lang,...(typeof row==="string"?{text:row}:row)}));

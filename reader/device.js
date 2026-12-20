@@ -177,6 +177,11 @@
       if(job.from==="es"&&/\bdos\s+docenas\b/iu.test(job.text)){
         value=value.replace(/(^|\s)два\s+десятка(?!\p{L})/giu,"$1две дюжины");
       }
+      if(job.from==="es"&&/^¡?[Nn]o le prestes a \p{Lu}\p{L}+ mi \p{L}+[!.…]*$/u.test(job.text)){
+        // "Prestar" is a loan, not a gift. Require a preserved recipient
+        // and possessive before repairing the mistranslated verb.
+        value=value.replace(/^Не одаривайте (\p{Lu}\p{Ll}+[оиеуэ]) (мо(?:й|ю|ё|и) \p{Ll}+)([!.…]*)$/u,"Не давай $1 $2 на время$3");
+      }
       if(job.from==="en"&&/\btwo\s+dozen\b/iu.test(job.text)){
         value=value.replace(/(^|\s)два\s+дюжина(?!\p{L})/giu,"$1две дюжины");
       }
@@ -676,10 +681,10 @@
             return {text,value,provider:"Translation memory"};
           }
         }
-        const localText=FerryDialogue.localInput(text,e.from);
+        const localText=FerryDialogue.localInput(text,e.from,dialogue?previous.get(e.rec):"");
         const localKey=JSON.stringify(["pf30",checked&&dialogue?"checked":compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,localText,...(e.voice?[e.voice]:[])]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v16",hordeMode,dialogue,e.from,to,context,position,text]):
+        const key=community?JSON.stringify(["pf29","horde-v17",hordeMode,dialogue,e.from,to,context,position,text]):
           ai?JSON.stringify(["pf29","context-ai-v11",dialogue,e.from,to,context,indexed?position:null,text]):
           cloud?JSON.stringify(["pf29","cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){

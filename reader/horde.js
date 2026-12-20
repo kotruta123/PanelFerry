@@ -1170,6 +1170,7 @@ const FerryHorde=(()=>{
         connected?"A vertical bar | marks a speech bubble break inside ONE sentence. Translate the sentence as a whole. Then put exactly the same number of | separators in that string at natural breaks. Text on BOTH sides is mandatory. Move words across | for natural grammar. Keep negation attached to the right verb.":"",
         "Resolve omitted subjects and pronouns from nearby lines. Make clear who acts, who receives the action and who possesses what. A change of speaker or an inner monologue can change the point of view. If ambiguous, use neutral phrasing. Preserve the register and emotional tone.",
         "Output one string per requested key. Never repeat a previous fragment to complete a sentence. Preserve cries, stutters, negation, number, tense, ellipses and every question, including rhetorical ones. End a split question with ? in its LAST bubble only.",
+        input.some(s=>/[0-9０-９]/u.test(s))?"Keep each written number in digits with its original value, unit and role. A countdown gives the time until an event. Do not turn it into travel duration.":"",
         from==="ko"?"Restore missing OCR spaces and correct lookalike syllables by context. Split names from titles, particles and verb endings. Read names syllable by syllable in Korean, including 받침. Never change the spelling of a name in a correction or a reply. Keep third person distinct from I. Treat lone groans and repeated sounds as vocalizations. Standalone 왜? asks why. Keep confirmations ending in 잖아? as questions.":"",
         from==="es"?"Resolve Spanish clitics (se lo, le, la), omitted subjects, tú/usted and plural forms from context. Preserve first person singular verb forms such as sé, quiero and voy. Translate idioms by meaning. Distinguish the commands ven (come here, иди сюда) and ve (go, иди). Use natural target-language punctuation.":"",
         to==="en"?"Use idiomatic spoken English. Use names to distinguish ambiguous pronouns when the scene identifies the people.":"",
@@ -1195,6 +1196,9 @@ const FerryHorde=(()=>{
       const sentences=input.map(t=>t.replaceAll(" | "," "));
       let notes=from==="ko"?koreanContext(context,sentences,to):from==="es"?spanishContext(sentences,to):"";
       if(language==="zh")sentences.forEach((text,i)=>{
+        const address=text.match(/^小([\p{Script=Han}])[,，、]/u);
+        if(address&&to==="en"&&!context?.includes("小"+address[1]+" → "))
+          notes+=" Line "+i+" opens with a familiar form of address. Prefer Xiao followed by the Mandarin pinyin of "+address[1]+" unless a different name has already been established.";
         // 离 + 开船/开车 can look like the verb 离开 when there are no
         // spaces. Disambiguate only when there is a countdown to the event.
         const event=text.replace(/\s/gu,"").match(/[离離]([开開][船车車])[还還]有(?:[约約只近]|不到)?(?:[0-9０-９一二两兩三四五六七八九十半几幾]+)(?:个|個)?(?:分|秒|小[时時]|[钟鐘]头|刻)/u);

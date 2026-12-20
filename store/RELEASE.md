@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.12 (build 61) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.13 (build 62) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,13 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.13 release notes
+
+- Scanner 62 uses matching publisher text to restore accents across a split sentence while keeping each balloon in place. It also checks unique Spanish exclamations for a misread opening mark.
+- The reader recognizes the isolated Spanish impact **¡CRAC!** before sending dialogue to a translator. It keeps ordinary words and ambiguous bare labels available for context.
+- Android and web readers share new checks for train and boat departure times, tickets, lending and time limits. AI Horde receives cues to keep written numbers and check the reading of Chinese forms of address.
+- Use **AI translation → Standard** for signed-in dialogue, or **On-device → Fast** for local reading without an online chapter allowance. The Android preview and **Double-check** options from 2.15.12 remain available. Reprocess older chapters to run the new scanner.
 
 ## 2.15.12 release notes
 

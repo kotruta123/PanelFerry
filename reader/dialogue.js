@@ -698,6 +698,20 @@ const FerryDialogue=(()=>{
     if(source==="es"&&to==="ru"){
       const aside=spanishAside(cleaned);
       if(aside)return aside;
+      const until=/^¿ni siquiera hasta (mañana|pasado mañana|esta noche|mediodía|medianoche)([?!]+)$/iu.exec(cleaned);
+      if(until)return "Даже до "+({mañana:"завтра","pasado mañana":"послезавтра","esta noche":"вечера",
+        "mediodía":"полудня",medianoche:"полуночи"})[until[1].toLowerCase()]+until[2];
+    }
+    if((source==="ko"||source==="zh")&&(to==="en"||to==="ru")){
+      // The spoken title of a contest is sometimes split across bubbles.
+      // Only resolve the complete noun phrase. Do not change medicine or
+      // competitions in isolation, or guess the following predicate.
+      const contest=/^(…\s*)?(?:포션\s*(?:대회|경연)(?:가|이)?|(?:魔药|魔藥)(?:大赛|大賽|比赛|比賽))([.!?…]*)$/u.exec(cleaned);
+      if(contest)return punctuate(to==="en"?"Potion contest":"Конкурс зелий",to,contest[2],!!contest[1]);
+    }
+    if(source==="zh"&&(to==="en"||to==="ru")){
+      const handoff=/^(?:那|那么|那麼)(?:要|应该|應該)交[给給][谁誰]([?!]+)$/u.exec(cleaned);
+      if(handoff)return (to==="ru"?"Тогда кому это передать":"Then who should get it")+handoff[1];
     }
     const match=/^(…\s*)?[¿¡]?([^?!….]+)([?!….]*)$/u.exec(cleaned);
     if(!match)return;
@@ -739,7 +753,25 @@ const FerryDialogue=(()=>{
   // problem clearing up). With a calendar expression as the only subject,
   // make the weather sense explicit while retaining tense and uncertainty.
   // Do not touch e.g. 気分が晴れる, 疑いが晴れる or the idiom 晴れて卒業.
-  function localInput(text,from){
+  function localInput(text,from,previous=""){
+    // Disambiguate countdowns before a compact model's English pivot.
+    // Preserve the address, quantity and sentence ending. Do not change
+    // a journey duration, a question or a past-tense departure.
+    if(from==="es")return text.replace(/(^|,\s*)falta(?:n)? (\d{1,3} (?:minutos?|segundos?|horas?)) para (?:la )?(medianoche|mediodía)(?=[.!…]*$)/iu,
+      (_,prefix,time,when)=>prefix+(/^1 /u.test(time)?"queda ":"quedan ")+time+" hasta "+when);
+    if(from==="ko"&&/막차/u.test(text)){
+      const bus=/버스|정류장/u.test(previous),rail=/기차|열차|지하철|전철|선로|[0-9]+번\s*승강장/u.test(previous);
+      if(bus!==rail)return text.replace(/^막차(?=를\s*놓치지\s*마(?:세요|요|라)?[.!…]*$)/u,bus?"마지막 버스":"마지막 기차");
+    }
+    if(from?.startsWith("zh")){
+      const departure=text.replace(/(^|[，,]\s*)[离離][开開]船[还還]有(\d{1,3})(分[钟鐘]|秒|小[时時])(?=[。！!.…]*$)/u,
+        (_,prefix,n,unit)=>prefix+(/[離還]/u.test(text)?"船將在"+n+unit+"後離開":"船将在"+n+unit+"后离开"));
+      if(departure!==text)return departure;
+      if(/船|火车|火車|航班|列车|列車/u.test(previous)&&!/选票|選票|投票/u.test(previous))
+        return text.replace(/^(?:别|不要)把票给(?=[\p{Script=Han}]{1,6}[。！!.…]*$)/u,"不要把这张票给")
+          .replace(/^(?:別|不要)把票給(?=[\p{Script=Han}]{1,6}[。！!.…]*$)/u,"不要把這張票給");
+    }
+    if(from==="ja")text=text.replace(/(電車|列車|バス|新幹線|船|飛行機)(は|が)あと(\d{1,3})(分|秒|時間)で出る(?=(?:よ|ぞ|ね)?[。！!.…]*$)/u,"$1$2$3$4後に出発する");
     if(from!=="ja"||!text.includes("晴れ"))return text;
     const forms={る:"なる",た:"なった",ます:"なります",ました:"なりました",そう:"なりそう",ない:"ならない"};
     return text.replace(/(^|[。！？…、,「\n])((?:今日|明日|明後日|昨日|一昨日|きょう|あす|あした|あさって|きのう|今週末|週末|来週|今夜|今朝|夕方|午後|午前中?|[月火水木金土日]曜(?:日)?)(?:の(?:朝|夜|午後|午前中?))?(?:には|から|まで|こそ|は|も)?[、,]?)晴れ(る|た|ます|ました|そう|ない)(?![\p{Script=Han}\p{Script=Katakana}])/gu,

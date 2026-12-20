@@ -127,6 +127,9 @@ const FerryEffects=(()=>{
     // Treat only the complete enclosed token as drawn, never a sentence.
     const marked=raw.match(/^(?:\*{1,2}\s*([^*]+?)\s*\*{1,2}|\[?\s*(?:SFX|SE)\s*:\s*([^\]]+?)\s*\]?)([!.]*)$/iu);
     if(marked){raw=(marked[1]||marked[2])+marked[3];drawn=true;}
+    // Both Spanish exclamation marks and all capitals distinguish the
+    // complete printed impact from the noun or an address to a person.
+    if(/^¡CRAC(?:[ -]CRAC){0,3}!{1,3}$/u.test(raw))drawn=true;
     // Grunts may alternate between clipped and drawn-out forms on one
     // baseline. Never consume a following word as part of the reaction.
     if(/^(?:으{0,6}윽|으{1,6}억)(?:[.!…,\s]+(?:으{0,6}윽|으{1,6}억)){0,3}[.!…]*$/u.test(raw))

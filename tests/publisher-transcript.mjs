@@ -60,6 +60,19 @@ try{
       check(["Go!"],"No!")[0].unplaced];
   }.toString()+')()');
   assert.deepEqual(safety,[1,"The last boat is leaving soon.",true,true,true,true]);
+  const breaks=await browser.evaluate('('+function verifySpanish(){
+    const row=(text,x)=>({text,lang:"es",box:[x,.2,.3,.2],confidence:.95});
+    const first=row("¿HAS TRAIDO…",.1),second=row("… tu cafe?",.55);
+    const phrase=[{text:"¿Has traído tu café?"}];
+    const reconcile=(rows,transcript=phrase)=>FerryLanguage.reconcileTranscript(rows,transcript,"es");
+    const result=reconcile([first,second]);
+    const control=reconcile([{...first,edited:true},second]);
+    const exclamation=[{text:"¡Brillante!"}];
+    return [result.map(r=>[r.text,r.box[0]]),first.text,control[0].text,
+      reconcile([row("iBrillante!",.1)],exclamation)[0].text,
+      !!reconcile([row("iBrillante!",.1),row("iBrillante!",.5)],exclamation)[0].unplaced];
+  }.toString()+')()');
+  assert.deepEqual(breaks,[[["¿HAS TRAÍDO…",.1],["… tu café?",.55]],"¿HAS TRAIDO…","¿HAS TRAIDO…","¡Brillante!",true]);
   assert.deepEqual(await extract(page.replace(site,"https://example.org/"),markup),[]);
   assert.deepEqual(await extract(page.replace("/es/","/en/"),markup),[]);
   assert.deepEqual(await extract(page,'<html lang="en">'+markup),[]);
