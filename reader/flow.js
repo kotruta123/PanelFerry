@@ -55,8 +55,17 @@ const FerryFlow=(()=>{
     };
     for(let index=0;index<original.length;index++){
       const source=original[index];
+      // Identical transcript-only reactions have no geometry. Preserve
+      // their distinct publisher IDs even when a provider reorders them.
+      if(Number.isInteger(source?.publisherLine)){
+        const matches=translated.flatMap((row,i)=>!used.has(i)&&row?.publisherLine===source.publisherLine&&
+          same(source.text,row.text)?[i]:[]);
+        if(matches.length===1)used.add(matches[0]);
+        out.push(source.edited||matches.length!==1?source:translated[matches[0]]);
+        continue;
+      }
       const ranked=translated.map((row,candidate)=>{
-        if(used.has(candidate)||!row)return {candidate,score:-Infinity};
+        if(used.has(candidate)||!row||Number.isInteger(row.publisherLine))return {candidate,score:-Infinity};
         const text=same(source?.text,row.text),overlap=Array.isArray(source?.box)&&Array.isArray(row.box)?
           FerryDialogue.coverage(source.box,row.box):0;
         const sizes=area(source?.box)&&area(row.box)?Math.min(area(source.box),area(row.box))/Math.max(area(source.box),area(row.box)):0;
@@ -345,10 +354,10 @@ const FerryFlow=(()=>{
     function reportWork(){
       if(!run)return;
       const {scanned,panels,ready,partial,failed,total}=getStatus();
-      const processed=ready+partial+failed,progress=[scanned,processed,total].join("/");
+      const processed=ready+partial+failed,scanning=!target,progress=[scanning,scanned,processed,total].join("/");
       if(progress===lastProgress)return;
       lastProgress=progress;
-      sendWork({running:true,scanned,panels,processed,total});
+      sendWork({running:true,scanning,scanned,panels,processed,total});
     }
     function pauseFromNotification(request){
       if(!run||request?.run!==run||complete)return;
@@ -364,7 +373,11 @@ const FerryFlow=(()=>{
       if(globalThis.document?.hidden&&!complete){flush();events.header?.();}
     }
     function startWork(){
-      if(!target||complete||run||!(globalThis.PanelHost?.translationWork||globalThis.webkit?.messageHandlers?.panel))return;
+      if(complete||!(globalThis.PanelHost?.translationWork||globalThis.webkit?.messageHandlers?.panel))return;
+      // On Android the user may switch apps before picking a target.
+      // Keep the same foreground service through the scan → translation handoff.
+      if(!target&&(!globalThis.PanelHost?.translationWork||!doc.items.some(it=>it.ocr==="pending")))return;
+      if(run){reportWork();return;}
       run=token+"-"+pass+"-"+Math.random().toString(36).slice(2);
       globalThis.panelPauseTranslation=pauseFromNotification;
       globalThis.document?.addEventListener?.("visibilitychange",saveHidden);
@@ -442,7 +455,14 @@ const FerryFlow=(()=>{
           showSounds(i);changed(i);pump(stamp);
         }});
       }catch(e){if(valid(stamp)){error=e.message;pause();}}
-      finally{if(pass===stamp){recognizing=false;scanCancel=null;scanPhase="";events.status?.();pump(stamp);}}
+      finally{if(pass===stamp){
+        recognizing=false;scanCancel=null;scanPhase="";events.status?.();
+        if(!target&&run){
+          try{await flush();}catch(e){if(valid(stamp)){error=e.message;pause();}}
+          if(pass===stamp&&!target)stopWork();
+        }
+        pump(stamp);
+      }}
     }
     function ordered(){return doc.items.map((_,i)=>(i+priority)%doc.items.length);}
     function clearSceneWait(){
@@ -645,7 +665,7 @@ const FerryFlow=(()=>{
           doc.engine=[...engines].join(" · ")||"Original language";doc.target=target;
           selected.forEach((i,j)=>{
             const dest=doc.items[i],out=result.items[j]||dest;dest.outputTarget=target;
-            if(dest.type==="text"){dest.translated=out.translated;dest.translationIssue=out.translationIssue||"";dest.translationProvider=out.translationProvider;}
+            if(dest.type==="text"){dest.translated=out.translated;dest.translationIssue=out.translationIssue||"";dest.translationProvider=out.translationProvider;dest.translationModel=out.translationModel;}
             else{
               dest.regions=mergeTranslations(dest.regions||[],out.regions);
               dest.translationIssue=dest.regions.find(r=>r.translationIssue)?.translationIssue||"";
@@ -705,7 +725,7 @@ const FerryFlow=(()=>{
           delete it.detailedRetry;
           for(const r of it.regions||[]){
             if(r.edited&&target===to)continue;
-            delete r.translated;delete r.edited;delete r.translationIssue;delete r.translationProvider;delete r.aiIssue;delete r.visionTarget;delete r.chapterTerm;
+            delete r.translated;delete r.edited;delete r.translationIssue;delete r.translationProvider;delete r.translationModel;delete r.aiIssue;delete r.visionTarget;delete r.chapterTerm;
           }
           if(it.ocr==="failed")resetPanel(i);else changed(i);
         }

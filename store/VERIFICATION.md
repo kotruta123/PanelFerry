@@ -1,5 +1,39 @@
 # Panel Ferry verification
 
+## 2.15.7 · Android 56 and web · December 20, 2026
+
+### Scanning and lettering
+
+| Check | Observations |
+| --- | --- |
+| Small print at 10, 12, 14, 16 and 18 px | Standard mode improved from 259/270 to 270/270 located words on the original nine generated sets. The new Spanish accent controls added 30 more cases. Both standard and detailed mode located 300/300 in the expanded set, with 287/300 verbatim and no extra readings. Eight differences were letter case and five were question mark width. |
+| Public chapters | Imported ten URLs from xkcd and Pepper & Carrot in English, Spanish, Japanese, Korean and Chinese. Scanned 14 Pepper & Carrot pages from episodes 1–3. The eight English and Spanish pages contained all 53 normalized reference phrases after combining OCR with publisher text. Six other pages had no comparable score. |
+| Placement | 27 regions came from transcripts without reliable coordinates. All 17 labels on Spanish episode 2 page 2 remained in the transcript. Painting guessed positions would risk covering the illustration. |
+| Cleanup | Chromium fixtures covered five scripts, colored and faint outlines, shadows, lettering slant, balloon tails, overlapping text and protected art. Complex backgrounds and hand lettering still need visual review. |
+| Speed | In 25 alternating timed samples of an 896 × 1472 raster, median Paddle tensor preparation fell from 8.39 to 4.29 ms with byte-identical float arrays. This measures one step. The final 14-page run took 0.31–4.21 seconds per page on this PC, with mixed changes across pages compared with 2.15.6. |
+
+To reproduce the generated set on a machine with the test fonts, set `PANELFERRY_OCR_MODELS=1` and run the following command twice, adding `--detailed` on the second run.
+
+```sh
+node tests/recognition-tiny.mjs en es es-extra ko-mixed ko ko-repeat zh zh-extra ja es-control --strict
+```
+
+The score compares words in the expected positions after normalizing case, character width and punctuation. It retains accents. These fixtures were used during development. They cannot establish accuracy on unfamiliar lettering.
+
+### Translation and app switching
+
+The opt-in `PANELFERRY_LIVE_HORDE=1` test sent only invented dialogue to public AI Horde workers. Each batch included a pause, a negative command, a question and a sound. All 20 answers retained those meanings on review. The five batches took 3.0–62.8 seconds. Gemma 4 12B, Gemma 4 E4B and Mistral Small 24B handled different batches, so the results cannot establish a model ranking. Signed-in sessions, cloud replies, provider selection, cache attribution and access controls used test doubles. Production sign-in and Cloud AI quality still need end-to-end verification.
+
+The Android API 35 emulator completed six generated panels in the background using real OCR and on-device English-to-Russian translation. A separate test switched away before target selection. The upgrade smoke test retained app data. Five-language model tests covered standard and detailed scans, offline translation into Russian and five reverse directions. The native-only Chinese trace confused 明天 with 明夫 on one example that the chapter pipeline recovered. Android [foreground service limits](https://developer.android.com/develop/background-work/services/fgs/timeout), forced stops and device-specific power controls still apply.
+
+Local checks covered 32 reader and import suites, 42 backend tests, Chromium, Firefox and WebKit layouts, Android release lint, debug APK assembly, unsigned AAB assembly, matching reader assets and 16 KB alignment. See the [Play checklist](PLAY-SUBMISSION-CHECKLIST.md) for signing and production checks.
+
+### Implementation references and cost
+
+The scanner uses targeted rereads for small regions. [Google's text recognition guide](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) explains how character dimensions affect recognition. [PaddleOCR's slicing guide](https://www.paddleocr.ai/latest/en/version2.x/ppocr/blog/slice.html) discusses overlapping regions. The [manga-image-translator settings](https://github.com/zyddnys/manga-image-translator/blob/main/manga_translator/config.py) separate detection, mask expansion, inpainting and rendering. Panel Ferry limits edge cleanup to connected pixels on smooth paper. [AI Horde's queue guide](https://haidra-org.github.io/AI-Horde/explanation/request_feasibility_and_queue_pressure/) explains why a listed model can still be slow.
+
+The Android app already includes [Google ML Kit](https://developers.google.com/ml-kit/guides) for free on-device processing. [ML Kit translation](https://developers.google.com/ml-kit/language/translation) may translate through English between two other languages. [Cloud Vision](https://cloud.google.com/vision/pricing) and [Cloud Translation](https://cloud.google.com/translate) have limited free usage and charge beyond those allowances. This release adds no paid Google service and sends no new categories of reader data to Google.
+
 ## 2.15.6 · Horde routing and Android background verification · December 19, 2026
 
 AI Horde standard routing now skips preferred model queues beyond the advertised capacity threshold when a compatible model has room. The Android CI workflow includes a device test for background translation. No OCR or lettering production code changed. Emulator/API 35 checks passed for generated Japanese, Korean, Chinese, English and Spanish text, including short signs and sounds in standard and detailed modes; offline Russian translations and lettering placement passed. The direct native OCR trace misread one Chinese character (`明天` → `明夫`) while the chapter-analysis path recovered the intended text. The Android UI smoke flow passed, and `tests/android-lifecycle.mjs` confirmed a synthetic scan and translation finished after switching to the Android home screen.

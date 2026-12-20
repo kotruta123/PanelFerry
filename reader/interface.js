@@ -601,7 +601,7 @@ const FerryUI=(()=>{
     "AI mode": "Режим ИИ",
     "Fast": "Быстрый",
     "AI team": "Команда ИИ",
-    "Uses the preferred available translator with chapter context.": "Основная доступная модель переводит с учётом контекста главы.",
+    "Start here for chapter dialogue. Open a translated line to see which model handled it.": "Начните с этого режима для диалогов. Нажмите на переведённую реплику, чтобы узнать, какая модель её перевела.",
     "Sends one request to the first available compatible model. Queue times vary.": "Запрос получает первая доступная совместимая модель. Время ожидания зависит от очереди.",
     "A second online model checks the draft against the original when available. This takes longer.": "Вторая онлайн-модель сверяет перевод с оригиналом, когда она доступна. Это занимает больше времени.",
     "Checking the draft with a second model": "Сверяем перевод с помощью второй модели",

@@ -629,6 +629,9 @@ console.log("Image review recovers only well-localized known sounds or unambiguo
 // never a cross-chapter phrase or an embedded name list.
 const panel=(text,lang,other={})=>({type:"image",ocr:"ready",regions:[{lang,text,confidence:.97,...other}]});
 const introductions=[
+  ["es","¡Hola! Me llamo Iris.","IRIS","Ирис"],
+  ["ko","안녕하세요! 저는세라라고합니다.","세라","Сэра"],
+  ["ja","こんにちは！ミソラと申します。","ミソラ","Мисора"],
   ["ja","私の名前はミソラです。","ミソラ","Мисора"],
   ["ko","제 이름은 세라입니다.","세라","Сэра"],
   ["zh","我叫晓云。","晓云","Сяоюнь"],
@@ -664,9 +667,9 @@ for(const [lang,intro,name,rendered] of introductions){
   await controlDone;
   freshRequests+=calls.length;
 }
-assert.equal(sceneRequests,5);
-assert.equal(freshRequests,10);
-assert.equal(retainedCalls,10);
+assert.equal(sceneRequests,introductions.length);
+assert.equal(freshRequests,introductions.length*2);
+assert.equal(retainedCalls,introductions.length*2);
 const modelRow={translationProvider:"Context AI",translated:"Меня зовут Лус."};
 const introduction=(other={})=>({...panel("Me llamo Luz.","es",{...modelRow,...other}),outputTarget:"ru"});
 const callPanel=panel("¡LUZ!","es"),calling=callPanel.regions[0];
@@ -718,7 +721,7 @@ assert.equal(sameBatch,1);
 assert.equal(sameScene.items[1].regions[0].translated,"Соль!");
 assert.equal(sameScene.items[1].regions[0].chapterTerm,true);
 assert.ok(![...memory.values()].includes("Соль!"),"A chapter-specific name is not a global cache entry.");
-console.log("Five 10-panel scenes needed five instead of ten requests: 10 name calls reused verified introductions. Weak, edited and contradictory evidence was excluded.");
+console.log(introductions.length+" scenes used "+sceneRequests+" requests vs "+freshRequests+" fresh. "+retainedCalls+" name calls reused verified introductions.");
 
 // Bad compact drafts from the Android fixture. Run through the actual device
 // routing to check that the model still receives the unshortened addressee.

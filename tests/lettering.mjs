@@ -266,6 +266,14 @@ assert.ok(result);
 assert.deepEqual([...result.rgba.slice((24*W+37)*4,(24*W+37)*4+4)],[255,248,237,255]);
 assert.equal(result.rgba[(63*W+128)*4+3],0,"Artwork outside the dialogue was preserved.");
 assert.deepEqual(pixels,kept);
+// A weak JPEG fringe attached to the dark text should disappear, but
+// an equally faint detail across a clean paper gap must remain.
+const fringe=pixels.slice();
+for(let y=25;y<34;y++)for(let x=41;x<=45;x++)fringe.set([243,234,223,255],(y*W+x)*4);
+fringe.set([243,234,223,255],(26*W+32)*4);
+const softened=art.repair(fringe,W,H,[[30,19,84,40]]);
+assert.equal(softened.rgba[(26*W+44)*4+3],255);
+assert.equal(softened.rgba[(26*W+32)*4+3],0);
 for(let y=60;y<72;y++)for(let x=65;x<105;x++)if(x%9<3)paint(x,y,[16,9,10]);
 assert.equal(art.repair(pixels,W,H,[[30,19,84,40]]),null,"Unrecognized lettering in the repair area must be preserved.");
 pixels.set(kept);

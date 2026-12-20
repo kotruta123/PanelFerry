@@ -16,6 +16,7 @@ const test=async(lang,sizes,detailed=false)=>{
     // Independent holdouts, selectable as additional command line arguments.
     "zh-extra":["SimSun",["走开","现在","不要紧","明天","回来","好吧"]],
     "es-extra":["Rubik",["Tú","Él","¡Eh!","Ojalá","¡BUM!","¡PLOF!"]],
+    "es-control":["Rubik",["El","Él","Tu","Tú","Si","Sí"]],
     // Similar-looking syllables must not force the same reading just
     // because they share an initial consonant.
     "ko-repeat":["Malgun Gothic",["쾅쾅","콩콩","광광","톡톡","착착","탁탁"]],
@@ -61,16 +62,21 @@ try{
   browser=await openChromium(fixture.url);
   await browser.until('!!window.FerryLanguage && document.readyState==="complete"');
   await browser.evaluate("FerryImports.validKey=()=>true;FerryData.read=async()=>[];FerryData.write=async()=>{};void 0");
-  const args=process.argv.slice(2),detailed=args.includes("--detailed"),chosen=args.filter(arg=>arg!=="--detailed");
+  const args=process.argv.slice(2),detailed=args.includes("--detailed"),strict=args.includes("--strict");
+  const chosen=args.filter(arg=>!["--detailed","--strict"].includes(arg));
   for(const lang of chosen.length?chosen:["en","es","ja","zh","ko"]){
     const sizes=[10,12,14,16,18];
     await browser.evaluate("window.out=null;void ("+test+")("+JSON.stringify(lang)+","+JSON.stringify(sizes)+","+detailed+").then(r=>window.out=r).catch(e=>window.out={error:String(e)})");
     const result=await browser.until("window.out",120000);
     assert.ifError(result.error);
-    if(result.skip){console.log(lang+" skipped: "+result.skip);continue;}
+    if(result.skip){if(strict)assert.fail(result.skip);console.log(lang+" skipped: "+result.skip);continue;}
     assert.ok(result.results.every(it=>it.status==="ready"));
     console.log(lang,result.ms+"ms",result.placed+"/"+result.total+" located words",result.exact+" verbatim",result.wrong+" unmatched readings");
     for(const {size,output,regions} of result.results)console.log(size,output.join("|"),lang.startsWith("ko")?JSON.stringify(regions):"");
+    if(strict){
+      assert.equal(result.placed,result.total,lang+" dropped or misread a tiny word");
+      assert.equal(result.wrong,0,lang+" has unmatched readings");
+    }
   }
 }finally{
   await browser?.close();

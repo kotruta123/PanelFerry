@@ -147,7 +147,7 @@ const FerryPanels = (() => {
         }
       }
       if (line.letters >= (allowBrief?2:3) && line.r - line.l >= Math.max(allowBrief?10:18, line.unit * (allowBrief?1.15:1.65))) lines.push(line);
-      else if(isolated&&!line.soft&&line.unit>=8&&line.r-line.l>=line.unit*.55)singles.push(line);
+      else if(isolated&&!line.soft&&line.unit>=(isolated===true&&!inverted?6:8)&&line.r-line.l>=line.unit*.55)singles.push(line);
     }
     if (short||whitePaper||comic) {
       // Hangul syllables and trailing punctuation may occupy different component rows.
@@ -219,12 +219,27 @@ const FerryPanels = (() => {
       const w=r-l,h=b-t,pad=Math.max(4,Math.round(h*.38));
       // On very small CJK type two ideographs may touch at a single pixel.
       // Keep that compact pair when it is on completely clear paper.
-      const maxAspect=isolated==="cjk"&&h<=16?2.45:1.65;
+      const tinyLatin=isolated===true&&!inverted&&h>=6&&h<=10;
+      const maxAspect=isolated==="cjk"&&h<=16?2.45:tinyLatin?1.95:1.65;
       if(l<pad||t<pad||r+pad>width||b+pad>height||w<7||w>h*maxAspect||h>96)continue;
       const inside=paperCount(paper,l,t,r,b);
-      if(inside<w*h*.21||inside>w*h*.82)continue;
+      if(inside>w*h*.82)continue;
+      if(inside<w*h*.21){
+        // Two bold stems can nearly touch at thumbnail resolution.
+        // Require both edges, a light valley, and the clean outer ring.
+        if(!tinyLatin||h>9||inside<w*h*.12||w<h||w>h*1.6)continue;
+        let left=false,right=false,valley=false;
+        for(let x=l;x<r;x++){
+          let dark=0;
+          for(let y=t;y<b;y++)if(pixels[(y*width+x)*4+1]<115)dark++;
+          if(dark===h&&x<l+w*.33)left=true;
+          if(dark===h&&x>=r-w*.33)right=true;
+          if(left&&!right&&dark<=h*.5)valley=true;
+        }
+        if(!left||!right||!valley)continue;
+      }
       const around=borderCount(paper,l-pad,t-pad,r+pad,b+pad,l,t,r,b);
-      if(around<((w+pad*2)*(h+pad*2)-w*h)*.97)continue;
+      if(around<((w+pad*2)*(h+pad*2)-w*h)*(tinyLatin?.96:.97))continue;
       if(found.some(s=>s.lines.some(([x,y,a,d])=>l<x+a&&r>x&&t<y+d&&b>y)))continue;
       found.push({rect:[l-pad,t-pad,w+2*pad,h+2*pad],lines:[[l,t,w,h]],rows:1,
         letters:1,inverted,soft:false,clearMargin:true,isolated:true});

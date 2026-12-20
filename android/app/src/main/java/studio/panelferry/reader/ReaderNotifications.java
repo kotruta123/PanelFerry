@@ -124,12 +124,19 @@ final class ReaderNotifications {
         if (panels > 0) {
             line += activity.ui(" · Images checked ", " · Проверено кадров ") + work.optInt("scanned") + "/" + panels;
         }
+        boolean scanning = work.optBoolean("scanning");
+        if (scanning) {
+            total = panels;
+            processed = work.optInt("scanned");
+            line = activity.ui("Images checked ", "Проверено кадров ") + processed + "/" + total;
+        }
         String run = work.optString("run");
         Intent pause = new Intent(activity, TranslationService.class)
             .setAction(TranslationService.PAUSE).putExtra("run", run);
         PendingIntent action = PendingIntent.getService(activity, run.hashCode(), pause, PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = builder(PROGRESS, false)
-            .setContentTitle(activity.ui("Translating your chapter", "Переводим главу"))
+            .setContentTitle(scanning ? activity.ui("Scanning your chapter", "Сканируем главу")
+                : activity.ui("Translating your chapter", "Переводим главу"))
             .setContentText(line)
             .setProgress(total, processed, total == 0)
             .setCategory(Notification.CATEGORY_PROGRESS)

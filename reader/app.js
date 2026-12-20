@@ -592,7 +592,7 @@
     const sharing='<p class="small muted">Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.</p>';
     if(selectedEngine()!=="horde")return tabs+(screen==="choose"&&!canUseCloud()?sharing:"");
     const help={
-      standard:"Uses the preferred available translator with chapter context.",
+      standard:"Start here for chapter dialogue. Open a translated line to see which model handled it.",
       fast:"Sends one request to the first available compatible model. Queue times vary.",
       team:"A second online model checks the draft against the original when available. This takes longer.",
       all:"AI and Cloud AI draft in parallel. Another available model checks disagreements. Cloud AI needs a verified email and available quota."
@@ -1421,11 +1421,13 @@
   function resumeInterrupted(){
     // Let authentication restore the saved engine before resuming an interrupted
     // native run. A manual pause clears the native token and keeps the draft.
-    if(!recordsReady||epoch||draftVersion||modal.firstChild||draft?.stage!=="live"||!draft.target||!draft.token)return;
+    if(!recordsReady||epoch||draftVersion||modal.firstChild||draft?.stage!=="live"||!draft.token)return;
     const token=window.PanelHost?.interruptedTranslation?.()||window.interruptedTranslation;
+    if(token!==draft.token)return;
+    if(!draft.target){resumeDraft();return;}
     const {chapterKey,...options}=draft.options||{};
     if(!FerryAccess.offline(options)&&!FerryAccount.profile())return;
-    if(token!==draft.token||JSON.stringify(compactOptions(options))!==JSON.stringify(compactOptions(translationOptions(options.translationNotes))))return;
+    if(JSON.stringify(compactOptions(options))!==JSON.stringify(compactOptions(translationOptions(options.translationNotes))))return;
     if(allowEngine(draft.options.engine,true))resumeDraft();
   }
   async function resumeDraft(){
@@ -1524,6 +1526,7 @@
     FerryLayout.status(ctx.flow.doc,s);
     if(screen==="choose"&&page===ctx.flow.doc){
       const el=$("#scanningCount");if(el)el.textContent=s.scanned+" of "+s.panels+" panels checked"+(page.artLanguages.length?" · "+page.artLanguages.map(lang).join(", "):"");
+      if(el)el.toggleAttribute("data-scanning",s.running&&s.scanned<s.panels);
       const lines=page.items.reduce((sum,item)=>sum+(item.regions?.length||0),0);
       const count=$("#dialogueCount");if(count)count.textContent=dialogueCount(lines);
       const review=$("#liveReview");if(review)review.hidden=!lines;
@@ -2343,7 +2346,8 @@
       const r=FerryLettering.panelRegions(current.doc.items,i)[j];
       if (r)dialog("Dialogue", '<div class="stack" style="margin-top:16px"><div><div class="eyebrow">' + esc(lang(r.lang)) + '</div><p lang="' +
       esc(r.lang) + '">' + esc(r.text) + '</p></div><div><div class="eyebrow">' + esc(lang(current.doc.target)) + '</div><p lang="' + esc(current.doc.target) +
-      '">' + esc(r.translated || r.text) + '</p></div>' + (r.translationProvider ? '<p class="small muted">'+esc(FerryUI.engine(r.translationProvider))+'</p>' : '') +
+      '">' + esc(r.translated || r.text) + '</p></div>' + (r.translationProvider ? '<p class="small muted provider-source">'+esc(FerryUI.engine(r.translationProvider))+
+        (r.translationProvider.includes("AI Horde")&&r.translationModel?' · '+esc(r.translationModel):'')+'</p>' : '') +
       (r.aiIssue||r.translationIssue ? '<p class="small muted">'+esc(FerryUI.engine(r.aiIssue||r.translationIssue))+'</p>' : '') +
       (r.confidence < .55 ? '<p class="small muted">Low OCR confidence. Compare with the original lettering.</p>' : '') +
       '<button class="btn" data-do="editLine" data-item="'+(r.continued===undefined?i:i-1)+'" data-line="'+(r.continued??j)+'">Edit dialogue</button></div>');
@@ -2459,7 +2463,7 @@
     if(document.hidden)flushProgress();
     else{
       const status=live?.flow?.status?.();
-      if(screen==="read"&&status&&!status.complete&&!status.running&&live?.rec?.inFlight)live.flow.resume?.();
+      if(status&&!status.complete&&!status.running)live.flow.resume?.();
       FerryLibrary.foreground();
       FerryAccount.foreground();
       if(screen==="settings")checkNotifications();

@@ -159,17 +159,28 @@ const detector={inputNames:["pixels"],outputNames:["map"],async run({pixels}){
   return {map:{dims:[1,1,h,w],data:Float32Array.from(pixels.data.subarray(0,w*h),v=>Number(v<0))}};
 }};
 const width=896,height=544;
-for(const dots of [[[432,34],[451,406]],[[1,12],[888,520]],[[689,92],[724,101],[727,439]]]){
+for(const dots of [[[432,34],[451,406]],[[1,12],[888,520]],[[689,92],[724,101],[727,439]],
+    Array.from({length:17},(_,i)=>[448,i*32+4])]){
   const data=new Uint8ClampedArray(width*height*4).fill(255);
   const ink=dots.map(([x,y])=>y*width+x);
   for(const p of ink)data.fill(0,p*4,p*4+3);
+  const original=data.slice();
   const map=await worker.detectText(detector,data,width,height,false);
+  assert.ok(data.every((value,i)=>value===original[i]),"Margin trimming must preserve source pixels for contrast retries.");
   assert.deepEqual([...map.dims],[1,1,height,width]);
   for(const p of ink)assert.equal(map.data[p],1);
   assert.equal(map.data.reduce((sum,v)=>sum+v,0),dots.length,"Removed paper never duplicates ink.");
 }
 assert.ok(dims[0][0]<width*.4&&dims[0][1]<height*.5);
 assert.equal(dims[1][0],width,"Two isolated edge marks protect the entire span.");
+for(const detect of [false,true]){
+  const pixels=Uint8Array.from({length:1024},(_,i)=>Math.floor(i/4)+i%4);
+  const normalized=worker.tensor(pixels,256,1,detect).data;
+  for(let c=0;c<3;c++)for(let i=0;i<256;i++){
+    const mean=detect?[.485,.456,.406][c]:.5,std=detect?[.229,.224,.225][c]:.5;
+    assert.equal(normalized[256*c+i],Math.fround((pixels[4*i+2-c]/255-mean)*(1/std)));
+  }
+}
 
 // Low-contrast screenshots get a single histogram-stretched detector retry;
 // normal scans never allocate this second buffer.

@@ -1,5 +1,6 @@
 // Confirm that Android foreground work keeps a chapter moving while the
-// reader Activity is backgrounded. The chapter and provider are synthetic.
+// reader Activity is backgrounded. The optional --real pass uses the actual
+// on-device scanner and translator with fresh, generated panels.
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {join} from "node:path";
@@ -39,8 +40,14 @@ async function evaluate(expression,timeout=20000){
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 try{
-  const tabs=await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const reader=tabs.find(tab=>tab.url==="https://appassets.androidplatform.net/index.html");
+  let reader;
+  for(let deadline=Date.now()+30000;Date.now()<deadline&&!reader;){
+    try{
+      const tabs=await (await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(2000)})).json();
+      reader=tabs.find(tab=>tab.url==="https://appassets.androidplatform.net/index.html");
+    }catch{}
+    if(!reader)await sleep(250);
+  }
   assert.ok(reader,"Debug reader WebView not ready.");
   const socketUrl=reader.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+/,`ws://127.0.0.1:${port}`);
   socket=new WebSocket(socketUrl);
@@ -79,8 +86,8 @@ try{
     FerryData.read=async()=>[];FerryData.write=async()=>{};
     try{
       globalThis.__androidBackgroundFlow=await FerryFlow.create({}, {}, {},
-        {token,recognition:990,titleDone:true,target:"ru",options:{engine:"device"}});
-      __androidBackgroundFlow.select("ru","",{engine:"device"});
+        {token,recognition:990,titleDone:true});
+      __androidBackgroundFlow.start();
       return token;
     }catch(error){
       const old=globalThis.__androidBackgroundOriginals;
@@ -102,6 +109,8 @@ try{
   const runningDeadline=Date.now()+15000;
   while(status&&!status.running&&Date.now()<runningDeadline){await sleep(400);status=await evaluate("globalThis.__androidBackgroundFlow?.status()",20000);}
   assert.equal(status.running,true,"The chapter stopped as soon as Android backgrounded the reader.");
+  assert.equal(status.target,"","The foreground service must start during scanning before target selection.");
+  await evaluate('globalThis.__androidBackgroundFlow.select("ru","",{engine:"device"})');
   const ocrDeadline=Date.now()+30000;
   while(Date.now()<ocrDeadline&&await evaluate("typeof globalThis.__androidBackgroundOcr")!=="function")await sleep(400);
   assert.equal(await evaluate("typeof globalThis.__androidBackgroundOcr"),"function","OCR was not waiting for the simulated provider result.");
@@ -133,6 +142,52 @@ try{
   })()`);
   adb("shell","am","start","-W","-n","studio.panelferry.reader/.ReaderActivity");
   console.log("Android foreground-service smoke passed: the synthetic OCR and translation finished after switching to the home screen.");
+  if(process.argv.includes("--real")){
+    // Requires the English and Russian on-device packs on the test emulator.
+    // Let the reader run uninterrupted in the background. No provider mocks
+    // or injected completions after this point.
+    const start=await evaluate(`(async()=>{
+      const items=[],blobs={};
+      for(let i=0;i<6;i++){
+        const c=document.createElement("canvas");c.width=840;c.height=340;
+        const ctx=c.getContext("2d");ctx.fillStyle="#d7e4ee";ctx.fillRect(0,0,840,340);
+        ctx.fillStyle="white";ctx.beginPath();ctx.ellipse(420,165,391,130,0,0,Math.PI*2);ctx.fill();
+        ctx.strokeStyle="#191919";ctx.lineWidth=3;ctx.stroke();
+        ctx.font="bold 45px sans-serif";ctx.textAlign="center";ctx.fillStyle="#181818";
+        ctx.fillText("We can go tomorrow.",420,156+i*3);
+        // Keep a previous run's image digest out of this measurement.
+        ctx.fillStyle="#"+Math.floor(Math.random()*16777216).toString(16).padStart(6,"0");
+        ctx.fillRect(0,0,1,1);
+        const src="https://fixture.invalid/real-"+i+".png";
+        blobs[FerryLanguage.media(src,"https://fixture.invalid/chapter/real")]=await new Promise(resolve=>c.toBlob(resolve));
+        items.push({type:"image",src});
+      }
+      const snapshot={url:"https://fixture.invalid/chapter/real",title:"Test "+Date.now(),comic:true,lang:"en",items};
+      const flow=globalThis.__androidBackgroundFlow=await FerryFlow.create(snapshot,{artLanguage:"en"},{},null,blobs);
+      flow.select("ru","",{engine:"device",fresh:true});
+      return flow.status();
+    })()`);
+    assert.equal(start.panels,6);
+    adb("shell","input","keyevent","3");
+    const backgrounded=()=>!adb("shell","dumpsys","activity","activities").split("\n")
+      .some(line=>/ResumedActivity.*studio\.panelferry\.reader/.test(line));
+    await sleep(700);
+    const initial=await evaluate("({hidden:document.hidden,...__androidBackgroundFlow.status()})");
+    assert.ok(backgrounded()&&!initial.complete,JSON.stringify(initial));
+    const deadline=Date.now()+150000;
+    let final;
+    do{
+      await sleep(1000);
+      final=await evaluate("({hidden:document.hidden,...__androidBackgroundFlow.status()})");
+    }while(!final.complete&&!final.error&&Date.now()<deadline);
+    assert.ok(backgrounded()&&final.complete&&final.ready===6,JSON.stringify(final));
+    assert.ok(final.scanned>initial.scanned&&final.ready>initial.ready);
+    const texts=await evaluate("__androidBackgroundFlow.doc.items.map(i=>i.regions.map(r=>r.translated).join(' '))");
+    assert.ok(texts.every(t=>/завтра/iu.test(t)),JSON.stringify(texts));
+    await evaluate("__androidBackgroundFlow.forget()");
+    adb("shell","am","start","-W","-n","studio.panelferry.reader/.ReaderActivity");
+    console.log("Actual background OCR and translation passed",initial.scanned,"→",final.scanned,"scanned,",initial.ready,"→",final.ready,"translated");
+  }
 }finally{
   if(socket?.readyState===WebSocket.OPEN){
     try{await evaluate(`(()=>{

@@ -79,9 +79,13 @@ async function detectText(detector,pixels,width,height,fullPage){
     const l=Math.max(0,Math.floor(lo/stride)-3)*stride,r=Math.min(width,(Math.ceil(hi/stride)+3)*stride);
     if(r>l&&r-l<width*.8){
       left=l;right=r;
+      // contrastRetry still needs the full scaled raster if detection
+      // misses. Only compact in place when we own a private gutter copy.
+      const cropped=needsPack?pixels:new Uint8ClampedArray((right-left)*rows*4);
       for(let y=0;y<rows;y++){
-        pixels.copyWithin(4*y*(right-left),4*(y*width+left),4*(y*width+right));
+        cropped.set(pixels.subarray(4*(y*width+left),4*(y*width+right)),4*y*(right-left));
       }
+      pixels=cropped;
     }
   }
   const span=right-left;
@@ -103,12 +107,19 @@ async function detectText(detector,pixels,width,height,fullPage){
   }
   return {trimmed:true,data:restored,dims:[1,1,height,width]};
 }
+// Each channel has only 256 possible byte values. Reuse the exact float32
+// normalization for every tile, including the small line rereads.
+const normalizedBytes=[false,true].map(detect=>{
+  const mean=detect?[.485,.456,.406]:[.5,.5,.5],std=detect?[.229,.224,.225]:[.5,.5,.5];
+  return mean.map((bias,c)=>Float32Array.from({length:256},(_,v)=>(v/255-bias)*(1/std[c])));
+});
 function tensor(pixels,width,height,detect){
   const count=width*height,values=new Float32Array(count*3);
-  const mean=detect?[.485,.456,.406]:[.5,.5,.5],std=detect?[.229,.224,.225]:[.5,.5,.5];
-  for(let c=0;c<3;c++){
-    const offset=c*count,bias=mean[c],factor=1/std[c];
-    for(let i=0;i<count;i++)values[offset+i]=(pixels[i*4+2-c]/255-bias)*factor;
+  const [blue,green,red]=normalizedBytes[detect?1:0];
+  for(let i=0,p=0;i<count;i++,p+=4){
+    values[i]=blue[pixels[p+2]];
+    values[count+i]=green[pixels[p+1]];
+    values[2*count+i]=red[pixels[p]];
   }
   return new ort.Tensor("float32",values,[1,3,height,width]);
 }
@@ -541,12 +552,23 @@ function repeatedImpact(data,width,box,reading){
   // block. The independent silhouette reader still bounds the actual ink.
   if(h<10||h>64||w<h*1.25||w>h*2.6||!/^[가-힣]{2}$/u.test(reading.text))return;
   const [a,b]=reading.text;
-  if(a===b&&FerryEffects.isSound(a))return;
-  if(a!==b&&Math.floor((a.charCodeAt(0)-0xac00)/588)!==Math.floor((b.charCodeAt(0)-0xac00)/588))return;
+  const sameInitial=Math.floor((a.charCodeAt(0)-0xac00)/588)===Math.floor((b.charCodeAt(0)-0xac00)/588);
+  if(!sameInitial&&!FerryEffects.isSound(a)&&!FerryEffects.isSound(b))return;
   const split=Math.round(x+w/2);
   const left=[x,y,split-x,h],right=[split,y,x+w-split,h];
   let first=FerryTilt.compactPrint(data,width,left,"ko",a,true);
   let second=FerryTilt.compactPrint(data,width,right,"ko",b,true);
+  // A language prior can turn two different impacts into a familiar
+  // repeat, or replace the first onset. Only change a near-exact glyph.
+  // A bit of hinting noise is fine on the unchanged, unambiguous peer.
+  const strong=(hit,original)=>hit.lead>.015&&(hit.confidence>.995||
+    hit.text===original&&hit.confidence>=.98&&hit.lead>.15);
+  if(first&&second&&first.text!==second.text&&(first.text===a||second.text===b)&&
+    (FerryEffects.isSound(first.text)||FerryEffects.isSound(second.text))&&
+    strong(first,a)&&strong(second,b)){
+    return {text:first.text+second.text,confidence:Math.min(first.confidence,second.confidence)};
+  }
+  if(!sameInitial||a===b&&FerryEffects.isSound(a))return;
   // When OCR disagrees but one shape is nearly exact, let that syllable
   // break a visual tie on its neighbor. Never overwrite a distinct shape,
   // and require both silhouettes to independently score at least 99%.
@@ -556,15 +578,6 @@ function repeatedImpact(data,width,box,reading){
     const match=FerryTilt.compactPrint(data,width,first?right:left,"ko",peer.text);
     if(!match||match.text!==peer.text||match.confidence<.99)return;
     if(first)second=match;else first=match;
-  }
-  // The sequence recognizer also makes the reverse mistake: it can
-  // duplicate a syllable across two different printed impacts. Require
-  // an almost exact visual match for *both* individual glyphs and one
-  // unchanged OCR vote before allowing the distinct beat through.
-  if(a===b&&first&&second&&first.text!==second.text&&(first.text===a||second.text===b)&&
-    (FerryEffects.isSound(first.text)||FerryEffects.isSound(second.text))&&
-    first.confidence>.995&&second.confidence>.995&&first.lead>.02&&second.lead>.02){
-    return {text:first.text+second.text,confidence:Math.min(first.confidence,second.confidence)};
   }
   if(!first||second?.text!==first.text||!FerryEffects.isSound(first.text))return;
   const score=Math.min(first.confidence,second.confidence);
@@ -663,7 +676,9 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
     canvas.height=48;
     async function readLine(x,y,w,h,stretch=1,angle=0,source=image){
       const resized=Math.min(960,Math.max(16,Math.round(w*48*stretch/h)));
-      canvas.width=Math.ceil(resized/8)*8;
+      const aligned=Math.ceil(resized/8)*8;
+      if(canvas.width!==aligned)canvas.width=aligned;
+      else ctx.resetTransform();
       ctx.fillStyle=source===image?"#808080":"#fff";ctx.fillRect(0,0,canvas.width,48);
       if(angle||source!==image){
         ctx.translate(resized/2,24);ctx.scale(resized/w,48/h);ctx.rotate(-angle);

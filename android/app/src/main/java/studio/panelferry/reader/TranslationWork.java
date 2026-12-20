@@ -48,8 +48,9 @@ final class TranslationWork {
         }
         if (id.equals(run)) {
             if (work == null) return; // A late update after the notification's Pause action.
+            boolean changedPhase = work.optBoolean("scanning") != status.optBoolean("scanning");
             work = status;
-            if (started && SystemClock.elapsedRealtime() - lastProgress >= 1000) showProgress();
+            if (started && (changedPhase || SystemClock.elapsedRealtime() - lastProgress >= 1000)) showProgress();
             return;
         }
         run = id;

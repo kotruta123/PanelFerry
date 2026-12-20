@@ -504,8 +504,8 @@ const FerryDialogue=(()=>{
   // word alignment, a nickname, gender or inflection from free-form prose.
   const namePatterns={
     en:/^(?:my name is|(?:please )?call me) (.+)$/iu,es:/^(?:me llamo|mi nombre es|llámame) (.+)$/iu,
-    fr:/^(?:je m['’]appelle|mon nom est) (.+)$/iu,de:/^(?:ich hei(?:ße|sse)|mein name ist) (.+)$/iu,
-    it:/^(?:mi chiamo|il mio nome è) (.+)$/iu,pt:/^(?:me chamo|meu nome é) (.+)$/iu,
+    fr:/^(?:je m['’]appelle|mon nom est|appelle(?:z)?-moi) (.+)$/iu,de:/^(?:ich hei(?:ße|sse)|mein name ist|nenn(?:t|en sie)? mich) (.+)$/iu,
+    it:/^(?:mi chiamo|il mio nome è|chiamami) (.+)$/iu,pt:/^(?:me chamo|meu nome é|pode me chamar de) (.+)$/iu,
     ro:/^(?:mă numesc|mă cheamă|numele meu este) (.+)$/iu,pl:/^nazywam się (.+)$/iu,
     ru:/^(?:меня зовут|моё имя|мое имя) (?:— )?(.+)$/iu,uk:/^(?:мене звати|моє ім’я) (?:— )?(.+)$/iu,
     ja:/^(?:(?:私|僕|俺)の)?名前は(.+?)(?:です|だ|といいます|と言います)?$/u,
@@ -537,9 +537,11 @@ const FerryDialogue=(()=>{
   }
   function introduced(text,lang){
     if(!text||text.length>90||!Object.hasOwn(namePatterns,lang))return;
-    const body=normalize(text).replace(/^[¡「«“"]+|[.!…。！।»」”"]+$/gu,"");
+    const body=normalize(text).replace(/^[¡「«“"]+|[.!…。！।»」”"]+$/gu,"")
+      .replace(/^(?:hello|hi|hey|hola|bonjour|ciao|olá|привет|здравствуйте)[,!]\s+/iu,"")
+      .replace(/^(?:こんにちは|你好|您好|안녕하세요)[！!。，,、.]\s*/u,"");
     const alias=lang==="ja"?/^(?:私は)?(.+?)(?:と申します|と呼んで(?:ください)?)$/u:
-      lang==="ko"?/^(?:저는 |나는 )?([가-힣]{2,6}?)(?:이)?라고 (?:합니다|해요|불러(?:줘| 주세요))$/u:
+      lang==="ko"?/^(?:저는\s*|나는\s*)?([가-힣]{2,6}?)(?:이)?라고\s*(?:합니다|해요|불러(?:줘|\s*주세요))$/u:
       lang==="zh"?/^(?:请|請)叫我(.+)$/u:lang==="ru"?/^(?:зовите|зови) меня (.+)$/iu:null;
     const name=(body.match(namePatterns[lang])?.[1]||alias?.exec(body)?.[1])?.trim();
     if(nameToken(name,lang))return name;

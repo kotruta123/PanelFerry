@@ -73,6 +73,20 @@ releaseBackground();
 await backgroundFinished;
 assert.equal(backgroundResume.status().complete,true);
 env.FerryLanguage.analyze=previousAnalyze;
+await new Promise(resolve=>setImmediate(resolve));
+const scanOnly=await FerryFlow.create({}, {}, {});
+scanOnly.start();
+assert.equal(work.at(-1).scanning,true);
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(work.at(-1).running,false,"Stop the scan-only service when no target has been chosen.");
+const early=await FerryFlow.create({}, {}, {});
+early.start();
+const scanRun=work.at(-1).run;
+early.select("ru","",{});
+assert.equal(work.at(-1).run,scanRun,"Keep a single service while switching from OCR to translation.");
+assert.equal(work.at(-1).scanning,false);
+early.dispose();
+assert.equal(work.at(-1).running,false);
 delete env.PanelHost;
 delete env.document;
 console.log("The first panel was translated while the second was held. Resume reused the first panel’s cached translation.");
@@ -105,6 +119,9 @@ const swappedOutput=[
   {...swappedOriginal[0],translated:"New first"}
 ];
 const swappedResult=FerryFlow.mergeTranslations(swappedOriginal,swappedOutput);
+const echoes=[3,5].map(publisherLine=>({text:"Toc!",unplaced:true,publisherLine}));
+const assigned=FerryFlow.mergeTranslations(echoes,[{...echoes[1],translated:"Tap!"},{...echoes[0],translated:"Knock!"}]);
+assert.deepEqual(Array.from(assigned,r=>r.translated),["Knock!","Tap!"]);
 assert.deepEqual(Array.from(swappedResult,row=>row.translated),["New first","New second"],
   "A reordered provider response must stay attached to the matching OCR bubble.");
 const repeatedOriginal=[

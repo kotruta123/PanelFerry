@@ -3,7 +3,7 @@ const FerryHorde=(()=>{
   const base="https://oai.aihorde.net/v1/";
   const flash="Qwen/Qwen3.8-Flash-Next";
   const preferred=["Qwen/Qwen4-35B-A3B",flash,"koboldcpp/Qwen4-35B-A3B",
-    "koboldcpp/gemma-4-12B-it","koboldcpp/gemma-4-E4B-it"];
+    "koboldcpp/gemma-4-12B-it","koboldcpp/Mistral-Small-24B-Instruct-2501-IQ4_XS","koboldcpp/gemma-4-E4B-it"];
   let chosen,alternate,expires=0,waitUntil=0,busyResponses=0;
   let candidates=[],basicUntil=0;
   const slowUntil=new Map();
@@ -17,7 +17,15 @@ const FerryHorde=(()=>{
     if(payload&&[400,404,502,503].includes(response.status)&&response.json){
       const failure=await response.json().catch(()=>null);
       const code=failure?.error?.code;
-      if(code==="no_eligible_worker")expires=0;
+      if(code==="no_eligible_worker"&&payload.model){
+        slowUntil.set(payload.model,Date.now()+90000);
+        expires=0;
+        if(candidates.some(card=>responsive(card))){
+          const error=Error("AI Horde could not accept this batch. Retry remaining shortly.");
+          error.refresh=true;
+          throw error;
+        }
+      }
       // The model card aggregates different workers. A listed feature
       // can disappear while a chapter is in flight. These refusals happen
       // before generation, so refresh once with a plain JSON instruction.
@@ -51,7 +59,7 @@ const FerryHorde=(()=>{
     return response.json();
   }
   async function select(signal){
-    if(chosen&&Date.now()<expires)return chosen;
+    if(responsive(chosen)&&Date.now()<expires)return chosen;
     const {data}=await request("models",signal);
     const cards=data.filter(card=>card.context_length>=4096&&card.top_provider?.max_completion_tokens>=512);
     const listed=preferred.map(id=>cards.find(card=>card.id===id)).filter(Boolean);
@@ -60,10 +68,11 @@ const FerryHorde=(()=>{
     // threshold used by Fast/All routing. Preserve quality preference among
     // compatible models that still have reasonable queue capacity.
     const available=listed.filter(responsive),uncrowded=available.filter(card=>!crowded(card));
-    candidates=uncrowded.length?uncrowded:available.length?available:listed;
+    const pressure=card=>(card.x_horde?.queued||0)/(card.x_horde?.workers||1);
+    candidates=uncrowded.length?uncrowded:(available.length?available:listed).sort((a,b)=>pressure(a)-pressure(b));
     [chosen,alternate]=candidates;
     if(!chosen)throw Error("AI Horde has no compatible translator online. Retry remaining later.");
-    expires=Date.now()+60000;
+    expires=Date.now()+(uncrowded.length?60000:10000);
     return chosen;
   }
   // Extra JSON keys cost output tokens. Only pack more than eight
@@ -76,6 +85,13 @@ const FerryHorde=(()=>{
     try{result=JSON.parse(content.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,""));}
     catch{return [];}
     if(!result||typeof result!=="object"||texts.length>maxLines)return [];
+    // JSON.parse silently keeps the last duplicate ID. Count key tokens
+    // outside string values before trusting the parsed, flat response.
+    if(!Array.isArray(result)){
+      let keys=0;
+      for(const token of content.matchAll(/"(?:[^"\\]|\\.)*"\s*(:?)/gu))if(token[1])keys++;
+      if(keys!==Object.keys(result).length)return [];
+    }
     // Some workers number answers by their scene positions. After joining
     // two bubbles the keys may be 0, 2, 3 instead of 0, 1, 2. Accept this
     // only when the entire key set matches exactly, including single retries.
@@ -987,7 +1003,7 @@ const FerryHorde=(()=>{
       reviewing?.(result.texts,result.reviewer===chosen&&result.primary===chosen);
       try{
         const second=await attempt(batch,controller.signal,result);
-        if(second.texts.some(Boolean))result.review=second.texts;
+        if(second.texts.some(Boolean)){result.review=second.texts;result.reviewModel=second.primary?.id;}
       }catch(error){
         // A missing second worker should not discard a completed translation.
         // The next request still honors any provider cooldown.
@@ -1041,6 +1057,7 @@ const FerryHorde=(()=>{
     const reviewLimit=mode==="all"||first?.reviewer?.id===flash?8000:20000;
     const generationLimit=mode!=="all"?105000:revision||texts.length<=2?40000:75000;
     const timer=setTimeout(cancel,first?reviewLimit:generationLimit),combined=controller.signal;
+    let requested;
     try{
       const primary=first?.reviewer||await select(combined);
       const team=mode==="team"||mode==="all";
@@ -1139,6 +1156,7 @@ const FerryHorde=(()=>{
         properties:Object.fromEntries(input.map((_,i)=>[i,{type:"string"}]))};
       const format=model.id.startsWith("Qwen/")?
         {type:"json_schema",json_schema:{name:"translations",schema}}:{type:"json_object"};
+      requested=pool.length===1?model.id:undefined;
       const answer=await request("chat/completions",combined,{
         ...(pool.length>1?{models:pool.map(card=>card.id)}:{model:model.id}),temperature:.1,max_tokens:512,
         ...(features.includes("reasoning_effort")?{reasoning_effort:"none"}:{}),
@@ -1218,7 +1236,10 @@ const FerryHorde=(()=>{
       return {texts:values,groups:units.filter(u=>u.count>1).map(({start,count})=>[start,count]),reviewer,primary:translator};
     }catch(error){
       if(combined.aborted){
-        if(!signal.aborted&&first?.reviewer)slowUntil.set(first.reviewer.id,Date.now()+90000);
+        if(!signal.aborted&&requested){
+          slowUntil.set(requested,Date.now()+90000);
+          expires=0;
+        }
         throw Error("AI Horde took too long. Retry remaining.");
       }
       if(error instanceof TypeError)throw Error("Could not reach AI Horde. Check your connection.");

@@ -765,3 +765,55 @@ const route=await vm.runInContext("FerryHorde",hordeRoutingContext).translate({f
 assert.equal(route.texts[0],"Где поезд?");
 assert.equal(hordeRouteRequests[0].model,"koboldcpp/gemma-4-12B-it","Standard mode should skip preferred models already beyond the crowded queue threshold.");
 console.log("AI Horde Standard routing skips crowded preferred queues when a compatible model has capacity.");
+// A review can be fluent and still contradict a number. Prefer a
+// complete alternative, preserve the source of each bubble on cache hits.
+const mixedAI=vm.createContext({
+  URL,AbortController,setTimeout,clearTimeout,console,document:{hidden:false},navigator:{},
+  FerryLanguage:{detect:()=>"en"},FerryData:env.FerryData,
+  FerryAccount:{aiSession:async()=>new AbortController().signal},
+  FerryCloudAI:{available:()=>true,translate:async()=>({texts:["У неё 13 ключей.","Не открывай дверь!"]})}
+});
+mixedAI.window=mixedAI;
+for(const name of ["model-data","effects","dialogue","horde","device"])
+  vm.runInContext(fs.readFileSync(new URL(name+".js",root),"utf8"),mixedAI);
+let generations=0;
+mixedAI.fetch=async(url,options)=>{
+  if(url.endsWith("/models"))return {ok:true,json:async()=>({data:[routingCards[2]]})};
+  generations++;
+  const request=JSON.parse(options.body);
+  const {draft}=JSON.parse(request.messages[1].content);
+  const content=JSON.stringify({0:draft?"У неё 18 ключей.":"У неё 12 ключей.",1:"Открой дверь!"});
+  return {ok:true,json:async()=>({model:request.model,choices:[{finish_reason:"stop",message:{content}}]})};
+};
+const mixedScene=async()=>mixedAI.FerryDevice.translate({lang:"en",items:[{type:"image",regions:[
+  {text:"She has 12 keys.",lang:"en"},{text:"Don't open the door!",lang:"en"}
+]}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",hordeMode:"all",chapter:"The locked door"});
+const mixedRows=(await mixedScene()).items[0].regions;
+assert.deepEqual(Array.from(mixedRows,r=>[r.translated,r.translationProvider,r.translationModel]),[
+  ["У неё 12 ключей.","AI Horde",routingCards[2].id],["Не открывай дверь!","Context AI",undefined]]);
+assert.equal(generations,2);
+mixedAI.fetch=async(url,options)=>{
+  if(url.endsWith("/models"))return {ok:true,json:async()=>({data:[routingCards[2]]})};
+  generations++;
+  return {ok:true,json:async()=>({model:JSON.parse(options.body).model,choices:[
+    {finish_reason:"stop",message:{content:'{"0":"У неё 12 ключей."}'}}]})};
+};
+const repeatScene=async()=>mixedAI.FerryDevice.translate({lang:"en",items:[{type:"image",regions:[
+  {text:"She has 12 keys.",lang:"en"}
+]}]},"ru","",()=>{},()=>false,()=>true,{engine:"horde",hordeMode:"standard",chapter:"The locked door"});
+for(let pass=0;pass<2;pass++){
+  const rec=(await repeatScene()).items[0].regions[0];
+  assert.deepEqual([rec.translated,rec.translationProvider,rec.translationModel],["У неё 12 ключей.","AI Horde",routingCards[2].id]);
+}
+assert.equal(generations,3,"An attributed cache hit must not send another AI request.");
+for(const [lang,line] of [["ko","문을 열지 마!"],["ja","ドアを開けないで！"],["zh","别开门！"],["es","¡No abras la puerta!"],["en","Don't open the door!"]]){
+  assert.equal(mixedAI.FerryDevice.usableDialogue("Открой дверь!",line,lang,"ru"),false,lang);
+  assert.equal(mixedAI.FerryDevice.usableDialogue("Не открывай дверь!",line,lang,"ru"),true,lang);
+}
+const horde=vm.runInContext("FerryHorde",mixedAI);
+mixedAI.fetch=async()=>({ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{
+  content:'{"0":"А","\\u0030":"Б"}'
+}}]})});
+const duplicate=await horde.translate({from:"en",to:"ru",texts:["Here"],mode:"standard"},new AbortController().signal);
+assert.ok(!duplicate.texts.some(Boolean),"Duplicate response IDs cannot overwrite another bubble.");
+console.log("Provider attribution, review number conflicts, duplicate keys and five-language prohibitions passed.");

@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 
@@ -118,21 +119,24 @@ def check_account():
     locate("Password")
 
 
-def smoke():
+def smoke(upgrade=False):
     launch()
-    locate("Skip", button=True)
-    tap("Skip", button=True)
+    if not upgrade:
+        locate("Skip", button=True)
+        tap("Skip", button=True)
     locate("Read manga in your language")
     locate("New original chapters", scroll=True)
     tap("Try the sample chapter", scroll=True, up=False)
     open_russian_sample()
-    tap("Bookmark")
+    if not upgrade or not find(hierarchy(), "Remove bookmark"):
+        tap("Bookmark")
     tap("Shelf")
     tap("Bookmarks")
     locate("Последний паром", prefix=True)
     check_account()
-    print("Android quick guide, release section, Russian sample, bookmark, guest plan and shared sign-in passed.")
+    print("Android", "upgrade" if upgrade else "quick guide",
+          "release section, Russian sample, bookmark, guest plan and shared sign-in passed.")
 
 
 if __name__ == "__main__":
-    smoke()
+    smoke("--upgrade" in sys.argv)

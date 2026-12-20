@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.6 (build 55) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.7 (build 56) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,14 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.7 release notes
+
+- Android starts its foreground service during panel recognition, including while you choose a language. The notification switches to translation progress when you start translating.
+- Scanner 57 improves small Spanish and Chinese replies and distinguishes similar Korean sound effects. Reprocess a saved chapter to refresh its lettering.
+- The reader cleans faint fringes on smooth backgrounds, measures short Latin lettering and keeps repeated publisher lines separate.
+- AI Horde adapts to slow workers, checks duplicate response IDs and shows the model used in the dialogue view. Multiple AI checks compares complete sentences and preserves numbers when drafts disagree. Chapter memory recognizes more introductions, including greetings.
+- The Android test APK, unsigned bundle and web reader use the same sources at build 56. See [verification](VERIFICATION.md) for coverage and limits.
 
 ## 2.15.6 release notes
 

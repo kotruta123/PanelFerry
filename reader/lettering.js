@@ -288,6 +288,33 @@ const FerryLettering=(()=>{
       }
     }
     const color=foreground.length?Array.from({length:3},(_,i)=>median(foreground.map(c=>c[i]))):null;
+    // A downsampled page can have a second, faint outline outside the
+    // normal antialiasing radius. Follow only connected low-contrast pixels
+    // over verified smooth paper. A clean gap, rim or saturated accent
+    // stops the fill. Reuse the component queue to bound memory.
+    if(bg.gradients&&color&&lineHeight>=12){
+      let head=0,tail=0;
+      const dark=luminance(color)<bg.mean;
+      for(let p=w+1;p<marked.length-w-1;p++)if(marked[p]===1&&
+        (!marked[p-1]||!marked[p+1]||!marked[p-w]||!marked[p+w]))queue[tail++]=p;
+      const reach=Math.min(4,Math.ceil(lineHeight*.08));
+      for(let step=0;head<tail&&step<reach;step++){
+        const stop=tail;
+        while(head<stop){
+          const p=queue[head++];
+          for(const at of [p-1,p+1,p-w,p+w]){
+            if(marked[at]||at<w||at>=marked.length-w||at%w===0||at%w===w-1)continue;
+            const j=at*4,k=at*3;
+            const r=data[j]-estimated[k],g=data[j+1]-estimated[k+1],b=data[j+2]-estimated[k+2];
+            const delta=(dark?-1:1)*(77*r+150*g+29*b)/256;
+            if(delta<4||delta>22||Math.max(Math.abs(r),Math.abs(g),Math.abs(b))>22)continue;
+            const x=at%w,y=Math.floor(at/w);
+            if(!slots.some(([l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b))continue;
+            marked[at]=1;queue[tail++]=at;
+          }
+        }
+      }
+    }
     // A colored heart can sit inside the OCR rectangle or even touch the
     // last glyph. Protect it only on neutral paper with neutral lettering.
     const protect=bg.mean>=215&&chroma(...bg.central)<25&&color&&chroma(...color)<30;
@@ -939,9 +966,9 @@ const FerryLettering=(()=>{
     const eastAsian=/[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
     const letters=eastAsian?text.match(/[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu):
       text.match(/[\p{Script=Latin}\p{Script=Cyrillic}]/gu);
-    if(!letters||letters.length<(eastAsian?2:4)||letters.length<text.replace(/\s/gu,"").length*.58)return;
+    if(!letters||letters.length<2||letters.length<text.replace(/\s/gu,"").length*.48)return;
     const [x,y,a,b]=lines.reduce((longest,line)=>line[2]>longest[2]?line:longest);
-    if(b<12||b>(eastAsian?215:100)||a<b*(eastAsian?1.35:2)||a*b>155000)return;
+    if(b<12||b>(eastAsian?215:100)||a<b*(eastAsian||letters.length<=3?1.2:2)||a*b>155000)return;
     const left=Math.max(0,Math.floor(x)),right=Math.min(w,Math.ceil(x+a));
     const start=Math.max(0,Math.floor(y)),end=Math.min(h,Math.ceil(y+b));
     const width=right-left,pad=Math.ceil(b*.25)+2;
@@ -1542,7 +1569,8 @@ const FerryLettering=(()=>{
     const saved=geometry.get(others);
     if(saved?.length===others.length*4&&others.every((row,i)=>{
       const box=row?.box;
-      return box&&saved[i*4]===box[0]&&saved[i*4+1]===box[1]&&saved[i*4+2]===box[2]&&saved[i*4+3]===box[3];
+      if(!box)return saved[i*4+2]===0&&saved[i*4+3]===0;
+      return saved[i*4]===box[0]&&saved[i*4+1]===box[1]&&saved[i*4+2]===box[2]&&saved[i*4+3]===box[3];
     }))return saved;
     const layout=new Float64Array(others.length*4);
     for(let i=0;i<others.length;i++){

@@ -1921,6 +1921,22 @@ select,textarea {
 .live-info small,.next-card small,.pending-piece small { color:var(--muted); display:block; }
 .live-info progress { flex:1 1 100%; }
 .pending-piece button { min-height:42px; }
+.provider-source { overflow-wrap:anywhere; }
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes ferry-rise { from {opacity:0; transform:translateY(5px)} }
+  @keyframes ferry-scan { 0%,100% {transform:scale(.75);opacity:.55} 50% {transform:scale(1);opacity:1} }
+  .setup .destination,.next-card:not([hidden]),.panel-script[open]>:not(summary),.horde-options {
+    animation:ferry-rise .2s ease-out backwards;
+  }
+  .setup .destination { animation-delay:.06s; }
+  #scanningCount[data-scanning]::before {
+    content:""; display:inline-block; margin-inline-end:.45em;
+    width:.6em; height:.6em; border-radius:50%; background:var(--accent);
+    animation:ferry-scan 1.4s ease-in-out infinite;
+  }
+  .quick-langs button { transition:transform .15s ease,background-color .15s ease; }
+  .quick-langs button:active { transform:scale(.96); }
+}
 .catalog,input[type=search] { max-width:100%; }
 p[dir=auto] { unicode-bidi:plaintext; }
 @media(max-width:600px) {

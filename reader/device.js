@@ -143,6 +143,7 @@
       // dialogue. Restore Spanish opening marks only for a single sentence.
       if(!/^(?:ja|zh)/u.test(target)){
         value=value.replace(/！/gu,"!").replace(/？/gu,"?").replace(/。/gu,".");
+        if(target==="ru"||target==="en")value=value.replace(/[¡¿](?=[\p{L}…])/gu,"");
         if(target==="ar")value=value.replace(/\?(?=[?!…]*$)/gu,"؟");
         else value=value.replace(/؟/gu,"?");
         if(target==="ru"&&/…|\.{3}/u.test(job.text))value=value.replace(/\s*\.{3,}/gu,"…").replace(/^…\s+/u,"…");
@@ -231,6 +232,21 @@
     return original.some(word=>
       /^(?:el|los|las|un|una|que|por|con|para|del|al|yo|mi|lo|te|se|le|su|es|hay|ya|eso|bien|son|soy|dijo)$/u.test(word));
   }
+  // A fluent reviewer can still turn a negative command into its opposite.
+  // Restrict this check to explicit commands and affirmative imperative
+  // translations. Allow paraphrases and speech with a second clause.
+  const prohibitions=[
+    {en:/^(?:do not|don['’]t|never) open\b/iu,es:/^¡?no abras?\b/iu,ko:/열지\s*마(?:라|세요|요)?[.!…]*$/u,
+      ja:/開けないで(?:ください)?[!。…]*$/u,zh:/^(?:请|請)?(?:别|別|不要|不准)[开開]/u,
+      affirmative:/^(?:please open\b|open\b|откр(?:ой|ывай)(?:те)?(?!\p{L}))/iu},
+    {en:/^(?:do not|don['’]t|never) touch\b/iu,es:/^¡?no toques?\b/iu,ko:/만지지\s*마(?:라|세요|요)?[.!…]*$/u,
+      ja:/触らないで(?:ください)?[!。…]*$/u,zh:/^(?:请|請)?(?:别|別|不要|不准)碰/u,
+      affirmative:/^(?:(?:please )?touch\b|тр(?:онь|огай)(?:те)?(?!\p{L}))/iu}
+  ];
+  function reversedCommand(source,from,value,target){
+    if(!["en","ru"].includes(target)||/[,，;；?？]/u.test(source))return false;
+    return prohibitions.some(rule=>rule[from?.split("-")[0]]?.test(source.normalize("NFKC"))&&rule.affirmative.test(value));
+  }
   function usable(value,job,target){
     if(typeof value!=="string"||!value.trim()||value.length>9000||!/\p{L}/u.test(value)||value.includes("�"))return false;
     // Discard runaway drafts from old packs or online providers, including
@@ -242,6 +258,8 @@
     const targetLetters=scriptLetters(value,target);
     if((job.dialogue||job.prose||target==="en"||target==="ru")&&targetLetters*2<value.match(/\p{L}/gu).length)return false;
     if(job.dialogue||job.prose){
+      if(job.dialogue&&reversedCommand(job.text,job.from,value,target))return false;
+      if(job.ai&&/[\u0000-\u0008\u000b\u000c\u000e-\u001f]|^(?:\x60\x60\x60|(?:translation|перевод)\s*[:：])/iu.test(value))return false;
       if(finalQuestion.test(job.text)&&!finalQuestion.test(value))return false;
       if(job.dialogue&&finalQuestion.test(job.text)){
         const expected=FerryDialogue.directQuestion(job.text,job.from),actual=FerryDialogue.directQuestion(value,target);
@@ -261,7 +279,7 @@
       if(copiedSpanish(job.text,value))return false;
       if(/[¿?]/u.test(job.text)&&!/[?？]/u.test(value))return false;
     }
-    if(target==="ru"&&job.community&&job.dialogue){
+    if(target==="ru"&&job.ai&&job.dialogue){
       // An otherwise Cyrillic line can still contain an English word
       // introduced by the model. Preserve names and brands in the source.
       const latin=value.match(/\p{Script=Latin}{3,}/gu)||[];
@@ -277,15 +295,15 @@
       if(foreign)return false;
       if(/지\s*마(?:라|세요|요)?[.!…]*$/u.test(job.text)){
         const command=value.split(/[?？]/u).at(-1)||value;
-        const prohibits=target==="en"?/\b(?:no|never|not|don['’]t|stop|avoid|stay|keep|back|leave|quit|mustn['’]t)\b/iu:
-          /(?:^|[^\p{L}])(?:не|нет|нельзя|прекрати\p{L}*|перестань\p{L}*|хватит|стой\p{L}*|держи\p{L}*|оставь\p{L}*|прочь|подальше|запрещ\p{L}*)(?!\p{L})/iu;
+        const prohibits=target==="en"?/\b(?:no|never|not|freeze|don['’]t|stop|avoid|stay|keep|back|leave|quit|mustn['’]t)\b/iu:
+          /(?:^|[^\p{L}])(?:не|нет|нельзя|замри|замрите|прекрати\p{L}*|перестань\p{L}*|хватит|стой\p{L}*|держи\p{L}*|оставь\p{L}*|прочь|подальше|запрещ\p{L}*)(?!\p{L})/iu;
         if(!prohibits.test(command))return false;
       }
     }
     return targetLetters>foreign&&foreign<original;
   }
   function usableDialogue(value,text,from,to){
-    return usable(value,{text,from,dialogue:true},to);
+    return usable(value,{text,from,dialogue:true,ai:true},to);
   }
   // Cloud requests must distinguish identical lines at different positions.
   // Local models see only the input text, however. Decode a shared draft once
@@ -545,11 +563,11 @@
         const localText=FerryDialogue.localInput(text,e.from);
         const localKey=JSON.stringify(["pf30",compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,localText,...(e.voice?[e.voice]:[])]);
         // Identical lines in the same scene can have different speakers or referents.
-        const key=community?JSON.stringify(["pf29","horde-v15",hordeMode,dialogue,e.from,to,context,position,text]):
-          ai?JSON.stringify(["pf29","context-ai-v10",dialogue,e.from,to,context,indexed?position:null,text]):
+        const key=community?JSON.stringify(["pf29","horde-v16",hordeMode,dialogue,e.from,to,context,position,text]):
+          ai?JSON.stringify(["pf29","context-ai-v11",dialogue,e.from,to,context,indexed?position:null,text]):
           cloud?JSON.stringify(["pf29","cloud",dialogue,e.from,to,context,text]):localKey;
         if(!jobs.has(key)){
-          const j={key,localKey,text,localText,from:e.from,context,position,dialogue,community,voice:e.voice,backup:e.backup,
+          const j={key,localKey,text,localText,from:e.from,context,position,dialogue,community,ai,voice:e.voice,backup:e.backup,
             caption:e.caption,prose:ai&&prose&&!dialogue&&e.rec!==title,order:jobs.size};
           jobs.set(key,j);groups.get(group).push(j);
         }
@@ -575,10 +593,15 @@
     hits.forEach((value,i)=>{
       if(ai&&!session)return;
       const job=entries[i];
-      const text=translatedText(value,job,to);
-      if(usable(text,job,to)){job.value=text;job.provider=ai?aiName:"Translation memory";done++;}
+      const saved=community&&typeof value?.text==="string"?value:null;
+      const text=translatedText(saved?saved.text:value,job,to);
+      if(usable(text,job,to)){
+        job.value=text;job.provider=ai?aiName:"Translation memory";
+        if(saved?.provider==="Context AI"&&hordeMode==="all")job.provider=saved.provider;
+        if(saved?.model&&typeof saved.model==="string")job.model=saved.model;
+        engines.add(job.provider);done++;
+      }
     });
-    if(done)engines.add(ai?aiName:"Translation memory");
     const update=()=>progress("Translating text and dialogue",done,entries.length);
     // Apply scene-specific repairs after cache lookup, both for the early
     // preview and the final text. Never rewrite a successful online draft.
@@ -607,11 +630,15 @@
       const writes=[];
       batch.forEach((job,i)=>{
         const value=translatedText(values[i],job,to);
-        if(usable(value,job,to)){job.value=value;job.provider=engine;writes.push([job[cacheKey],job.value]);}
+        if(usable(value,job,to)){
+          job.value=value;job.provider=job.selectedProvider||engine;
+          engines.add(job.provider);
+          writes.push([job[cacheKey],community?{text:value,provider:job.provider,model:job.model}:value]);
+        }
       });
       if(writes.length){
         if(cacheKey)await FerryData.write("phrases",writes);
-        done+=writes.length;engines.add(engine);update();previewReady();
+        done+=writes.length;update();previewReady();
       }
       return writes.length;
     }
@@ -666,26 +693,34 @@
                 // Choose one complete version of a sentence. Mixing halves
                 // can move a name or a negation into the wrong balloon.
                 const sizes=new Map(result.groups);
-                let reviewed=0,fromContext=0;
+                let reviewed=0;
                 for(let start=0;start<batch.length;){
                   const count=sizes.get(start)||1;
-                  const complete=values=>values&&batch.slice(start,start+count).every((job,i)=>
-                    usable(translatedText(values[start+i],job,to),job,to));
-                  if(complete(result.review)){
-                    result.texts.splice(start,count,...result.review.slice(start,start+count));
-                    reviewed+=count;
-                  }else if(!complete(result.texts)){
-                    if(complete(result.alternative)){
-                      result.texts.splice(start,count,...result.alternative.slice(start,start+count));
-                      fromContext+=count;
-                    }else result.texts.fill(null,start,start+count);
+                  const part=batch.slice(start,start+count);
+                  const complete=values=>values&&part.every((job,i)=>usable(translatedText(values[start+i],job,to),job,to));
+                  // Count across a joined sentence. A numeral may move
+                  // across its balloon divider in natural target grammar.
+                  const numbers=text=>text.normalize("NFKC").match(/\d+/gu)?.sort().join(",")||"";
+                  const expected=numbers(part.map(job=>job.text).join(" "));
+                  const choices=[result.review,result.texts,result.alternative].filter(complete);
+                  const selected=choices.find(lines=>numbers(lines.slice(start,start+count).join(" "))===expected)||choices[0];
+                  if(selected){
+                    if(selected===result.review)reviewed+=count;
+                    const cloudLine=selected===result.alternative;
+                    const model=selected===result.review?result.reviewModel:result.primary?.id;
+                    for(const job of part){
+                      job.selectedProvider=cloudLine?"Context AI":aiName;
+                      if(!cloudLine&&model)job.model=model;
+                    }
+                    result.texts.splice(start,count,...selected.slice(start,start+count));
+                  }else{
+                    result.texts.fill(null,start,start+count);
                   }
                   start+=count;
                 }
                 if(reviewed)engines.add("AI Horde review");
-                if(result.alternative?.some(Boolean))engines.add("Context AI");
                 const save=!["team","all"].includes(hordeMode)||!request.dialogue||reviewed===batch.length||result.agreement;
-                await accept(batch,result.texts,fromContext===batch.length?"Context AI":aiName,save?"key":null);
+                await accept(batch,result.texts,aiName,save?"key":null);
               }
             }
           }finally{if(communityRequest===controller)communityRequest=null;}
@@ -838,6 +873,8 @@
       rec.translated=stalled?rec.text:renderDraft(rec,refs);
       if(stalled)rec.translationIssue=stalled.issue||"Translation was unavailable for this passage.";
       if(!stalled)rec.translationProvider=[...new Set(refs.map(job=>job.provider))].join(" · ");
+      delete rec.translationModel;
+      if(!stalled&&refs.some(job=>job.model))rec.translationModel=[...new Set(refs.map(job=>job.model).filter(Boolean))].join(" · ");
       const issue=refs.find(job=>job.aiIssue)?.aiIssue;
       if(issue)rec.aiIssue=issue;
     }
