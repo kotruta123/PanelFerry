@@ -417,10 +417,17 @@ assert.equal(longProse.items[0].translated,"天色已晚。我们走吧。");
 
 const chronology=[],cloud=vm.runInContext("FerryCloudAI",env),recover=cloud.recover;
 cloud.recover=async()=>{chronology.push("image");return {};};
+env.FerryLanguage.analyze=async(_s,_p,active,_d,_o,hooks)=>{
+  const [good,missed]=hooks.page.items;
+  assert.equal(good.ocr,"ready");
+  assert.ok(active()&&missed.detailedRetry&&missed.ocr==="pending");
+  Object.assign(missed,{ocr:"ready",ocrReview:false,regions:[{lang:"en",text:"Hurry up!"}]});
+  hooks.ready(1);
+};
 env.fetch=async(_,options)=>{
   const body=JSON.parse(options.body);
   chronology.push(body.texts[0]);
-  return reply(["Se hace tarde."]);
+  return reply([body.texts[0]==="Hurry up!"?"¡Date prisa!":"Se hace tarde."]);
 };
 let finishVision;
 const visionDone=new Promise(resolve=>finishVision=resolve);
@@ -431,7 +438,8 @@ const deferredVision=await flow.create({lang:"en",title:"",comic:true,items:[
 deferredVision.select("es","",{engine:"ai",cloudVision:true,fresh:true});
 await visionDone;
 cloud.recover=recover;
-assert.deepEqual(chronology,["It’s getting late.","image"]);
+assert.deepEqual(chronology,["It’s getting late.","image","Hurry up!"]);
+assert.equal(deferredVision.status().ready,2);
 console.log("Dense panels carry prior translated turns, CJK chunk boundaries remain intact, and later image review no longer blocks earlier speech.");
 
 for(const [lang,source,to,missing,fixed,wrong] of [
@@ -643,7 +651,9 @@ for(const [lang,intro,name,rendered] of introductions){
   const calls=[];
   env.fetch=async(_,options)=>{
     const body=JSON.parse(options.body);calls.push(body);
-    return reply(body.texts.map((_,i)=>i===0?"Меня зовут "+rendered+".":"Событие номер "+i+"."));
+    return reply(body.texts.map((text,i)=>body.texts.length===2?
+      (/[?？]/u.test(text)?"…"+rendered+"?":rendered+"!"):
+      i===0?"Меня зовут "+rendered+".":"Событие номер "+i+"."));
   };
   const panels=[panel(intro,lang),...Array.from({length:7},(_,i)=>panel("Panel "+i+".",lang)),
     panel(name+"!",lang),panel("…"+name+"？",lang)];

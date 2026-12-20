@@ -168,12 +168,16 @@ public final class ReaderActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
-        translationWork.resume();
+        translationWork.foreground();
         ads.resume();
     }
     @Override protected void onPause() {
         ads.pause();
         super.onPause();
+    }
+    @Override protected void onStop() {
+        translationWork.background();
+        super.onStop();
     }
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);

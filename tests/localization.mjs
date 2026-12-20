@@ -113,6 +113,8 @@ try{
   await click('[data-pref="engine"][data-val="horde"]');
   for(const locale of ["ru","en"]){
     await language(locale);
+    const guide=await evaluate('document.querySelector(".horde-options .engine-guide")?.textContent');
+    assert.match(guide,locale==="ru"?/Стандарт.*Проверка несколькими ИИ.*Быстрый/:/Standard.*Multiple AI checks.*Fast/);
     assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-pref=hordeMode]")].map(button=>button.textContent)'),
       locale==="ru"?["Стандарт","Быстрый","Повторная проверка","Проверка несколькими ИИ"]:
         ["Standard","Fast","Second opinion","Multiple AI checks"]);

@@ -277,7 +277,8 @@ const FerryFlow=(()=>{
     const doc=FerryLanguage.describe(snapshot,scanOptions),token=saved?.token||("chapter-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9));
     if(saved&&saved.recognition!==doc.recognition)saved={...saved,titleDone:false,translatedTitle:"",engines:[]};
     const keys=doc.items.map((_,i)=>token+"/"+i),dirty=new Map(),engines=new Set(saved?.engines||[]),images=new Map();
-    const retryEdits=new Map(),visionAttempts=new Set(),busyRetries=new Set();
+    const retryEdits=new Map(),visionAttempts=new Set(),beforeRetry=new Map();
+    let retryTimer=null,retryPhase="",restartCount=0;
     const artworkEdition=doc.comic||doc.items.length===1&&doc.items[0].type==="image";
     let target=saved?.target||"",options=saved?.options||{},override=saved?.override||"",priority=saved?.priority??0;
     let lookup=FerryDialogue.savedLookup(options.savedPhrases,target);
@@ -335,7 +336,7 @@ const FerryFlow=(()=>{
           if(status==="failed"){failed++;scanIssue||=it.ocrIssue||"A panel could not be recognized.";}
         }
       });
-      return {ready,scanned,panels,failed,partial,issue,scanIssue,aiIssue,visionIssue,total:doc.items.length-skipped,running,error,phase:phase||scanPhase,complete,target,priority,
+      return {ready,scanned,panels,failed,partial,issue,scanIssue,aiIssue,visionIssue,total:doc.items.length-skipped,running,error,phase:retryPhase||phase||scanPhase,complete,target,priority,
         retryable:complete&&doc.items.some(canRetry)};
     }
     function flush(){
@@ -447,16 +448,30 @@ const FerryFlow=(()=>{
         },
         onCancel:cb=>scanCancel=cb,localBlob:(it,i)=>initialBlobs[it.src]||images.get(i),blob:saveBlob,ready:i=>{
           if(!valid(stamp))return;
-          const it=doc.items[i],previous=retryEdits.get(i);
+          const it=doc.items[i],previous=retryEdits.get(i),old=beforeRetry.get(i);
+          if(old){
+            beforeRetry.delete(i);
+            // A second pass must not discard a good line, its edit, or
+            // a safe page-text fallback just to remove a warning.
+            const lost=old.regions?.some(r=>!r.incomplete&&r.text&&
+              !it.regions?.some(next=>!next.incomplete&&(
+                Number.isInteger(r.publisherLine)?next.publisherLine===r.publisherLine:
+                r.box&&next.box?FerryDialogue.coverage(r.box,next.box)>.65:next.text===r.text)));
+            if(it.ocr==="failed"||it.digest===old.digest&&(lost||!it.regions?.length)){
+              doc.items[i]={...old,detailedRetry:true};
+              retryEdits.delete(i);changed(i);pump(stamp);return;
+            }
+          }
           if(previous&&it.ocr==="ready"){
             retryEdits.delete(i);
             if(target===previous.target&&it.digest===previous.digest)it.regions=preserveCorrections(it.regions,previous.regions);
           }
           showSounds(i);changed(i);pump(stamp);
         }});
-      }catch(e){if(valid(stamp)){error=e.message;pause();}}
+      }catch(e){if(valid(stamp))recoverException(e,stamp);}
       finally{if(pass===stamp){
         recognizing=false;scanCancel=null;scanPhase="";events.status?.();
+        if(!target&&planRecovery(stamp))return;
         if(!target&&run){
           try{await flush();}catch(e){if(valid(stamp)){error=e.message;pause();}}
           if(pass===stamp&&!target)stopWork();
@@ -515,22 +530,77 @@ const FerryFlow=(()=>{
         if(visionAbort?.controller===controller){visionAbort=null;phase="";}
       }
     }
+    // Keep one foreground run through recovery. Retry only failed work,
+    // respect provider cooldowns, and stop on account or permission errors.
+    const permanent=message=>/quota|allowance|daily limit|sign in|verif(?:y|ied)|permission|denied|paused|cancelled|no translation model|unsupported|not supported|API key|billing/i.test(message);
+    const transient=message=>!permanent(message)&&/timed? ?out|too long|offline|network|connection|fetch|busy|unavailable|could not (?:reach|accept|produce)|incomplete|did not respond|retry remaining|temporar|server error/i.test(message);
+    function cancelWait(){
+      if(retryTimer!==null)clearTimeout(retryTimer);
+      retryTimer=null;retryPhase="";
+      globalThis.removeEventListener?.("online",wakeRecovery);
+    }
+    function wakeRecovery(){
+      if(retryTimer===null)return;
+      cancelWait();
+      if(!running||disposed||complete)return;
+      if(doc.items.some(it=>it.ocr==="pending"))recognize(pass);
+      pump(pass);events.status?.();
+    }
+    function waitForRecovery(delay,scanning){
+      retryPhase=scanning?"Rescanning missed text":"Retrying unfinished translations";
+      const offline=delay>0&&globalThis.navigator?.onLine===false;
+      retryTimer=setTimeout(wakeRecovery,offline?Math.max(15000,delay):delay);
+      if(offline)globalThis.addEventListener?.("online",wakeRecovery);
+      events.status?.();
+    }
+    function recoverException(e,stamp){
+      const message=e?.message||"Translation was unavailable for this passage.";
+      if(valid(stamp)&&transient(message)&&restartCount<2){
+        if(retryTimer===null)waitForRecovery(++restartCount===1?500:2500,doc.items.some(it=>it.ocr==="pending"));
+        return;
+      }
+      error=message;pause();
+    }
+    function planRecovery(stamp){
+      if(!valid(stamp)||recognizing||translating||complete)return false;
+      if(retryTimer!==null)return true;
+      let scanning=false,delay=-1;
+      for(const [i,it] of doc.items.entries()){
+        if(it.promotion||it.ocr==="pending")continue;
+        const failed=it.ocr==="failed";
+        const problem=it.translationIssue||it.regions?.find(r=>r.translationIssue)?.translationIssue||"";
+        const review=it.ocrReview||it.placementReview||it.regions?.some(r=>r.incomplete)||
+          /clearer source|source language uncertain/i.test(problem);
+        const attempts=it.scanRetries||0;
+        if(it.type==="image"&&typeof FerryLanguage.analyze==="function"&&(failed&&attempts<2&&!permanent(it.ocrIssue)||
+          !failed&&review&&!it.detailedRetry&&scanOptions.ocrDetail!=="detailed"&&
+          !it.regions?.some(r=>r.seam||r.visionTarget||r.edited&&!it.digest)&&!doc.items[i-1]?.regions?.some(r=>r.seam))){
+          if(!failed)beforeRetry.set(i,{...it,regions:it.regions?.map(r=>({...r}))});
+          it.scanRetries=attempts+1;
+          it.ocrReview=true;
+          // A local reread never renews consent or spends a second image allowance.
+          const tried=visionAttempts.has(i);
+          resetPanel(i);
+          if(tried)visionAttempts.add(i);
+          scanning=true;delay=Math.max(delay,failed?(attempts?1800:350):0);
+        }else if(target&&!failed&&problem&&transient(problem)&&(it.translationRetries||0)<2){
+          const cooldown=options.engine==="horde"&&typeof FerryHorde!=="undefined"?
+            FerryHorde.retryDelay?.():FerryDevice.retryDelay?.(options.engine);
+          if(cooldown>90000)continue;
+          it.translationRetries=(it.translationRetries||0)+1;
+          delete it.outputTarget;changed(i);
+          delay=Math.max(delay,cooldown||0,it.translationRetries===1?500:2500);
+        }
+      }
+      if(delay<0)return false;
+      waitForRecovery(delay,scanning);return true;
+    }
     async function pump(stamp){
-      if(!valid(stamp)||!target||translating||error||complete)return;translating=true;
+      if(!valid(stamp)||!target||translating||error||complete||retryTimer!==null)return;translating=true;
       try{
         while(valid(stamp)&&!error){
           const ids=ordered().filter(i=>state(i)==="translate");
           const horde=options.engine==="horde"&&typeof FerryHorde!=="undefined"?FerryHorde:null;
-          // A short outage can affect several queued panels. Once the queue
-          // accepts work again, revisit those panels once in reading order.
-          if(!ids.length&&!recognizing&&horde?.canRetry?.()){
-            doc.items.forEach((item,i)=>{
-              if(busyRetries.has(i)||!/^AI Horde (?:is busy|took too long)/.test(item.translationIssue||""))return;
-              busyRetries.add(i);
-              delete item.outputTarget;
-              ids.push(i);
-            });
-          }
           const fallback=override||doc.lang;
           // Headings have their own translation context. Start that request
           // while the first images are still being scanned, without pulling
@@ -678,9 +748,10 @@ const FerryFlow=(()=>{
           // already yields to the event loop while the reader is off screen.
           if(!globalThis.document?.hidden)await new Promise(ok=>setTimeout(ok,0));
         }
-      }catch(e){if(valid(stamp)){error=e.message;pause();}}
+      }catch(e){if(valid(stamp))recoverException(e,stamp);}
       finally{if(pass===stamp){translating=false;phase="";events.status?.();
         if(valid(stamp)&&!error&&titleDone&&!recognizing&&doc.items.every((_,i)=>["ready","failed","partial","skipped"].includes(state(i)))){
+          if(planRecovery(stamp))return;
           complete=true;doc.aiIssue=getStatus().aiIssue;doc.visionIssue=visionIssue;events.status?.();
           try{await flush();if(valid(stamp))await events.finished?.();}
           catch(e){if(valid(stamp)){complete=false;error=e.message;pause();}}
@@ -690,14 +761,14 @@ const FerryFlow=(()=>{
     }
     function start(){
       if(disposed)return;manualPause=false;resumeOnVisible=false;running=true;error="";const stamp=pass;
-      busyRetries.clear();
       startWork();
+      if(retryTimer!==null)return;
       if(doc.items.some(it=>it.ocr==="pending"))recognize(stamp);
       pump(stamp);events.status?.();
     }
     function pause(manual=false){
       running=false;manualPause=manual||manualPause;resumeOnVisible=false;pass++;recognizing=false;translating=false;phase="";scanPhase="";
-      clearSceneWait();
+      clearSceneWait();cancelWait();
       stopWork();
       scanCancel?.();scanCancel=null;
       if(visionAbort){visionAttempts.delete(visionAbort.i);visionAbort.controller.abort();visionAbort=null;}
@@ -719,10 +790,10 @@ const FerryFlow=(()=>{
       const {chapterKey,...previous}=options;
       const {chapterKey:nextKey,...next}=settings;
       if(target&&(to!==target||source!==override||JSON.stringify(next)!==JSON.stringify(previous))){
-        pause();
+        pause();beforeRetry.clear();restartCount=0;
         for(const [i,it] of doc.items.entries()){
           delete it.outputTarget;delete it.translated;delete it.translationIssue;delete it.translationProvider;delete it.aiIssue;
-          delete it.detailedRetry;
+          delete it.detailedRetry;delete it.scanRetries;delete it.translationRetries;
           for(const r of it.regions||[]){
             if(r.edited&&target===to)continue;
             delete r.translated;delete r.edited;delete r.translationIssue;delete r.translationProvider;delete r.translationModel;delete r.aiIssue;delete r.visionTarget;delete r.chapterTerm;

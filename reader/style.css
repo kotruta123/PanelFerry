@@ -1922,6 +1922,8 @@ select,textarea {
 .live-info progress { flex:1 1 100%; }
 .pending-piece button { min-height:42px; }
 .provider-source { overflow-wrap:anywhere; }
+.engine-guide { display:grid; gap:4px; margin:10px 0; padding-inline-start:12px; border-inline-start:3px solid var(--accent); font-size:.88rem; line-height:1.45; }
+.engine-guide span { color:var(--muted); }
 @media (prefers-reduced-motion:no-preference) {
   @keyframes ferry-rise { from {opacity:0; transform:translateY(5px)} }
   @keyframes ferry-scan { 0%,100% {transform:scale(.75);opacity:.55} 50% {transform:scale(1);opacity:1} }

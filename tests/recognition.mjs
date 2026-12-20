@@ -341,7 +341,15 @@ if(chrome){
             }
           }});
         const second=doc.items[1].regions[0];
-        return {calls,second,blank:doc.items[3].regions.length,keys:[...stored.keys()]};
+        const initial=calls;
+        stored.clear();
+        const one={...snapshot,items:snapshot.items.slice(0,1)},repair=FerryLanguage.describe(one,options);
+        Object.assign(repair.items[0],{ocrReview:true,detailedRetry:true,digest:doc.items[0].digest});
+        await FerryLanguage.analyze(one,()=>{},()=>true,device,options,{page:repair,localBlob:()=>page});
+        const afterRepair=calls;
+        const repeat=await FerryLanguage.analyze(one,()=>{},()=>true,device,options,{localBlob:()=>page});
+        return {calls:initial,second,blank:doc.items[3].regions.length,keys:[...stored.keys()],
+          repaired:repeat.items[0].regions[0]?.text,repeatCalls:calls-afterRepair};
       }finally{FerryData.read=read;FerryData.write=write;}
     })()`);
     assert.equal(cache.calls,2,"URL aliases and spacer pages do not repeat OCR; a byte change does.");
@@ -349,6 +357,8 @@ if(chrome){
     assert.equal(cache.second.text,"The last ferry is here.");
     assert.ok(cache.second.box[0]>.2&&!cache.second.translated,"Cache hits have independent editable geometry and text.");
     assert.ok(cache.keys.every(key=>!key.includes("variant=")),"Recognition keys do not retain rotating media URLs.");
+      assert.equal(cache.repaired,"The last ferry is here.");
+      assert.equal(cache.repeatCalls,0,"Verified detailed repairs should be reused on identical pixels.");
     console.log("Repeated bytes, blank gutters and OCR cache isolation passed.");
 
     // Opt in to downloading the same pinned Japanese and Chinese language

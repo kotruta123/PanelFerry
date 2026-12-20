@@ -42,9 +42,55 @@
     const site=url=>url.hostname.toLowerCase().replace(/^(?:www|m|mobile)\./,"");
     return a.protocol===b.protocol&&a.port===b.port&&site(a)===site(b);
   }
+  // Older xkcd pages provide speaker-labelled dialogue as plain text.
+  // Bind it to the one canonical comic image. Never import the hidden
+  // description, title text, or unlabelled prose as speech.
+  function comicDialogue(root,page,lang,items){
+    const english=value=>!value||/^en(?:[-_]|$)/i.test(value);
+    if(page.protocol!=="https:"||page.port||page.username||page.password||
+      !/^\/\d+\/?$/.test(page.pathname)||!english(lang))return;
+    const transcripts=root.querySelectorAll("#transcript"),images=root.querySelectorAll("#comic img");
+    if(transcripts.length!==1||images.length!==1||root.querySelectorAll("#comic").length!==1)return;
+    const block=transcripts[0],image=images[0];
+    if(block.tagName!=="DIV"||block.childElementCount||block.closest("form,aside,nav,footer,[contenteditable],[role=textbox]")||
+      !english(block.closest("[lang]")?.lang)||!english(image.closest("[lang]")?.lang))return;
+    const raw=block.textContent;
+    if(!raw||raw.length>16384)return;
+    let src;
+    try{src=new URL(image.getAttribute("src"),page);}catch{return;}
+    if(src.origin!=="https://imgs.xkcd.com"||src.username||src.password||!/^\/comics\/[^/]+\.(?:png|jpe?g|gif)$/i.test(src.pathname))return;
+    const versions=new Set([src.href]);
+    for(const option of (image.getAttribute("srcset")||"").split(",")){
+      const match=/^(\S+)\s+2x$/i.exec(option.trim());
+      if(!match)continue;
+      try{
+        const high=new URL(match[1],page);
+        if(high.href===src.href.replace(/(\.[a-z]+)$/i,"_2x$1"))versions.add(high.href);
+      }catch{}
+    }
+    const matching=items.filter(it=>it.type==="image"&&versions.has(it.src)&&english(it.lang)&&english(it.artLang));
+    if(matching.length!==1)return;
+    const lines=[];
+    // Remove whole multi-line notes before splitting, including speaker-like
+    // strings inside them. Reject broken markup and oversized entries.
+    const body=raw.replace(/\[\[[\s\S]*?\]\]|\{\{[\s\S]*?\}\}/gu,"\n")
+      // Some early transcripts contain UTF-8 punctuation decoded as Latin-1.
+      .replace(/\u00e2\u0080([\u0090-\u009f])/gu,(_,c)=>String.fromCharCode(0x2000+c.charCodeAt(0)-0x80));
+    if(/\[\[|\]\]|\{\{|\}\}/u.test(body))return;
+    for(const row of body.split(/\r?\n/u)){
+      const pair=/^([A-Z][\w .'’-]{0,38}):\s+(.{1,512})$/u.exec(row.trim());
+      if(!pair||/^(?:title|alt[- ]?text|caption|description|scene|credits?|transcript|note|url|source|panel\b.*)$/iu.test(pair[1]))continue;
+      const text=pair[2].trim();
+      if(!/\p{L}/u.test(text)||/https?:\/\/|[<>{}]/iu.test(text))continue;
+      lines.push({text,sound:/^(?:sfx|sounds?|sound effects?)$/iu.test(pair[1])});
+      if(lines.length===48)break;
+    }
+    if(lines.length)matching[0].transcript=lines;
+  }
   // The publisher's accessible edition is page-indexed, not image-indexed:
   // covers, empty pages and the credits panel must not shift later dialogue.
   function transcripts(root,page,lang,items){
+    if(/^(?:www\.)?xkcd\.com$/.test(page.hostname))return comicDialogue(root,page,lang,items);
     const approved=url=>url.protocol==="https:"&&!url.port&&!url.username&&!url.password&&
       /^(?:www\.)?peppercarrot\.com$/.test(url.hostname);
     if(!approved(page))return;

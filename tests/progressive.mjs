@@ -91,6 +91,81 @@ delete env.PanelHost;
 delete env.document;
 console.log("The first panel was translated while the second was held. Resume reused the first panel’s cached translation.");
 
+// Simulate a hidden Android WebView with fast test timers. Do not advance
+// the chapter until its own completion callback runs.
+{
+  const messages=[],phases=[],waits=[];
+  const hidden=vm.createContext({document:{hidden:true},clearTimeout,
+    setTimeout:(fn,ms)=>{waits.push(ms);return setTimeout(fn,Math.min(12,ms));},
+    FerryData:env.FerryData,FerryDialogue:vm.runInContext("FerryDialogue",env),FerryLanguage:{describe:src=>structuredClone(src)},
+    PanelHost:{translationWork:s=>messages.push(JSON.parse(s))},FerryDevice:{cancel(){}}});
+  const flow=vm.runInContext(source+"\nFerryFlow",hidden);
+  const image=(text,extra={})=>({type:"image",ocr:"ready",regions:[{lang:"en",text,box:[.2,.2,.4,.1]}],...extra});
+  const run=async(items,handler)=>{
+    let finish,job;
+    const done=new Promise(resolve=>finish=resolve);
+    job=await flow.create({title:"",lang:"en",comic:true,items},{},{
+      status(){phases.push(job.status().phase);handler?.(job);},finished:finish});
+    job.select("ru","",{engine:"horde"});
+    await done;
+    await new Promise(resolve=>setImmediate(resolve));
+    return job;
+  };
+  let scans=0,network=0,accepted=0;
+  hidden.FerryLanguage.analyze=async(_s,_p,_a,_d,_o,h)=>{
+    scans++;
+    assert.ok(h.page.items[1].detailedRetry);
+    assert.equal(h.page.items[0].ocr,"ready");
+    const it=h.page.items[1];
+    Object.assign(it,{ocr:"ready",ocrReview:false,digest:"same",
+      regions:[{text:"Recovered",lang:"en",box:[.2,.2,.4,.1]}]});
+    h.ready(1);
+  };
+  hidden.FerryDevice.translate=async subset=>({engine:"AI Horde",items:subset.items.map(it=>({...it,
+    regions:it.regions.map(r=>{
+      if(r.text==="First")accepted++;
+      if(r.text==="Recovered"&&++network===1)return {...r,translationIssue:"Network timed out."};
+      return {...r,translated:"Перевод",translationIssue:""};
+    })}))});
+  const recovered=await run([image("First"),image("Missed",{ocrReview:true,digest:"same"})]);
+  assert.equal(recovered.status().ready,2);
+  assert.deepEqual([scans,accepted,network],[1,1,2]);
+  assert.ok(phases.includes("Rescanning missed text")&&phases.includes("Retrying unfinished translations"));
+  assert.equal(new Set(messages.map(m=>m.run)).size,1,"Retries keep the same foreground notification.");
+  assert.equal(messages.filter(m=>!m.running).length,1);
+  assert.equal(messages.at(-1).running,false);
+  let permanentCalls=0;
+  hidden.FerryDevice.translate=async subset=>{permanentCalls++;return {engine:"test",
+    items:subset.items.map(it=>({...it,regions:it.regions.map(r=>({...r,translationIssue:"Daily allowance reached."}))}))};};
+  assert.equal((await run([image("Blocked")])).status().partial,1);
+  assert.equal(permanentCalls,1,"Never loop on an exhausted allowance.");
+  let failures=0;
+  hidden.FerryDevice.translate=async subset=>{failures++;return {engine:"test",
+    items:subset.items.map(it=>({...it,regions:it.regions.map(r=>({...r,translationIssue:"Network timed out."}))}))};};
+  assert.equal((await run([image("No response")])).status().partial,1);
+  assert.equal(failures,3,"Uninterrupted failures must still leave a usable reader.");
+  assert.ok(waits.includes(500)&&waits.includes(2500));
+  let paused;
+  const stopping=run([image("Pause")],job=>{
+    if(!paused&&job.status().phase==="Retrying unfinished translations"){paused=job;job.pause(true);}
+  });
+  await new Promise(resolve=>setTimeout(resolve,45));
+  assert.ok(paused&&!paused.status().running);
+  assert.equal(failures,4,"Manual pause cancels scheduled requests.");
+  hidden.FerryDevice.translate=async subset=>({engine:"test",items:subset.items.map(it=>({...it,
+    regions:it.regions.map(r=>({...r,translated:"Перевод",translationIssue:""}))}))});
+  paused.start();await stopping;
+  hidden.FerryLanguage.analyze=async(_s,_p,_a,_d,_o,h)=>{
+    Object.assign(h.page.items[0],{ocr:"ready",ocrReview:false,regions:[]});h.ready(0);
+  };
+  const original=image("Keep me",{ocrReview:true,digest:"same",outputTarget:"ru"});
+  Object.assign(original.regions[0],{edited:true,translated:"Моя правка"});
+  const retained=await run([original]);
+  assert.equal(retained.doc.items[0].regions[0].translated,"Моя правка");
+  assert.equal(retained.status().partial,1,"Empty rescans preserve the previous translation and warning.");
+  console.log("Hidden retries, cooldown bounds, manual pause, quota handling and edit preservation passed.");
+}
+
 const edited={box:[.1,.25,.2,.1],text:"Corrected dialogue",translated:"A saved edit",edited:true};
 const previous={box:[.71,.66,.19,.12],text:"Missed caption",translated:"Another edit",edited:true,manual:true};
 const added={box:[.4,.1,.18,.1],text:"New OCR line"};
@@ -204,7 +279,7 @@ env.FerryLanguage.analyze=async(s,p,r,d,o,h)=>{
   assert.equal(panel.ocr,"pending");
   assert.equal(panel.ocrIssue,undefined,"Retry clears the previous media error.");
   if(++scanAttempts===1)Object.assign(panel,{ocr:"failed",ocrIssue:failedImage});
-  else Object.assign(panel,{ocr:"ready",regions:[{text:"Recovered dialogue",lang:"en"}]});
+  else Object.assign(panel,{ocr:"ready",ocrReview:false,regions:[{text:"Recovered dialogue",lang:"en"}]});
   h.ready(1);
 };
 env.FerryDevice.translate=async(d,to,o,progress,p,a,{engine})=>{
@@ -218,10 +293,11 @@ const aiFinished=new Promise(resolve=>end=resolve);
 const aiChapter=await FerryFlow.create({}, {}, {finished:end});
 aiChapter.select("ru","",{engine:"ai"});
 await aiFinished;
-assert.equal(aiChapter.status().scanIssue,failedImage);
+assert.equal(aiChapter.status().scanIssue,"");
+assert.equal(scanAttempts,2,"The failed panel should recover without a reader action.");
 assert.equal(aiChapter.status().ready,0);
-assert.equal(aiChapter.status().failed,1);
-assert.equal(aiChapter.status().partial,1);
+assert.equal(aiChapter.status().failed,0);
+assert.equal(aiChapter.status().partial,2,"Both panels keep their quota warning without retrying the exhausted service.");
 const localFinished=new Promise(resolve=>end=resolve),phases=[];
 const localChapter=await FerryFlow.create({}, {}, {finished:end,status(){phases.push(localChapter.status().phase);}},aiChapter.header());
 localChapter.select("ru","",{engine:"device"});
@@ -233,7 +309,7 @@ assert.equal(localChapter.status().aiIssue,"");
 assert.equal(localChapter.status().ready,2);
 assert.equal(localChapter.doc.items[1].regions[0].translated,"T Recovered dialogue");
 assert.equal(scanAttempts,2);
-console.log("Switching a resumed chapter to Automatic clears AI failures, retries failed images and preserves successful recognition.");
+console.log("Automatic image recovery and switching a resumed chapter to offline translation preserve successful recognition.");
 
 const historyBatches=[];
 const longLine=i=>"Diálogo "+i+" con contexto ".repeat(8);
@@ -379,13 +455,14 @@ env.fetch=async(url,{body})=>{
   attempts.push(model);
   const {lines}=JSON.parse(messages[1].content);
   assert.deepEqual(Object.values(lines),["정말 그래?"]);
-  const answer=attempts.length===3?"Правда?":"Правда.";
+  const answer=model==="Qwen/Qwen3.8-Flash-Next"?"Правда?":"Правда.";
   const content=JSON.stringify({"0":answer});
   return {ok:true,json:async()=>({choices:[{finish_reason:"stop",message:{content}}]})};
 };
 const question={lang:"ko",items:[{type:"image",regions:[{lang:"ko",text:"정말 그래?"}]}]};
 const result=await env.FerryDevice.translate(question,"ru","",()=>{},()=>false,()=>true,{engine:"horde"});
-assert.deepEqual(attempts,["Qwen/Qwen4-35B-A3B","Qwen/Qwen4-35B-A3B","Qwen/Qwen3.8-Flash-Next"]);
+assert.deepEqual(attempts,["Qwen/Qwen4-35B-A3B","Qwen/Qwen3.8-Flash-Next"],
+  "A rejected command or question should try a different compatible model immediately.");
 assert.equal(result.items[0].regions[0].translated,"Правда?");
 
 const followUp={lang:"ko",items:[{type:"image",regions:[{lang:"ko",text:"그래요? 벌써 떠났네?"}]}]};

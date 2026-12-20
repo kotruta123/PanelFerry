@@ -25,7 +25,13 @@ assert.match(bridge,/if \(!valid\(raw, 171000\)\) return;/,"Large native bridge 
 assert.match(read("android/app/src/main/AndroidManifest.xml"),/android:stopWithTask="false"/,
   "Translation service must survive the reader activity being backgrounded.");
 const activity=read("android/app/src/main/java/studio/panelferry/reader/ReaderActivity.java");
-assert.match(activity,/translationWork\.resume\(\)/,"Android foreground return must reattach translation work.");
+const work=read("android/app/src/main/java/studio/panelferry/reader/TranslationWork.java");
+assert.match(activity,/onResume\(\) \{[^}]*translationWork\.foreground\(\)/);
+assert.match(work,/void foreground\(\) \{[^}]*releaseWork\(\);[^}]*resume\(\)/,
+  "Android foreground return must release CPU protection and reattach translation work.");
+assert.match(activity,/onStop\(\) \{[^}]*translationWork\.background\(\)/);
+assert.match(work,/processing\.acquire\(90000L\)/,"The background CPU lock must have a timeout.");
+assert.match(work,/void stop\(boolean forget\) \{[^}]*releaseWork\(\)/);
 assert.match(activity,/setRendererPriorityPolicy\(WebView\.RENDERER_PRIORITY_IMPORTANT, false\)/,
   "The bundled reader WebView must keep renderer priority while backgrounded.");
 const pauseBody=activity.match(/@Override protected void onPause\(\) \{([\s\S]*?)\n    \}/)?.[1]||"";

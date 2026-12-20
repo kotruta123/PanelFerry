@@ -765,6 +765,30 @@ const route=await vm.runInContext("FerryHorde",hordeRoutingContext).translate({f
 assert.equal(route.texts[0],"Где поезд?");
 assert.equal(hordeRouteRequests[0].model,"koboldcpp/gemma-4-12B-it","Standard mode should skip preferred models already beyond the crowded queue threshold.");
 console.log("AI Horde Standard routing skips crowded preferred queues when a compatible model has capacity.");
+const estimated=vm.createContext({Date,Map,Set,AbortController,URL,setTimeout,clearTimeout,
+  FerryAccount:{aiSession:async()=>new AbortController().signal},FerryDevice:{usableDialogue:()=>true}});
+for(const name of ["model-data","effects","dialogue","horde"])
+  vm.runInContext(fs.readFileSync(new URL(name+".js",root),"utf8"),estimated);
+let capacityChecks=0;
+const queueChoices=[];
+estimated.fetch=async(url,opts)=>{
+  if(url.endsWith("/models"))return {ok:true,json:async()=>({data:routingCards.map(c=>({...c,x_horde:{queued:900,workers:2}}))})};
+  if(url.includes("status/models")){
+    assert.equal(opts.credentials,"omit");assert.equal(opts.body,undefined);
+    capacityChecks++;
+    return {ok:true,json:async()=>routingCards.map((c,i)=>({name:c.id,eta:[139,7,4][i],count:2,performance:12}))};
+  }
+  const {model}=JSON.parse(opts.body);queueChoices.push(model);
+  return {ok:true,json:async()=>({model,choices:[{finish_reason:"stop",message:{content:'{"0":"Где поезд?"}'}}]})};
+};
+const ranking=vm.runInContext("FerryHorde",estimated);
+const ask=from=>ranking.translate({from,to:"ru",texts:["Where is the train?"],mode:"standard"},new AbortController().signal);
+await ask("en");
+ranking.feedback(routingCards[1].id,"en","ru",0,3);
+await ask("en");await ask("es");
+assert.deepEqual(queueChoices,[routingCards[1].id,routingCards[2].id,routingCards[1].id]);
+assert.equal(capacityChecks,1,"Reusing an active roster must not request fresh metadata for each panel.");
+console.log("Horde uses public wait estimates and keeps rejected worker feedback specific to a language pair.");
 // A review can be fluent and still contradict a number. Prefer a
 // complete alternative, preserve the source of each bubble on cache hits.
 const mixedAI=vm.createContext({

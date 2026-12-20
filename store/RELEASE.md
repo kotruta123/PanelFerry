@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.7 (build 56) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.8 (build 57) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,15 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.8 release notes
+
+- Android protects background processing while a chapter is active. The screen may turn off. Progress renews the temporary CPU lock, which ends on completion, pause or return to the reader.
+- A missed line gets a detailed reread. Temporary scan and translation failures get up to two automatic recovery attempts after the normal provider checks. The reader keeps successful work and leaves unresolved passages available for review.
+- Choose Standard for everyday dialogue, Multiple AI checks for difficult passages or Fast for a shorter queue. AI Horde uses public wait estimates when available. A rejected batch can move a different model ahead for that language pair.
+- Scanner 58 checks the publisher’s English dialogue against handwritten text. When a single speech block is hard to read, it retries that area from the original image.
+- On numbered xkcd pages, the reader can use speaker-labelled dialogue from the publisher. The reader shows lines with no reliable position in Page text. It skips scene directions and title notes.
+- Reprocess an older chapter to use the new scanner. The web reader, test APK and unsigned Android bundle share the same source revision.
 
 ## 2.15.7 release notes
 

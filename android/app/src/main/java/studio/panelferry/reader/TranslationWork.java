@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.ResultReceiver;
 import android.os.SystemClock;
 import org.json.JSONException;
@@ -21,6 +22,9 @@ final class TranslationWork {
     private String run = "";
     private boolean requested, started;
     private long lastProgress;
+    private boolean hidden;
+    private PowerManager.WakeLock processing;
+    private long acquired;
 
     TranslationWork(ReaderActivity activity) {
         this.activity = activity;
@@ -32,6 +36,37 @@ final class TranslationWork {
 
     String interrupted() {
         return preferences().getString(INTERRUPTED, "");
+    }
+
+    // Cover CPU work after switching apps or locking the screen. A timer
+    // cannot prolong the lock. Only new panel progress can renew it.
+    private void protectWork() {
+        if (!hidden || !started || work == null || activity.isFinishing()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (processing == null) {
+            PowerManager manager = activity.getSystemService(PowerManager.class);
+            if (manager == null) return;
+            processing = manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PanelFerry:Chapter");
+            processing.setReferenceCounted(false);
+        }
+        if (processing.isHeld() && now - acquired < 45000L) return;
+        processing.acquire(90000L);
+        acquired = now;
+    }
+
+    private void releaseWork() {
+        if (processing != null && processing.isHeld()) processing.release();
+    }
+
+    void background() {
+        hidden = true;
+        protectWork();
+    }
+
+    void foreground() {
+        hidden = false;
+        releaseWork();
+        resume();
     }
 
     void update(JSONObject status) throws JSONException {
@@ -50,9 +85,11 @@ final class TranslationWork {
             if (work == null) return; // A late update after the notification's Pause action.
             boolean changedPhase = work.optBoolean("scanning") != status.optBoolean("scanning");
             work = status;
+            protectWork();
             if (started && (changedPhase || SystemClock.elapsedRealtime() - lastProgress >= 1000)) showProgress();
             return;
         }
+        releaseWork();
         run = id;
         work = status;
         preferences().edit().putString(INTERRUPTED, status.getString("token")).apply();
@@ -60,7 +97,7 @@ final class TranslationWork {
         resume();
     }
 
-    void resume() {
+    private void resume() {
         if (work == null || requested || activity.isFinishing()) return;
         String id = run;
         // This acknowledgement also has to run if the activity was closed
@@ -74,6 +111,7 @@ final class TranslationWork {
                         return;
                     }
                     started = true;
+                    protectWork();
                     showProgress();
                 } else if (code == TranslationService.PAUSED && work != null && id.equals(run)) {
                     boolean manual = data != null && data.getBoolean("manual", false);
@@ -112,6 +150,7 @@ final class TranslationWork {
     }
 
     private void stop(boolean forget) {
+        releaseWork();
         if (work == null) return;
         if (forget) preferences().edit().remove(INTERRUPTED).apply();
         work = null;

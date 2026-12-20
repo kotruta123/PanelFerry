@@ -35,6 +35,31 @@ try{
   };
   const expected=[[{text:"¡Hola tú!",sound:false},{text:"¡Sí!",sound:false}],[{text:"toc",sound:true},{text:"toc",sound:true}]];
   assert.deepEqual(await extract(page,markup),expected);
+  const strip="https://xkcd.com/105/",drawing="https://imgs.xkcd.com/comics/test.png";
+  const single='<div id="comic"><img src="'+drawing+'" srcset="'+drawing.replace(".png","_2x.png")+' 2x"></div>'+
+    '<div id="transcript" style="display:none">[[Two people talk.\nPerson: stage note]]\n'+
+    'Friend 1: Is the ferry here?\nFriend 2: Wait\u00e2\u0080\u0094listen.\nSFX: Knock!\n'+
+    'Caption: Not dialogue.\n{{Title: No.\nPerson: title note}}\n</div>';
+  const dialogue=[[{text:"Is the ferry here?",sound:false},{text:"Wait—listen.",sound:false},{text:"Knock!",sound:true}]];
+  assert.deepEqual(await extract(strip,single),dialogue);
+  for(const body of [single+single,single.replace("test_2x","other_2x"),
+    single.replace("Friend 2:","<b>Friend</b> 2:"),single.replace('id="transcript"','id="transcript" contenteditable'),
+    single.replaceAll("imgs.xkcd.com","imgs.xkcd.com.example"),single.replace("]]","")]){
+    assert.deepEqual(await extract(strip,body),[]);
+  }
+  assert.deepEqual(await extract("https://xkcd.com/archive/",single),[]);
+  assert.deepEqual(await extract("https://xkcd.com.example/105/",single),[]);
+  const safety=await browser.evaluate('('+function verifyHandwriting(){
+    const source="The last boat is leaving soon.";
+    const row=text=>({text,lang:"en",confidence:.85,box:[.1,.2,.4,.1],ink:[[.1,.2,.4,.1]]});
+    const check=(texts,expected=source)=>FerryLanguage.reconcileTranscript(texts.map(row),[{text:expected}],"en");
+    const fixed=check(["The last boal 15 leaving soon."]);
+    return [fixed.length,fixed[0].text,!!fixed[0].box,
+      check(["The last boal is leaving soon.","The last boat is leaving soom."])[0].unplaced,
+      check(["The last boat leaves at 12."],"The last boat leaves at 15.")[0].unplaced,
+      check(["Go!"],"No!")[0].unplaced];
+  }.toString()+')()');
+  assert.deepEqual(safety,[1,"The last boat is leaving soon.",true,true,true,true]);
   assert.deepEqual(await extract(page.replace(site,"https://example.org/"),markup),[]);
   assert.deepEqual(await extract(page.replace("/es/","/en/"),markup),[]);
   assert.deepEqual(await extract(page,'<html lang="en">'+markup),[]);
@@ -70,6 +95,11 @@ try{
   const mobile=await browser.until("window.__panelFerryScan?.ready&&window.__panelFerryScan");
   assert.ifError(mobile.error);
   assert.deepEqual(mobile.value.items.filter(it=>it.transcript).map(it=>it.transcript),expected);
+  await browser.evaluate('document.documentElement.lang="en";document.body.innerHTML='+JSON.stringify(single)+
+    ';(function(location){'+capture+'})(new URL('+JSON.stringify(strip)+'));');
+  const handheld=await browser.until("window.__panelFerryScan?.ready&&window.__panelFerryScan");
+  assert.ifError(handheld.error);
+  assert.deepEqual(handheld.value.items.filter(it=>it.transcript).map(it=>it.transcript),dialogue);
   console.log("Web and mobile snapshots: numbered transcript pages, repeated sounds, edition checks, bounds and credit exclusion passed.");
   if(process.env.PANELFERRY_LIVE_OCR==="1"){
     // The ninth English entry is an ellipsis without any words.

@@ -7,6 +7,19 @@ const FerryHorde=(()=>{
   let chosen,alternate,expires=0,waitUntil=0,busyResponses=0;
   let candidates=[],basicUntil=0;
   const slowUntil=new Map();
+  // Learn only from structural and language checks in this session.
+  // Keep model IDs and language pairs, never the reader's sentences.
+  const rejected=new Map();
+  let roster=[];
+  const pairKey=(from,to)=>from+"→"+to;
+  function feedback(model,from,to,usable,total){
+    if(!model||!total)return;
+    const key=pairKey(from,to)+"/"+model;
+    if(usable===total){rejected.delete(key);return;}
+    if(usable*2>=total)return;
+    if(rejected.size>=64)rejected.delete(rejected.keys().next().value);
+    rejected.set(key,Date.now()+180000);
+  }
   const responsive=card=>card&&!(slowUntil.get(card.id)>Date.now());
   const crowded=card=>(card.x_horde?.queued||0)>1024*(card.x_horde?.workers||1);
   async function request(path,signal,payload){
@@ -58,8 +71,42 @@ const FerryHorde=(()=>{
     }
     return response.json();
   }
-  async function select(signal){
-    if(responsive(chosen)&&Date.now()<expires)return chosen;
+  // Token counts alone cannot distinguish a fast queue from a stalled one.
+  // Public capacity is optional. This GET carries no text, key or account.
+  async function rankQueues(cards,signal){
+    if(cards.length<2||!cards.some(c=>c.x_horde?.queued>0))return cards;
+    const controller=new AbortController(),stop=()=>controller.abort();
+    signal.addEventListener("abort",stop,{once:true});
+    const timer=setTimeout(stop,1100);
+    try{
+      const response=await fetch("https://aihorde.net/api/v2/status/models?type=text",{
+        signal:controller.signal,credentials:"omit",referrerPolicy:"no-referrer",redirect:"error"});
+      if(!response.ok)return cards;
+      const stats=await response.json();
+      if(!Array.isArray(stats))return cards;
+      const times=new Map();
+      for(const {name,eta,performance,count} of stats){
+        if(count>0&&Number.isFinite(eta)&&eta>=0&&Number.isFinite(performance)&&performance>0)
+          times.set(name,eta+120/performance);
+      }
+      const known=cards.filter(card=>times.has(card.id));
+      if(known.length<2)return cards;
+      // Keep the quality preference when the estimates are close.
+      const best=Math.min(...known.map(card=>times.get(card.id)));
+      const tier=card=>!times.has(card.id)?1:times.get(card.id)<=best+8?0:2;
+      return [...cards].sort((a,b)=>tier(a)-tier(b)||(tier(a)===2?times.get(a.id)-times.get(b.id):0));
+    }catch{return cards;}
+    finally{clearTimeout(timer);signal.removeEventListener("abort",stop);}
+  }
+  async function select(signal,from,to){
+    const pair=pairKey(from,to);
+    const poor=card=>rejected.get(pair+"/"+card.id)>Date.now();
+    if(responsive(chosen)&&Date.now()<expires){
+      const available=roster.filter(responsive),better=available.filter(card=>!poor(card));
+      candidates=better.length?better:available;
+      [chosen,alternate]=candidates;
+      return chosen;
+    }
     const {data}=await request("models",signal);
     const cards=data.filter(card=>card.context_length>=4096&&card.top_provider?.max_completion_tokens>=512);
     const listed=preferred.map(id=>cards.find(card=>card.id===id)).filter(Boolean);
@@ -69,10 +116,15 @@ const FerryHorde=(()=>{
     // compatible models that still have reasonable queue capacity.
     const available=listed.filter(responsive),uncrowded=available.filter(card=>!crowded(card));
     const pressure=card=>(card.x_horde?.queued||0)/(card.x_horde?.workers||1);
-    candidates=uncrowded.length?uncrowded:(available.length?available:listed).sort((a,b)=>pressure(a)-pressure(b));
+    const options=uncrowded.length?uncrowded:(available.length?available:listed).sort((a,b)=>pressure(a)-pressure(b));
+    roster=await rankQueues(options,signal);
+    if(signal.aborted)throw Error("Paused.");
+    candidates=roster;
+    const reliable=roster.filter(card=>!poor(card));
+    if(reliable.length)candidates=reliable;
     [chosen,alternate]=candidates;
     if(!chosen)throw Error("AI Horde has no compatible translator online. Retry remaining later.");
-    expires=Date.now()+(uncrowded.length?60000:10000);
+    expires=Date.now()+(uncrowded.length?roster.some(card=>card.x_horde?.queued)?20000:60000:10000);
     return chosen;
   }
   // Extra JSON keys cost output tokens. Only pack more than eight
@@ -1059,7 +1111,7 @@ const FerryHorde=(()=>{
     const timer=setTimeout(cancel,first?reviewLimit:generationLimit),combined=controller.signal;
     let requested;
     try{
-      const primary=first?.reviewer||await select(combined);
+      const primary=first?.reviewer||await select(combined,from,to);
       const team=mode==="team"||mode==="all";
       const preferFlash=mode==="team"&&alternate?.id===flash&&responsive(alternate);
       const useAlternate=responsive(alternate)&&(preferFlash?!revision:finalPass);
@@ -1491,5 +1543,6 @@ const FerryHorde=(()=>{
     }
     return koreanLettering(text,to)||spokenKorean(text,draft,to,scene);
   }
-  return {translate,soundEffect,localDialogue,institutionTitle,badgeName,rejectCopies,maxLines,maxCharacters,canRetry:()=>Date.now()>=waitUntil};
+  return {translate,soundEffect,localDialogue,institutionTitle,badgeName,rejectCopies,maxLines,maxCharacters,feedback,
+    retryDelay:()=>Math.max(0,waitUntil-Date.now()),canRetry:()=>Date.now()>=waitUntil};
 })();

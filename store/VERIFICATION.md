@@ -1,5 +1,32 @@
 # Panel Ferry verification
 
+## 2.15.8 · Android 57 and web · December 20, 2026
+
+An additional scan of xkcd 1 found that the standard scanner had missed the opening dialogue. The follow-up checks a publisher's transcript against the visible print and retries an isolated block from the source image. Tests cover the shared mobile and web importers, 2× image variants, malformed transcripts, ambiguous matches and changed numbers.
+
+With `PANELFERRY_LIVE_OCR=1`, run `node tests/recognition-public.mjs xkcd` for the five xkcd pages and omit `xkcd` for the 14 Pepper & Carrot pages. The live checks use images in memory.
+
+| Public check | Result with scanner 58 |
+| --- | --- |
+| xkcd 1, 2, 303, 327 and 353 | 20 of 22 publisher dialogue lines matched image positions. The opening line on 1 matched both printed rows. The silent sketch on 2 remained empty. Two short lines on 353 stayed in Page text. |
+| Pepper & Carrot episodes 1–3 | All 53 reference phrases were available on eight English and Spanish pages, with 25 transcript-only regions, down from 27. Six Japanese, Korean and Chinese pages were scanned without a reference score. |
+| Generated small print | Both strict runs passed with 300/300 normalized words, 287/300 verbatim and zero unmatched readings per mode. |
+| Android | The API 35 background test completed all six scans and translations after leaving the Activity. Local package verification passed for the test APK and unsigned bundle. |
+
+Coordinates alone do not establish that a balloon can be repainted cleanly. The renderer can still leave original art in place when the background or the fit is unsafe.
+
+### Automatic recovery and Android
+
+The API 35 emulator completed a simulated network timeout and retry after switching to Home. The test checked that the CPU lock was active during background work and released on completion. It also ran six real OCR and on-device translation tasks with the emulator screen off. Run `node tests/android-lifecycle.mjs emulator-5554 --real --screen-off` with the debug build and English/Russian packs on a test emulator. The [timed wake lock](https://developer.android.com/develop/background-work/background-tasks/awake/wakelock/set) expires after 90 seconds without renewed progress. Android can still stop a service, especially at a [background time limit](https://developer.android.com/develop/background-work/services/fgs/timeout). Web browsers may suspend hidden tabs.
+
+Recovery tests include a failed image load, a missed line recovered after a failed cloud review, a temporary translation outage, persistent failures, manual pause, quota exhaustion and an empty rescan after a manual edit. An incomplete page gets one automatic detailed pass. Temporary failures get up to two additional recovery attempts per affected item. The app leaves persistent issues for review. A verified repair can populate the local cache for identical image bytes. Horde keeps a three-minute rejection history by language pair and model in memory. No model is trained or installed on the desktop.
+
+One direct provider test returned four empty values. Another returned the source text for Japanese during an intermediate test of the translation layer. Neither counts as a successful translation. The opt-in live test now exercises the chapter controller, including recovery, language checks and sound handling. Synthetic tests use a simulated session and cannot establish production account access or guarantee worker availability.
+
+### AI Horde comparison
+
+The same six invented Japanese lines were translated into Russian by three available public workers. All three kept the name, location, 12-second countdown, negative command, click and brief reaction. Gemma 4 E4B took 14.9 s, Gemma 4 12B took 48.6 s and Mistral Small 24B took 83.5 s. These times include the public queue and represent one scene per model. Qwen Flash had a crowded queue and a subsequent model listing failed, so neither Qwen model was scored. The results support showing the selected model and retaining an automatic choice. No live signed-in Cloud AI comparison was possible.
+
 ## 2.15.7 · Android 56 and web · December 20, 2026
 
 ### Scanning and lettering

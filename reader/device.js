@@ -531,7 +531,7 @@
       // Completed siblings still supply their original scene positions during a panel retry.
       if(ai&&options.retrying&&e.lettering&&!e.rec.translationIssue&&
         (e.rec.translationProvider===aiName||community&&hordeMode==="all"&&e.rec.translationProvider==="Context AI")&&
-        usable(e.rec.translated,{text:e.rec.text,from:e.from,dialogue:true,community},to)){
+        usable(e.rec.translated,{text:e.rec.text,from:e.from,dialogue:true,community,ai},to)){
         engines.add(e.rec.translationProvider);continue;
       }
       delete e.rec.edited;delete e.rec.translationIssue;delete e.rec.translationProvider;
@@ -693,6 +693,10 @@
                 // Choose one complete version of a sentence. Mixing halves
                 // can move a name or a negation into the wrong balloon.
                 const sizes=new Map(result.groups);
+                if(request.dialogue&&result.primary?.id){
+                  const good=batch.filter((job,i)=>usable(translatedText(result.texts[i],job,to),job,to)).length;
+                  FerryHorde.feedback?.(result.primary.id,from,to,good,batch.length);
+                }
                 let reviewed=0;
                 for(let start=0;start<batch.length;){
                   const count=sizes.get(start)||1;
@@ -729,7 +733,7 @@
           "Sign in to a verified account to use Context AI.":"Context AI is unavailable.";
         else if(ai&&contextAIWait?.until>Date.now()&&!contextAIWait.session?.aborted)reason=contextAIWait.reason;
         else if(cloud&&(ai||Date.now()>=(deeplWait.get(shared)||0))){
-          for(const batch of cloudBatches(pendingJobs(),ai)){
+          for(const batch of cloudBatches(pendingJobs(),ai,false,ai&&options.retrying?3:undefined)){
             check();
             if(ai)progress("Translating with Context AI",done,entries.length);
             const request={from,to,context,texts:batch.map(j=>j.text)};
@@ -904,5 +908,7 @@
     get identify(){return !!ios||typeof window.PanelHost?.identify==="function";},
     get compact(){return typeof window.PanelHost?.compact==="function";},
     call,open,translate,cancel,installed,usableDialogue,prepareBrowser,contextReady,
+    retryDelay:engine=>engine==="ai"&&contextAIWait&&!contextAIWait.session?.aborted?
+      Math.max(0,contextAIWait.until-Date.now()):0,
     resetDeepL:()=>deeplWait.clear(),remove:async pair=>{cancel();stopWorker();await deletePack(pair);}};
 })();

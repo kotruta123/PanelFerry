@@ -586,13 +586,15 @@
   function engineControls(){
     const engines=[["device","On-device"],["portable","Offline language packs"],["horde","AI translation"]];
     if(contextReady())engines.push(["ai","Cloud AI"]);
-    const tabs=picker("engine",engines);
+    const guide='<div class="engine-guide"><strong>Recommended for manga dialogue</strong>'+
+      '<span>Choose AI translation → Standard for everyday reading. Use Multiple AI checks for difficult scenes or Fast for shorter waits.</span></div>';
+    const tabs=picker("engine",engines)+(FerryAccount.profile()?guide:"");
     if(!FerryAccount.profile())return tabs+'<p class="small muted">AI can improve dialogue using story context. Sign in and connect to the internet to use it.</p>';
     if(selectedEngine()==="ai")return tabs+'<p class="small muted">The cloud service receives recognized text and nearby dialogue. If the daily allowance runs out, you can retry the remaining passages later.</p>';
     const sharing='<p class="small muted">Online AI sends the chapter title, text, notes and nearby dialogue to external servers. Operators can read these requests.</p>';
     if(selectedEngine()!=="horde")return tabs+(screen==="choose"&&!canUseCloud()?sharing:"");
     const help={
-      standard:"Start here for chapter dialogue. Open a translated line to see which model handled it.",
+      standard:"AI Horde uses nearby dialogue and avoids workers that returned unusable lines. Tap a translation to see its model.",
       fast:"Sends one request to the first available compatible model. Queue times vary.",
       team:"A second online model checks the draft against the original when available. This takes longer.",
       all:"AI and Cloud AI draft in parallel. Another available model checks disagreements. Cloud AI needs a verified email and available quota."

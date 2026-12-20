@@ -9,7 +9,7 @@ const serial=process.argv[2];
 assert.match(serial||"",/^emulator-\d+$/,"Specify an Android test emulator.");
 const adbPath=process.env.ANDROID_HOME?join(process.env.ANDROID_HOME,"platform-tools",process.platform==="win32"?"adb.exe":"adb"):"adb";
 const adb=(...args)=>execFileSync(adbPath,["-s",serial,...args],{encoding:"utf8",timeout:20000,windowsHide:true}).trim();
-let pid;
+let pid,screenOff=false;
 // Clear a previous test's stopped or foreground service so dumpsys below
 // cannot mistake an old run for this one.
 adb("shell","am","force-stop","studio.panelferry.reader");
@@ -78,10 +78,12 @@ try{
     FerryDevice.translate=async subset=>{
       globalThis.__androidBackgroundCalls=(globalThis.__androidBackgroundCalls||0)+1;
       (globalThis.__androidBackgroundInputs||=[]).push({title:subset.title,items:subset.items.map(item=>({regions:item.regions?.map(row=>row.text),outputTarget:item.outputTarget}))});
+      if(globalThis.__androidBackgroundCalls===1)return {engine:"Original where translation is unavailable",
+        items:subset.items.map(it=>({...it,regions:it.regions.map(r=>({...r,translationIssue:"Network timed out."}))}))};
       await new Promise(resolve=>globalThis.__androidBackgroundTranslated=resolve);
       globalThis.__androidBackgroundTranslatedDone=true;
       return {engine:"On-device translation",items:subset.items.map(item=>({...item,
-        regions:item.regions?.map(row=>({...row,translated:"фон проверен"}))}))};
+        regions:item.regions?.map(row=>({...row,translated:"фон проверен",translationIssue:""}))}))};
     };
     FerryData.read=async()=>[];FerryData.write=async()=>{};
     try{
@@ -109,6 +111,13 @@ try{
   const runningDeadline=Date.now()+15000;
   while(status&&!status.running&&Date.now()<runningDeadline){await sleep(400);status=await evaluate("globalThis.__androidBackgroundFlow?.status()",20000);}
   assert.equal(status.running,true,"The chapter stopped as soon as Android backgrounded the reader.");
+  const protectedCPU=()=>adb("shell","dumpsys","power").split("\n")
+    .some(line=>line.includes("PARTIAL_WAKE_LOCK")&&line.includes("PanelFerry:Chapter"));
+  if(process.argv.includes("--real")){
+    const lockDeadline=Date.now()+12000;
+    while(!protectedCPU()&&Date.now()<lockDeadline)await sleep(300);
+    assert.ok(protectedCPU(),"Android did not protect the background CPU work.");
+  }
   assert.equal(status.target,"","The foreground service must start during scanning before target selection.");
   await evaluate('globalThis.__androidBackgroundFlow.select("ru","",{engine:"device"})');
   const ocrDeadline=Date.now()+30000;
@@ -128,8 +137,14 @@ try{
     status=await evaluate("globalThis.__androidBackgroundFlow?.status()",10000);
   }while(!status?.complete&&Date.now()<completionDeadline);
   const bgProbe=await evaluate("({done:globalThis.__androidBackgroundTranslatedDone,ocr:globalThis.__androidBackgroundOcr!=null,translation:globalThis.__androidBackgroundTranslated!=null})");
-  assert.equal(status.complete,true,"The synthetic scan and translation must finish before returning to the reader.");
+  assert.equal(status.complete,true,"The synthetic scan and translation must finish before returning to the reader. "+JSON.stringify(status));
   assert.equal(status.ready,1);
+  assert.equal(await evaluate("globalThis.__androidBackgroundCalls"),2,"A network failure should recover in the background.");
+  if(process.argv.includes("--real")){
+    const unlockDeadline=Date.now()+5000;
+    while(protectedCPU()&&Date.now()<unlockDeadline)await sleep(300);
+    assert.ok(!protectedCPU(),"The chapter CPU lock must be released on completion.");
+  }
   assert.equal(bgProbe.done,true,"The mocked provider must finish while the app is backgrounded.");
   await evaluate(`(()=>{
     const flow=globalThis.__androidBackgroundFlow;
@@ -169,6 +184,10 @@ try{
     })()`);
     assert.equal(start.panels,6);
     adb("shell","input","keyevent","3");
+    if(process.argv.includes("--screen-off")){
+      adb("shell","input","keyevent","223");
+      screenOff=true;
+    }
     const backgrounded=()=>!adb("shell","dumpsys","activity","activities").split("\n")
       .some(line=>/ResumedActivity.*studio\.panelferry\.reader/.test(line));
     await sleep(700);
@@ -181,6 +200,13 @@ try{
       final=await evaluate("({hidden:document.hidden,...__androidBackgroundFlow.status()})");
     }while(!final.complete&&!final.error&&Date.now()<deadline);
     assert.ok(backgrounded()&&final.complete&&final.ready===6,JSON.stringify(final));
+    if(screenOff){
+      const power=adb("shell","dumpsys","power");
+      assert.match(power,/mWakefulness=(?:Asleep|Dozing)/);
+      adb("shell","input","keyevent","224");
+      screenOff=false;
+      console.log("All six panels finished with the emulator screen off.");
+    }
     assert.ok(final.scanned>initial.scanned&&final.ready>initial.ready);
     const texts=await evaluate("__androidBackgroundFlow.doc.items.map(i=>i.regions.map(r=>r.translated).join(' '))");
     assert.ok(texts.every(t=>/завтра/iu.test(t)),JSON.stringify(texts));
@@ -189,6 +215,7 @@ try{
     console.log("Actual background OCR and translation passed",initial.scanned,"→",final.scanned,"scanned,",initial.ready,"→",final.ready,"translated");
   }
 }finally{
+  if(screenOff)adb("shell","input","keyevent","224");
   if(socket?.readyState===WebSocket.OPEN){
     try{await evaluate(`(()=>{
       globalThis.__androidBackgroundFlow?.dispose();delete globalThis.__androidBackgroundFlow;

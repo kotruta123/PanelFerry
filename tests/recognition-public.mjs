@@ -29,7 +29,7 @@ function reference(url,page,rows){
   return phrases.length?phrases.filter(line=>found.includes(line)).length+"/"+phrases.length:"no transcript";
 }
 const scan=async({url,language,src,bytes,body,profile})=>{
-  const file=new Blob([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],{type:"image/jpeg"});
+  const file=new Blob([Uint8Array.from(atob(bytes),c=>c.charCodeAt(0))],{type:/\.png$/i.test(src)?"image/png":"image/jpeg"});
   const imported=FerryWeb.snapshot({url,mime:"text/html",body});
   const image=imported.items.find(it=>it.src===src);
   if(!image)throw Error("Chapter did not include test image.");
@@ -50,6 +50,7 @@ const scan=async({url,language,src,bytes,body,profile})=>{
   Object.assign(FerryPanels,saved);
   const item=doc.items[0];
   return {ms:Math.round(performance.now()-start),hint:item.hint,status:item.ocr,rows:item.regions.map(r=>r.text),profile:measure,
+    placed:item.regions.filter(r=>r.box&&Number.isInteger(r.publisherLine)).length,
     unplaced:item.regions.filter(r=>r.unplaced).length,sounds:item.regions.filter(r=>r.effect==="sound").length};
 };
 const fixture=await fixtureServer();
@@ -58,6 +59,27 @@ try{
   browser=await openChromium(fixture.url);
   await browser.until('!!window.FerryLanguage && document.readyState==="complete"');
   for(const key of selected){
+    if(key==="xkcd"){
+      for(const [number,count] of [[1,1],[2,0],[303,3],[327,7],[353,11]]){
+        const url="https://xkcd.com/"+number+"/",body=await publisher(url);
+        const src=await browser.evaluate("FerryWeb.snapshot("+JSON.stringify({url,body,mime:"text/html"})+
+          ").items.find(r=>r.type==='image'&&r.src.includes('/comics/')).src");
+        assert.equal(new URL(src).origin,"https://imgs.xkcd.com");
+        const response=await fetch(src,{signal:AbortSignal.timeout(20000),redirect:"error"});
+        assert.ok(response.ok&&response.headers.get("content-type")?.startsWith("image/"));
+        const bytes=Buffer.from(await response.arrayBuffer()).toString("base64");
+        const payload=JSON.stringify({url,body,src,bytes,language:"en",profile:false});
+        await browser.evaluate("window.out=null;void ("+scan+")("+payload+").then(v=>window.out=v).catch(e=>window.out={error:String(e)})");
+        const result=await browser.until("window.out",120000);
+        assert.ifError(result.error);
+        assert.equal(result.status,"ready");
+        assert.equal(result.placed+result.unplaced,count,url);
+        if(number===1)assert.equal(result.placed,1,"The handwriting should have a confirmed position.");
+        if(number===2)assert.equal(result.rows.length,0,"The silent sketch must stay silent.");
+        console.log("xkcd",number,result.ms+"ms",result.placed+"/"+count+" publisher lines placed",result.unplaced+" transcript-only");
+      }
+      continue;
+    }
     assert.ok(cases.includes(key),"Unknown language/episode/page: "+key);
     const language=key.slice(0,2),n=key[2],page=key[3];
     const ep=["","ep01_Potion-of-Flight","ep02_Rainbow-potions","ep03_The-secret-ingredients"][n];
