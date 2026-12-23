@@ -20,7 +20,7 @@ AI translation sends text to external AI services. **Multiple AI checks** can se
 
 Enabling **Cloud image recognition** also sends cropped artwork to an AI service for recognition and translation. Review these choices in **Settings → Translation**.
 
-The AI service checks your sign-in and chapter access. It keeps daily request counts under a hash of your account ID and clears older counts on the next accepted request after midnight UTC. The relay processes text, translations and crops in memory. External AI services manage their own systems and processing.
+The AI service checks your sign-in and chapter access. It keeps daily request counts under a hash of your account ID and clears older counts on the next accepted request after midnight UTC. During controlled testing, named verified tester accounts may bypass the Panel Ferry Cloud AI request allowance, while the upstream provider still controls capacity and processing. The relay processes text, translations and crops in memory. External AI services manage their own systems and processing.
 
 ## Account and sync
 

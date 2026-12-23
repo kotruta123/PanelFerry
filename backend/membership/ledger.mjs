@@ -138,13 +138,13 @@ export class Membership {
     this.sql.exec("INSERT OR REPLACE INTO attempts VALUES (?,?,?,?)", reader, op, window, count);
   }
 
-  plan(reader, admin, verified, now) {
+  plan(reader, admin, tester, verified, now) {
     const gift = this.first("SELECT expires FROM gifts WHERE reader=? AND expires>?", reader, now);
     const subscription = this.first("SELECT * FROM subscriptions WHERE reader=? AND expires>? AND ack=1 ORDER BY expires DESC LIMIT 1", reader, now);
-    const source = admin ? "admin" : !verified ? "free" : subscription ? "google" : gift ? "gift" : "free";
+    const source = admin ? "admin" : tester ? "tester" : !verified ? "free" : subscription ? "google" : gift ? "gift" : "free";
     const plus = source !== "free";
     return {
-      accountId:reader, admin, plus, source,
+      accountId:reader, admin, tester, plus, source,
       expiresAt:plus && !admin ? Math.max(subscription?.expires || 0, gift?.expires || 0) : 0,
       renewing:verified && !!subscription?.renewing,
       billingReady:this.play.ready
@@ -298,7 +298,7 @@ export class Membership {
       await this.reconcile(action.token);
       return {ok:true};
     }
-    const {reader, verified} = auth;
+    const {reader, verified, tester=false} = auth;
     const {admin, deletionProtected} = this.role(auth);
     if (removal.has(action.op)) {
       if (deletionProtected) throw protectedAccount();
@@ -337,7 +337,7 @@ export class Membership {
         if (!revoked.toArray().length) throw noCode();
       }
       if (action.op === "redeem") this.redeem(reader, action, now);
-      const plan = {...this.plan(reader, admin, verified, now), deletionProtected, ...access};
+      const plan = {...this.plan(reader, admin, tester, verified, now), deletionProtected, ...access};
       const quota = this.daily(reader, plan.plus, now, action);
       if (access.blocked) return {...plan, ...quota, allowed:false, plus:false, remaining:0, billingReady:false};
       const report = ["admin","create","revoke"].includes(action.op) ? this.report(now) : null;

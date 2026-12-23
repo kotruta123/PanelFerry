@@ -16,6 +16,10 @@ function token(request) {
   return "";
 }
 
+function configuredEmails(value) {
+  return new Set(String(value || "").split(",").map(email => email.trim().toLowerCase()).filter(Boolean));
+}
+
 export async function identity(request, env, keys=firebaseKeys) {
   const project = env.FIREBASE_PROJECT;
   const idToken = token(request);
@@ -29,9 +33,11 @@ export async function identity(request, env, keys=firebaseKeys) {
         !Number.isSafeInteger(payload.auth_time) || payload.auth_time <= 0 ||
         payload.auth_time > Date.now() / 1000 || payload.firebase?.tenant) return null;
     const verified = payload.email_verified === true && typeof payload.email === "string" && !!payload.email;
+    const email = verified ? payload.email.trim().toLowerCase() : "";
     const owner = env.ADMIN_EMAIL?.trim().toLowerCase();
-    const admin = verified && !!owner && payload.email.toLowerCase() === owner;
-    return {reader:await digest(payload.sub), verified, admin, login:payload.auth_time * 1000};
+    const admin = verified && !!owner && email === owner;
+    const tester = verified && configuredEmails(env.TESTER_EMAILS).has(email);
+    return {reader:await digest(payload.sub), verified, admin, tester, login:payload.auth_time * 1000};
   } catch {
     return null;
   }

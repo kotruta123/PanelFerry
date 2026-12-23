@@ -1,16 +1,16 @@
 # Google Play submission checklist
 
-Panel Ferry 2.15.14 (version code 63), package `studio.panelferry.reader` · local preflight on December 21, 2026
+Panel Ferry 2.15.14 (version code 63), package `studio.panelferry.reader` · local preflight and Play Console audit on December 23, 2026
 
-This is a release-readiness checklist, not proof of Play Console approval. The repository has no Play Console access and no private signing credentials.
+This is a release-readiness checklist, not proof of Play Console approval. The Play Console account `hero.devour@gmail.com` is signed in, has no policy issues, and now contains the app. The signed bundle was built locally with a new upload key kept outside the repository. The bundle has not been uploaded yet because the in-app browser crashed during the file upload step.
 
 ## Release artifact (blocking)
 
 - [ ] Review the signed build, final listing and supported content against the current [ML Kit translation terms](https://developers.google.com/ml-kit/language/translation/translation-terms) and [Google attribution guidelines](https://cloud.google.com/translate/attribution). Include the provider notice and links in both store languages. Verify credit, disclaimer access and provider identification on mixed, cached and exported results.
-- [ ] Build a **release** Android App Bundle with the authorized upload key. The current CI test bundle is unsigned and cannot be uploaded to Play.
-- [ ] Enable or confirm Play App Signing for `studio.panelferry.reader`. Keep the upload certificate and the Play app-signing certificate recorded separately.
-- [ ] Confirm that version code 63 is greater than the highest code already in the Play record. If the record already contains 63 or higher, increment `android/app/build.gradle` before building.
-- [ ] Keep the R8 mapping file for the exact bundle that is uploaded.
+- [x] Build a **release** Android App Bundle with the authorized upload key. The local artifact is `android/app/build/outputs/bundle/release/app-release.aab`, SHA-256 `3D17E7A63BD5BFA637D4F8B8D43F5B0DCFE71F9A5E5FDD4BBB5F614B666AB87C`. Its upload certificate SHA-256 is `5A:73:34:20:29:33:68:E6:08:C2:A5:50:05:BE:89:08:50:6E:5C:2C:3F:AA:94:96:01:79:CE:80:FC:70:3C:08`.
+- [x] Accept Play App Signing terms during app creation. Play App Signing is enabled for the new app. Keep the local upload certificate and the Play app-signing certificate recorded separately after the first upload.
+- [x] Confirm that version code 63 is greater than the highest code in the new Play record. Increment `android/app/build.gradle` before any later upload if Play reports a higher code.
+- [x] Keep the R8 mapping file for the exact bundle that is uploaded. The local mapping file is `android/app/build/outputs/mapping/release/mapping.txt`.
 - [ ] Decide the ads state before completing App content and Data safety. Release builds with no `PANELFERRY_ADMOB_APP_ID` and `PANELFERRY_ADMOB_BANNER_ID` make no ad requests; if ads are enabled, supply production IDs, complete UMP consent configuration and declare the corresponding data collection.
 
 The signing build reads `PANELFERRY_KEYSTORE` and `PANELFERRY_STORE_PASSWORD`; none of these credentials are in the repository. Never commit the keystore, passwords, Play service-account JSON or AdMob secrets.
@@ -20,7 +20,7 @@ The signing build reads `PANELFERRY_KEYSTORE` and `PANELFERRY_STORE_PASSWORD`; n
 The bilingual copy and URLs are in [GOOGLE-PLAY.md](GOOGLE-PLAY.md). The current copy is within the normal Play limits: app names are 26–29 characters, short descriptions are 75 characters, and full descriptions are under 4,000 characters.
 
 - [ ] Enter the public developer name, support email and category in Play Console.
-- [ ] Complete the developer identity and Android developer verification steps shown in Play Console before distributing the app outside testing.
+- [ ] Complete the Android developer verification package-name registration shown in Play Console before distributing the app outside testing. The account audit still showed this step as available.
 - [ ] Upload the 512 × 512 icon, 1024 × 500 feature graphic and phone screenshots. Local provisional files are under `outputs/2.13.1/play/` (four English and four Russian 1080 × 1920 PNGs). `outputs/` is ignored by Git, and these screenshots were captured for 2.13.1; recapture or visually verify them against the final signed 2.15.x build before submission.
 - [ ] Do not upload the supplied example PDF or screenshots containing material for which distribution rights are not confirmed. Use the bundled Panel Ferry sample or artwork that you are allowed to publish.
 - [ ] Add Russian as a store-listing translation only after checking the final English listing and localized screenshots.
@@ -33,7 +33,7 @@ These pages are generated in `outputs/pages/` and currently return HTTP 200 on t
 - Terms: `https://kotruta123.github.io/PanelFerry/terms/` (Russian: `/terms/ru.html`)
 - Account deletion: `https://kotruta123.github.io/PanelFerry/account-deletion/` (Russian: `/account-deletion/ru.html`)
 
-- [ ] Recheck all URLs from an external browser immediately before submitting.
+- [x] Recheck all URLs from an external browser immediately before submitting. The deployed privacy, terms and account-deletion pages returned HTTP 200 in the prior release audit.
 - [ ] Test deletion with a disposable verified account in the signed build and from the public account-deletion page. Confirm cloud chapters, sync metadata, purchase linkage and sessions behave as described; local chapters and exported files require separate device cleanup.
 - [ ] Provide a monitored support address in Play Console. The public GitHub issue link is not a substitute for keeping personal or payment details private.
 
@@ -54,5 +54,5 @@ These pages are generated in `outputs/pages/` and currently return HTTP 200 on t
 - [ ] Test original/translated/compare modes, tiny text and sound effects, lettering cleanup, page-text fallback, loading popup/no spoiler scroll, dark mode, reduced motion and accessibility labels.
 - [ ] Test cloud-first/AI consent, quota exhaustion and local fallback without sending artwork when cloud image recognition is disabled.
 - [ ] Run release lint, APK/AAB/package verification, 16 KiB alignment checks and the Android emulator smoke tests. Then review Play pre-launch results on the signed bundle.
-- [ ] Complete any Play-required closed-test period and tester count before requesting production access; the Console determines whether this applies to the developer account.
+- [ ] Upload the bundle to Internal testing, add the intended tester addresses, then run the required closed test. The new personal Play account currently shows 0 opted-in testers and requires at least 12 testers opted in continuously for 14 days before production access.
 

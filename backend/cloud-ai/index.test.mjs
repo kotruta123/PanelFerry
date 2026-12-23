@@ -246,7 +246,11 @@ test("Text and artwork require an authorized chapter before quota or model usage
     assert.equal((await translateRequest(request(payload,headers),env,authenticate)).status,200);
   }
   assert.deepEqual(usage,["reserve","text","reserve","artwork"]);
-  assert.equal(checks.length,10);
+  answer=Response.json({allowed:true,tester:true});
+  const beforeTester=usage.length;
+  assert.equal((await translateRequest(request(input,headers),env,authenticate)).status,200);
+  assert.deepEqual(usage.slice(beforeTester),["text"]);
+  assert.equal(checks.length,11);
   for(const check of checks){
     assert.deepEqual(check,{path:"/v1/membership",method:"POST",authorization:headers.authorization,
       type:"application/json",body:{op:"check",chapter}});

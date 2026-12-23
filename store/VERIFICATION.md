@@ -1,5 +1,9 @@
 # Panel Ferry verification
 
+## 2.15.14 backend release · December 23, 2026
+
+The membership Worker and Cloud AI Worker now support a server-side `TESTER_EMAILS` allowlist. Verified tester accounts receive unlimited chapter reservations and bypass Panel Ferry's Cloud AI request quota. The allowlist is empty until trusted tester addresses are supplied. Provider capacity, safety limits and failures still apply. Membership and Cloud AI unit suites pass 17/17 and 18/18 tests. The Play app was created under the verified developer account, but the signed bundle upload still needs to be completed in Play Console.
+
 ## 2.15.14 · Android 63 and web · December 21, 2026
 
 The Android phone option now shows the [official Google Translate badge](https://cloud.google.com/translate/attribution) and opens a provider explanation with links to the service and its disclaimer. The bundled color badge comes unchanged from the official package. It sits outside the lettering layer. Tests cover English and Russian controls, original mode, saved phone results, mixed-provider fallbacks and account cancellation. The reader keeps legacy cache strings without claiming their provider.

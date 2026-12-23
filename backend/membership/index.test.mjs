@@ -88,7 +88,7 @@ function playFixture(t) {
 
 test("Firebase signature, project, verified email and configured owner are required for administrative privileges", async () => {
   const {publicKey, privateKey} = await generateKeyPair("RS256");
-  const env = {FIREBASE_PROJECT:"test", ADMIN_EMAIL:owner};
+  const env = {FIREBASE_PROJECT:"test", ADMIN_EMAIL:owner, TESTER_EMAILS:"tester@example.invalid"};
   async function auth(overrides, project="test", config=env) {
     const token = await new SignJWT({email:owner, email_verified:true, auth_time:Math.floor(Date.now()/1000), ...overrides})
       .setSubject("reader").setAudience(project).setIssuer("https://securetoken.google.com/" + project)
@@ -96,6 +96,8 @@ test("Firebase signature, project, verified email and configured owner are requi
     return identity(new Request(base,{headers:{authorization:"Bearer " + token}}), config, publicKey);
   }
   assert.equal((await auth()).admin, true);
+  assert.equal((await auth({email:"tester@example.invalid"})).tester, true);
+  assert.equal((await auth({email:"tester@example.invalid", email_verified:false})).tester, false);
   assert.equal((await auth({email:"reader@example.invalid", admin:true})).admin, false);
   assert.equal((await auth({email_verified:false})).admin, false);
   assert.equal((await auth({}, "test", {FIREBASE_PROJECT:"test"})).admin, false);
@@ -273,6 +275,18 @@ test("concurrent unique chapter claims cap at two, retries and authorizations re
   const report = await send(admin,{op:"admin"});
   assert.equal(report.stats.chaptersToday,7);
   assert.equal(report.stats.readersToday,3);
+});
+
+test("configured testers receive unlimited reservations without a subscription", async t => {
+  const {send} = fixture(t);
+  const tester = {...alice, reader:await digest("tester"), tester:true};
+  const status = await send(tester,{op:"status"});
+  assert.equal(status.tester,true);
+  assert.equal(status.plus,true);
+  assert.equal(status.source,"tester");
+  for (const name of ["one","two","three","four"]) {
+    assert.equal((await send(tester,{op:"claim",chapter:await digest(name)})).allowed,true);
+  }
 });
 
 test("day boundary is UTC and permits only a short finishing window on existing cloud checks", async t => {

@@ -313,7 +313,7 @@ export async function translateRequest(request,env,authenticate=verifiedReader){
   if(origin&&!headers["access-control-allow-origin"])return json(403,{error:"Reader origin is unavailable."});
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
   if(request.method!=="POST")return json(405,{error:"Use POST."});
-  if((!env.AI&&path==="/v1/translate")||!env.AI_QUOTA||!env.READER_ACCESS)return json(503,{error:"Context AI is unavailable."});
+  if((!env.AI&&path==="/v1/translate")||!env.READER_ACCESS)return json(503,{error:"Context AI is unavailable."});
   const reader=await authenticate(request,env.FIREBASE_PROJECT);
   if(!reader)return json(401,{error:"Sign in to a verified Panel Ferry account."});
   if(path==="/v1/chapters"){
@@ -332,13 +332,17 @@ export async function translateRequest(request,env,authenticate=verifiedReader){
     });
     if(response.status===403)return json(403,{code:"BLOCKED",error:"This account is blocked."});
     if(!response.ok)return json(503,{error:"Could not check the reading plan. Try again."});
-    if((await response.json()).allowed!==true)return json(403,{error:"Open the chapter in the latest reader."});
+    const access=await response.json();
+    if(access.allowed!==true)return json(403,{error:"Open the chapter in the latest reader."});
     const modelRequest=requestForModel(batch);
-    const quota=env.AI_QUOTA.get(env.AI_QUOTA.idFromName("daily"));
-    const reserved=await quota.fetch("https://quota.internal/requests",{method:"POST",
-      body:JSON.stringify({reader,neurons:estimateNeurons(modelRequest)})});
-    if(reserved.status===429)return json(429,{error:"The daily Context AI allowance has been reached."});
-    if(reserved.status!==204)return json(503,{error:"Context AI is temporarily unavailable."});
+    if(!access.tester){
+      if(!env.AI_QUOTA)return json(503,{error:"Context AI is unavailable."});
+      const quota=env.AI_QUOTA.get(env.AI_QUOTA.idFromName("daily"));
+      const reserved=await quota.fetch("https://quota.internal/requests",{method:"POST",
+        body:JSON.stringify({reader,neurons:estimateNeurons(modelRequest)})});
+      if(reserved.status===429)return json(429,{error:"The daily Context AI allowance has been reached."});
+      if(reserved.status!==204)return json(503,{error:"Context AI is temporarily unavailable."});
+    }
     const output=await env.AI.run(batch.image?visionModel:model,modelRequest);
     if(batch.image){
       const regions=parseRegions(output,batch.target);

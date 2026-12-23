@@ -16,7 +16,7 @@ Keep your sign-in details private. When you select an online translation option,
 
 ## Free plan and Panel Ferry Plus
 
-Each free account can start online AI translation for two distinct chapters per day across all devices. This limit does not apply to offline translation. The limit resets at 00:00 UTC. A chapter counts when the service reserves it for AI translation. Retrying that chapter or changing the translation language on the same UTC day uses the same slot. Free readers may see an occasional banner outside the chapter.
+Each free account can start online AI translation for two distinct chapters per day across all devices. This limit does not apply to offline translation. The limit resets at 00:00 UTC. A chapter counts when the service reserves it for AI translation. Retrying that chapter or changing the translation language on the same UTC day uses the same slot. Free readers may see an occasional banner outside the chapter. During controlled testing, the service may grant named verified tester accounts temporary unlimited access to chapter reservations and Panel Ferry Cloud AI. Upstream providers can still impose capacity or safety limits.
 
 Plus is optional and requires a verified email. It removes the daily chapter limit and Panel Ferry ads. Translation services have their own capacity limits. Ads on a publisher’s website are separate from Panel Ferry ads.
 
