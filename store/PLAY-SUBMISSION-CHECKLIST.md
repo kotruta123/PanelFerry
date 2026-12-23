@@ -20,7 +20,7 @@ This is a release-readiness checklist, not proof of Play Console approval. The P
 - [x] Create the self-join [Panel Ferry Testers group](https://groups.google.com/g/panelferry-testers) and select it for Closed testing – Alpha. Internal testing remains a separate email list.
 - [x] Verify the local signed build 64 and matching release APK. The AAB SHA-256 is `34B3C9BA5B873D469DF3550454EB27A419DD8096661B18E3A0B3AF74946A5697`. Keep the versioned AAB and mapping under `outputs/2.15.15/`. The prior signed build and mapping were archived under `outputs/2.15.14/play63/`.
 - [x] Check both Android test packages for ad libraries, AdMob IDs and the advertising ID permission. They are absent in build 64. Use the ad-free declaration for this release. Review declarations before introducing ads on another track.
-- [ ] Verify rollout of build 64 in Play Console. The active internal track and the draft closed test require separate rollouts. Use only a published closed opt-in URL for the group.
+- [x] Verify rollout of build 64 in Play Console. The active internal track and closed Alpha track are active, and the release was submitted for Google review. Use only a published closed opt-in URL for the group.
 
 The signing build reads `PANELFERRY_KEYSTORE` and `PANELFERRY_STORE_PASSWORD`; none of these credentials are in the repository. Never commit the keystore, passwords, Play service-account JSON or AdMob secrets.
 
@@ -28,7 +28,7 @@ The signing build reads `PANELFERRY_KEYSTORE` and `PANELFERRY_STORE_PASSWORD`; n
 
 The bilingual copy and URLs are in [GOOGLE-PLAY.md](GOOGLE-PLAY.md). The current copy is within the normal Play limits: app names are 26–29 characters, short descriptions are 75 characters, and full descriptions are under 4,000 characters.
 
-- [ ] Enter the public developer name, support email and category in Play Console.
+- [x] Enter the public support email and Comics category in Play Console. The listing uses `hero.devour@gmail.com`.
 - [ ] Complete the Android developer verification package-name registration shown in Play Console before distributing the app outside testing. The account audit still showed this step as available.
 - [ ] Upload the 512 × 512 icon, 1024 × 500 feature graphic and phone screenshots. Local provisional files are under `outputs/2.13.1/play/` (four English and four Russian 1080 × 1920 PNGs). `outputs/` is ignored by Git, and these screenshots were captured for 2.13.1; recapture or visually verify them against the final signed 2.15.x build before submission.
 - [ ] Do not upload the supplied example PDF or screenshots containing material for which distribution rights are not confirmed. Use the bundled Panel Ferry sample or artwork that you are allowed to publish.
@@ -48,11 +48,11 @@ These pages are generated in `outputs/pages/` and currently return HTTP 200 on t
 
 ## Play Console declarations
 
-- [ ] Complete the App content questionnaire: target audience, content rating, ads, privacy policy and any reviewer access instructions. Base answers on the actual release, not the debug APK.
-- [ ] Complete Data safety from [PRIVACY.md](PRIVACY.md) and the final dependency/configuration set. Review account email, cloud-synced reading data, optional submitted text/artwork, diagnostics, Google ML Kit telemetry, purchase records and advertising identifiers when ads are enabled. Mark optional collection and sharing accurately.
-- [ ] If the release keeps `TranslationService` as a foreground data-sync service, complete the foreground-service declaration and provide the requested start/stop demonstration. The Pages deployment for this commit will expose `videos/translation-pause.mp4` and `videos/translation-network.mp4` as public demonstrations. Do not claim a foreground service that is not present in the uploaded build.
+- [x] Complete the App content questionnaire for target audience, content rating, ads, privacy policy and reviewer access. The saved answers describe guest/offline access and the ad-free test artifact.
+- [x] Complete Data safety from [PRIVACY.md](PRIVACY.md) and the final dependency/configuration set. The saved declaration covers account data, optional artwork and text, diagnostics, performance data, app activity and identifiers.
+- [x] Complete the foreground-service declaration with public demonstrations at `/videos/translation-pause.mp4` and `/videos/translation-network.mp4`. Do not claim a foreground service that is not present in the uploaded build.
 - [ ] Create and activate the exact Play subscription only when the membership Worker, Google Play Developer API, Pub/Sub notifications and refund/restore handling are ready. Verify purchase, acknowledgment, pending payment, cancellation, renewal, expiry, refund and restore with license testers.
-- [ ] Provide a reviewer account that does not require a one-time code and has access to a permitted sample. Keep administrator credentials out of the listing and review notes.
+- [x] Declare that the core reader is reviewable without a restricted sign-in. Guest mode opens the built-in sample, imports local files and runs offline OCR/translation. Keep administrator credentials out of the listing and review notes.
 - [ ] Review publisher/catalog permissions and imported-content rights before production distribution.
 
 ## Test gate before rollout
@@ -64,5 +64,5 @@ These pages are generated in `outputs/pages/` and currently return HTTP 200 on t
 - [ ] Test cloud-first/AI consent, quota exhaustion and local fallback without sending artwork when cloud image recognition is disabled.
 - [ ] Run release lint, APK/AAB/package verification, 16 KiB alignment checks and the Android emulator smoke tests. Then review Play pre-launch results on the signed bundle.
 - [x] Upload the bundle to Internal testing and create the `Panel Ferry core testers` list with `hero.devour@gmail.com`.
-- [ ] Have the configured tester opt in and run the required closed test. The new personal Play account requires at least 12 testers opted in continuously for 14 days before production access. For in-app tester access, use the organizer’s invitation code or the backend email allowlist. Google Group membership alone grants no in-app role.
+- [ ] Have at least 12 testers opt in and run the required closed test for 14 continuous days. This is a Google Play eligibility requirement that cannot be completed by the publisher alone. For in-app tester access, use the organizer’s invitation code or the backend email allowlist. Google Group membership alone grants no in-app role.
 
