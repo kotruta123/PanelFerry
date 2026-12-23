@@ -40,6 +40,9 @@ try{
   for(const folder of ["reader","web","store"]){
     fs.cpSync(new URL(`../${folder}/`,import.meta.url),path.join(buildRoot,folder),{recursive:true});
   }
+  // The tester page points to the exact APK version from the Android build.
+  fs.mkdirSync(path.join(buildRoot,"android","app"),{recursive:true});
+  fs.copyFileSync(new URL("../android/app/build.gradle",import.meta.url),path.join(buildRoot,"android","app","build.gradle"));
   fs.mkdirSync(path.join(buildRoot,"tools"));
   const builder=path.join(buildRoot,"tools","build_pages.mjs");
   fs.copyFileSync(new URL("../tools/build_pages.mjs",import.meta.url),builder);

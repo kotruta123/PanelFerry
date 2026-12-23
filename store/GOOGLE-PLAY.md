@@ -30,21 +30,27 @@ Panel Ferry: Manga Translator
 
 **Short description**
 
-Translate manga and webtoons, compare dialogue and save chapters for later.
+Read manga and webtoons with translations inside speech bubbles
 
 **Full description**
 
-Open a comic from your device or paste a supported chapter link. Panel Ferry finds dialogue in the artwork and places the translation inside speech bubbles. Tap a line to compare it with the original, edit a word or add a missed bubble.
+Open a comic from your phone or paste a supported chapter link. Choose your reading language and Panel Ferry places translated dialogue in the speech bubbles. Switch to Compare to see the original and the translation together.
 
-Google Translate powers on-device translation with ML Kit on Android. Tap its badge for information about automatic translations. [Google Translate information](https://cloud.google.com/translate)
+Check a line as you read
 
-Choose a reading language, switch between the original and translation, and adjust the appearance for day or night. Add names and story notes to help online translation follow the conversation. Recognition and translation quality depend on the page and language.
+Tap a line to check the original or edit the translation. If the scanner misses a bubble, you can add it yourself. If a translation won’t fit over the artwork, open “Text on this page” to read it. Automatic results vary with the lettering, image quality and language.
 
-Save chapters for offline reading, bookmark your place and follow series for updates. Export a PDF or transcript of material you have permission to share.
+Read offline
 
-Translate offline for free without an account or daily chapter limit. Download the language packs once while online. Opening websites also needs the internet. Sign in for AI translation that uses story context, with up to two free chapters per day. AI requires the internet and a plan check. The AI allowance resets at midnight UTC. Retrying the same chapter or changing languages that day uses the same slot.
+Open images, ZIP files or CBZ comics. Download the language packs while connected, then translate on your device without an account or a daily chapter limit. Save chapters and bookmark your place to pick up where you left off.
 
-Panel Ferry Plus removes the daily chapter limit and app ads. Online services have separate capacity limits. Google Play shows the local price before purchase. The subscription renews monthly until canceled in Google Play. Access continues through the paid period.
+Google Translate powers on-device translation through ML Kit on Android. Learn more at https://cloud.google.com/translate
+
+Use story context with online AI
+
+Sign in for online AI translation. Add character names and story notes to help the translator follow the conversation. Online AI sends text to external services. Optional cloud image recognition also sends selected parts of the artwork. Both require an internet connection.
+
+Free accounts can start two different chapters with online AI per day. Retrying a chapter or switching languages on the same day uses the same slot. The allowance resets at midnight UTC. During testing, activated tester accounts have no Panel Ferry daily chapter or Cloud AI limits. Provider limits still apply.
 
 ## Русское описание
 
@@ -54,27 +60,33 @@ Panel Ferry: Перевод манги
 
 **Краткое описание**
 
-Переводите мангу и вебтуны, сверяйте реплики и сохраняйте главы для чтения.
+Читайте мангу и вебтуны с переводом прямо в речевых облачках
 
 **Полное описание**
 
-Выберите комикс на устройстве или вставьте ссылку на главу с поддерживаемого сайта. Panel Ferry распознаёт диалоги и размещает перевод в речевых облачках. Нажмите на реплику, чтобы увидеть оригинал, исправить слово или добавить пропущенный текст.
+Откройте комикс на телефоне или вставьте ссылку на главу с поддерживаемого сайта. Выберите язык чтения, и Panel Ferry разместит перевод в речевых облачках. В режиме сравнения можно увидеть оригинал и перевод вместе.
 
-На Android для перевода на устройстве через ML Kit используется Google Переводчик. Нажмите на его логотип, чтобы узнать об автоматическом переводе. [О Google Переводчике](https://cloud.google.com/translate)
+Проверяйте реплики во время чтения
 
-Выберите язык чтения, переключайтесь между оригиналом и переводом, настройте светлую или тёмную тему. Укажите имена героев и детали сюжета, чтобы онлайн-перевод точнее передавал смысл разговора. Качество распознавания и перевода зависит от изображения и языка.
+Нажмите на реплику, чтобы свериться с оригиналом или исправить перевод. Если сканер пропустил облачко, его можно добавить вручную. Когда надпись трудно заменить, не затронув рисунок, перевод можно прочитать в разделе «Текст на этой странице». Качество распознавания и перевода зависит от шрифта, чёткости изображения и языка.
 
-Сохраняйте главы для чтения без интернета, ставьте закладки и подписывайтесь на обновления серий. Материалы, которыми вы вправе делиться, можно экспортировать в PDF или текстовый файл.
+Читайте без интернета
 
-Переводите офлайн бесплатно, без регистрации и дневного лимита глав. Сначала загрузите языковые пакеты через интернет. Для загрузки сайтов тоже нужен интернет. Войдите для перевода с ИИ, который учитывает сюжет: до двух глав в день бесплатно. Для ИИ нужны интернет и проверка тарифа. Лимит ИИ обновляется в 00:00 UTC. Повторный перевод той же главы и смена языка в течение дня не расходуют ещё одну попытку.
+Открывайте изображения и комиксы в форматах ZIP и CBZ. Заранее скачайте языковые пакеты и переводите на устройстве без регистрации и дневного лимита глав. Сохраняйте главы и ставьте закладки, чтобы вернуться к нужной странице.
 
-Panel Ferry Plus снимает дневное ограничение на число глав и отключает рекламу приложения. У онлайн-сервисов есть собственные лимиты. Перед покупкой Google Play покажет цену для вашего региона. Подписка продлевается ежемесячно до отмены в Google Play. Доступ сохраняется до конца оплаченного периода.
+Для перевода на устройстве Android используется Google Переводчик через ML Kit. Подробнее на странице https://cloud.google.com/translate
+
+Учитывайте сюжет при переводе с ИИ
+
+Войдите в аккаунт и добавьте имена героев и заметки о сюжете, чтобы ИИ было проще следить за разговором. Для онлайн-перевода текст передаётся внешним сервисам. Если включить облачное распознавание изображений, им также отправляются фрагменты рисунков. Для этих функций нужен интернет.
+
+На бесплатном тарифе можно начать онлайн-перевод двух разных глав в сутки. Повторный перевод главы и смена языка в течение тех же суток не расходуют ещё одну попытку. Лимит обновляется в 00:00 по UTC. На время тестирования для активированных аккаунтов тестировщиков снимаются суточные лимиты Panel Ferry на главы и облачный ИИ. У провайдеров могут быть свои ограничения.
 
 ## Build and sign for later releases
 
 The current internal test release uses a signed AAB and Play App Signing. Later releases need a new version code and the same protected upload identity. Keep the PKCS12 file, password and Google service account key outside this public repository.
 
-The production listing above assumes production AdMob IDs are configured in the release build. If you publish with the IDs empty, ads are disabled; change the ads declaration and remove the ad-removal claim from the listing until a later release with the consent and AdMob setup completed.
+The listing above describes the ad-free testing build. Before commercial rollout, update the plan details, ads declaration and Data safety answers to reflect the features actually enabled.
 
 1. Prepare JDK 17 and Android SDK 36 with build tools 36.0.0. Set `PANELFERRY_KEYSTORE` to the absolute path to the authorized PKCS12 file with alias `panelferry`. Supply `PANELFERRY_STORE_PASSWORD` through a private local environment or secret manager. The release build uses the same password for the key and store.
 2. To activate ads, register this package in AdMob, create a banner unit, disable automatic refresh and publish the applicable consent messages under Privacy & messaging. Supply `PANELFERRY_ADMOB_APP_ID` and `PANELFERRY_ADMOB_BANNER_ID` from the same account. Leaving both empty disables release ad requests. Default debug and unconfigured release builds omit the ad libraries and advertising ID. Use -PpanelFerryTestAds=true only for dedicated debug ad QA. [AdMob privacy setup](https://developers.google.com/admob/android/privacy)
