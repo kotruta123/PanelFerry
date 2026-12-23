@@ -2,7 +2,7 @@
 
 Panel Ferry 2.15.14 (version code 63), package `studio.panelferry.reader` · local preflight and Play Console audit on December 23, 2026
 
-This is a release-readiness checklist, not proof of Play Console approval. The Play Console account `hero.devour@gmail.com` is signed in, has no policy issues, and now contains the app. The signed bundle was built locally with a new upload key kept outside the repository. The bundle has not been uploaded yet because the in-app browser crashed during the file upload step.
+This is a release-readiness checklist, not proof of Play Console approval. The Play Console account `hero.devour@gmail.com` is signed in, has no policy issues, and contains the app. The signed bundle was built locally with a new upload key kept outside the repository. On December 23, 2026, version `63 (2.15.14)` was published to the active Internal testing track. The track has one configured tester in the `Panel Ferry core testers` email list.
 
 ## Release artifact (blocking)
 
@@ -11,6 +11,8 @@ This is a release-readiness checklist, not proof of Play Console approval. The P
 - [x] Accept Play App Signing terms during app creation. Play App Signing is enabled for the new app. Keep the local upload certificate and the Play app-signing certificate recorded separately after the first upload.
 - [x] Confirm that version code 63 is greater than the highest code in the new Play record. Increment `android/app/build.gradle` before any later upload if Play reports a higher code.
 - [x] Keep the R8 mapping file for the exact bundle that is uploaded. The local mapping file is `android/app/build/outputs/mapping/release/mapping.txt`.
+- [x] Upload and publish version 63 to the active Internal testing track. Play Console reports the release as available to internal testers.
+- [ ] Upload native debug symbols. Play Console currently shows this as a warning because the bundle contains native code.
 - [ ] Decide the ads state before completing App content and Data safety. Release builds with no `PANELFERRY_ADMOB_APP_ID` and `PANELFERRY_ADMOB_BANNER_ID` make no ad requests; if ads are enabled, supply production IDs, complete UMP consent configuration and declare the corresponding data collection.
 
 The signing build reads `PANELFERRY_KEYSTORE` and `PANELFERRY_STORE_PASSWORD`; none of these credentials are in the repository. Never commit the keystore, passwords, Play service-account JSON or AdMob secrets.
@@ -54,5 +56,6 @@ These pages are generated in `outputs/pages/` and currently return HTTP 200 on t
 - [ ] Test original/translated/compare modes, tiny text and sound effects, lettering cleanup, page-text fallback, loading popup/no spoiler scroll, dark mode, reduced motion and accessibility labels.
 - [ ] Test cloud-first/AI consent, quota exhaustion and local fallback without sending artwork when cloud image recognition is disabled.
 - [ ] Run release lint, APK/AAB/package verification, 16 KiB alignment checks and the Android emulator smoke tests. Then review Play pre-launch results on the signed bundle.
-- [ ] Upload the bundle to Internal testing, add the intended tester addresses, then run the required closed test. The new personal Play account currently shows 0 opted-in testers and requires at least 12 testers opted in continuously for 14 days before production access.
+- [x] Upload the bundle to Internal testing and create the `Panel Ferry core testers` list with `hero.devour@gmail.com`.
+- [ ] Have the configured tester opt in and run the required closed test. The new personal Play account requires at least 12 testers opted in continuously for 14 days before production access. Additional tester addresses must be added to both Play Console and the backend `TESTER_EMAILS` secret before they can receive the tester plan.
 
