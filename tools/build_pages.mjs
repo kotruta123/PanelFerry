@@ -26,6 +26,7 @@ const config={
 await fs.mkdir(destination,{recursive:true});
 await fs.cp(reader,destination,{recursive:true});
 await fs.cp(path.join(root,"web","fixtures"),path.join(destination,"fixtures"),{recursive:true});
+await fs.cp(path.join(root,"web","videos"),path.join(destination,"videos"),{recursive:true});
 await fs.copyFile(path.join(root,"web","install.js"),path.join(destination,"install.js"));
 await fs.copyFile(path.join(root,"web","app.webmanifest"),path.join(destination,"app.webmanifest"));
 // Link only the APK produced by the same run as this web deployment.
