@@ -1,6 +1,6 @@
 # Panel Ferry privacy policy
 
-Updated December 15, 2026
+Updated December 23, 2026
 
 ## Reading and importing
 
@@ -58,9 +58,11 @@ Routine cleanup removes the activity record for an unblocked account after 90 da
 
 A block stops online AI translation, gift redemption and purchase verification. Offline translation remains available without an account. You can still check your status, manage Google Play billing and delete your reader account. To appeal, use **Public support** below and include only your reader ID and a brief explanation. GitHub issues are public. Posting your ID links it to your public GitHub profile. Keep personal details and payment information private.
 
+When you redeem a tester invitation, we store a hash of the invitation and your account ID hash to recognize tester access across devices. Enrollment is removed on account deletion or during routine cleanup after invitation rotation or 90 days of inactivity for an unblocked account. Android test builds exclude the advertising libraries.
+
 ## Advertising
 
-Free accounts may see a banner outside the reader. On Android, Panel Ferry requests non-personalized ads from Google AdMob. Google’s User Messaging Platform checks whether a consent form is required. Where available, use **Settings → Reading plan → Ad privacy choices** to review your selection.
+Free accounts may see a banner outside the reader. In ad-enabled Android builds, Panel Ferry requests non-personalized ads from Google AdMob. Google’s User Messaging Platform checks whether a consent form is required. Where available, use **Settings → Reading plan → Ad privacy choices** to review your selection.
 
 When ads run, Google Mobile Ads collects and shares your IP address, device or account identifiers such as the Android advertising ID and app set ID, app interactions and diagnostics for advertising, measurement and fraud prevention. Google may estimate your approximate location from the IP address. Android settings let you reset or delete your advertising ID. Web and iOS may display a Panel Ferry Plus message generated on your device.
 

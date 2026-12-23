@@ -43,8 +43,9 @@ def main():
     cli.add_argument("--bundletool",type=Path)
     cli.add_argument("--test-packages", action="store_true",
                      help="Check a debug APK and unsigned CI bundle without requiring release signing")
-    cli.add_argument("--version",default="2.15.14")
-    cli.add_argument("--build",type=int,default=63)
+    cli.add_argument("--ad-free", action="store_true", help="Reject advertising permissions, IDs and SDKs in test packages")
+    cli.add_argument("--version",default="2.15.15")
+    cli.add_argument("--build",type=int,default=64)
     cli.add_argument("--signer",default=SIGNER,help="Expected SHA-256 of the authorized APK signing certificate")
     args=cli.parse_args()
     if not args.test_packages and not args.bundletool:
@@ -66,6 +67,17 @@ def main():
         verification=command("jarsigner","-verify",args.bundle)
         assert "jar verified" in verification.lower()
     with zipfile.ZipFile(args.apk) as apk,zipfile.ZipFile(args.bundle) as aab:
+        if args.ad_free:
+            for package, manifest in [(apk, "AndroidManifest.xml"), (aab, "base/manifest/AndroidManifest.xml")]:
+                xml = package.read(manifest).replace(b"\0", b"")
+                for marker in (b"com.google.android.gms.permission.AD_ID", b"com.google.android.gms.ads.APPLICATION_ID"):
+                    assert marker not in xml, (package.filename, marker)
+                for name in package.namelist():
+                    if name.endswith(".dex"):
+                        dex = package.read(name)
+                        for marker in (b"Lcom/google/android/libraries/ads/mobile/sdk/", b"Lcom/google/android/ump/", b"ca-app-pub-"):
+                            assert marker not in dex, (package.filename, name, marker)
+            print("Both packages exclude the ad ID permission, AdMob IDs, ad SDK and consent SDK.")
         assert not apk.testzip() and not aab.testzip()
         verify_native_libraries(apk)
         verify_native_libraries(aab)

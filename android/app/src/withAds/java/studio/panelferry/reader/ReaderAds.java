@@ -19,7 +19,7 @@ import com.google.android.ump.UserMessagingPlatform;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** One small, non-personalized banner in the free catalog, outside the WebView. */
+/** One non-personalized banner for eligible free accounts, outside the WebView. */
 final class ReaderAds {
     private static final long REQUEST_INTERVAL = 5 * 60_000L;
     private final ReaderActivity activity;

@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.14 (build 63) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.15 (build 64) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,12 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.15 release notes
+
+- The Android test builds omit the advertising and consent SDKs and the advertising ID permission. Ad-enabled builds only show banners for signed-in free readers outside chapters.
+- Redeem the organizer’s invitation from **Settings → Reading plan** once per verified account. The tester plan removes app ads, daily chapter limits and Panel Ferry Cloud AI quotas across devices. Providers can still restrict requests. A test invitation does not start, change or cancel a subscription.
+- Open the private invitation for the matching APK, web reader and Play group. APKs from GitHub use a different signature from Play. Joining the group and opting in to a published Play closed test are separate steps.
 
 ## 2.15.14 release notes
 

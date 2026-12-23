@@ -47,6 +47,7 @@ jobs:
           PANELFERRY_AI_ORIGIN: ${{ vars.PANELFERRY_AI_ORIGIN }}
           PANELFERRY_MEMBERSHIP_ORIGIN: ${{ vars.PANELFERRY_MEMBERSHIP_ORIGIN }}
       - run: node tests/platform-parity.mjs --built-web
+      - run: CHROME_PATH="$(command -v google-chrome)" node tests/invitation.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: outputs/pages

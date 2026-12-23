@@ -28,6 +28,15 @@ await fs.cp(reader,destination,{recursive:true});
 await fs.cp(path.join(root,"web","fixtures"),path.join(destination,"fixtures"),{recursive:true});
 await fs.copyFile(path.join(root,"web","install.js"),path.join(destination,"install.js"));
 await fs.copyFile(path.join(root,"web","app.webmanifest"),path.join(destination,"app.webmanifest"));
+// Link only the APK produced by the same run as this web deployment.
+const version=(await fs.readFile(path.join(root,"android/app/build.gradle"),"utf8")).match(/versionName '([0-9.]+)'/)[1];
+const run=process.env.GITHUB_RUN_NUMBER;
+const releases="https://github.com/kotruta123/PanelFerry/releases";
+const apk=/^\d+$/.test(run)?releases+"/download/v"+version+"-test."+run+"/PanelFerry-"+version+"-debug.apk":releases;
+const testers=path.join(destination,"testers");
+await fs.mkdir(testers,{recursive:true});
+const invite=await fs.readFile(path.join(root,"web/testers.html"),"utf8");
+await fs.writeFile(path.join(testers,"index.html"),invite.replace("{{APK}}",apk).replace("{{VERSION}}",version));
 const index=path.join(destination,"index.html");
 // The browser imports CORS-enabled HTTPS pages and images directly.
 const page=(await fs.readFile(index,"utf8")).replace("img-src 'self' blob: data:","img-src 'self' blob: data: https:")

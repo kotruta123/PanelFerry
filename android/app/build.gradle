@@ -12,6 +12,7 @@ if (playSigners) {
 }
 
 def demoApp = 'ca-app-pub-3940256099942544~3347511713'
+def demoAds = providers.gradleProperty('panelFerryTestAds').orNull == 'true'
 def adsApp = System.getenv('PANELFERRY_ADMOB_APP_ID')?.trim() ?: ''
 def adsBanner = System.getenv('PANELFERRY_ADMOB_BANNER_ID')?.trim() ?: ''
 if (adsApp || adsBanner) {
@@ -22,6 +23,7 @@ if (adsApp || adsBanner) {
     }
 }
 
+def advertising = [debug:demoAds, release:!adsApp.isEmpty()]
 android {
     namespace 'studio.panelferry.reader'
     compileSdk 36
@@ -30,18 +32,18 @@ android {
         applicationId 'studio.panelferry.reader'
         minSdk 28
         targetSdk 36
-        versionCode 63
-        versionName '2.15.14'
+        versionCode 64
+        versionName '2.15.15'
         def installerAbi = providers.gradleProperty("panelFerryInstallerAbi").orNull
         if (installerAbi) ndk { abiFilters installerAbi }
     }
     buildFeatures { buildConfig true }
     buildTypes {
         debug {
-            manifestPlaceholders = [adMobAppId: demoApp]
+            manifestPlaceholders = [adMobAppId: demoAds ? demoApp : '']
             buildConfigField 'String', 'PLAY_SIGNERS', '""'
-            buildConfigField 'String', 'ADS_APP_ID', '"' + demoApp + '"'
-            buildConfigField 'String', 'ADS_BANNER_ID', '"ca-app-pub-3940256099942544/9214589741"'
+            buildConfigField 'String', 'ADS_APP_ID', demoAds ? '"' + demoApp + '"' : '""'
+            buildConfigField 'String', 'ADS_BANNER_ID', demoAds ? '"ca-app-pub-3940256099942544/9214589741"' : '""'
         }
         release {
             minifyEnabled true
@@ -67,14 +69,27 @@ android {
         buildTypes.release.signingConfig = signingConfigs.upload
     }
     sourceSets.main.assets.srcDirs = ['../../reader']
+    // Both distributed test packages omit the ad SDK, consent SDK and ad ID.
+    // The bridge still answers status requests so WebView never falls back to a promo.
+    advertising.each { variant, enabled ->
+        def source = enabled ? 'src/withAds' : 'src/withoutAds'
+        sourceSets[variant].java.srcDir("${source}/java")
+        sourceSets[variant].manifest.srcFile("${source}/AndroidManifest.xml")
+    }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 
 dependencies {
+    // Keep the older ML Kit transitive JDK artifacts aligned even without AdMob.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
     implementation 'androidx.webkit:webkit:1.17.1'
     implementation 'com.android.billingclient:billing:9.2.1'
-    implementation 'com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0'
-    implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
+    advertising.each { variant, enabled ->
+        if (enabled) {
+            add("${variant}Implementation", 'com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0')
+            add("${variant}Implementation", 'com.google.android.ump:user-messaging-platform:4.0.0')
+        }
+    }
     implementation 'com.google.mlkit:text-recognition:16.0.1'
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
     implementation 'com.google.mlkit:text-recognition-japanese:16.0.1'

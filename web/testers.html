@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Panel Ferry · Tester invitation</title>
+<link rel="icon" href="../assets/icon-192.png">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--paper:#f5f2ea;--ink:#172e32;--muted:#465e61;--card:#fffefa;--line:#d6ded9;--cta:#085b50;--accent:#ffce85}
+@media(prefers-color-scheme:dark){:root{--paper:#112325;--ink:#edf8f1;--muted:#b3cbc5;--card:#193236;--line:#39585b;--cta:#096956}}
+body{background:var(--paper);color:var(--ink);font:1rem/1.53 system-ui,sans-serif;margin:0}
+main{max-width:38rem;padding:1.35rem 1rem 2rem;margin:auto}
+header,section,nav,.row{display:flex;align-items:center;gap:.8rem}header{font-weight:750}
+img{border-radius:12px}header button{margin-left:auto;background:none;color:var(--ink);border:1px solid var(--line)}
+h1{font-size:clamp(2rem,7vw,2.7rem);line-height:1.05;letter-spacing:-.04em;margin:1.5rem 0 .65rem}
+h2{font-size:1.14rem;margin:0;line-height:1.3}
+p{color:var(--muted);margin:.45rem 0 .85rem}
+section{align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:20px;margin-top:.85rem;padding:1.1rem}
+section>b{background:var(--accent);color:#32240b;border-radius:50%;min-width:1.8rem;line-height:1.8rem;text-align:center}
+section>div{min-width:0;flex:1}
+nav,.row{flex-wrap:wrap}
+a{color:inherit;text-underline-offset:.2em}
+button,.primary{display:inline-block;font:inherit;font-weight:650;cursor:pointer;background:var(--cta);color:white;border:none;border-radius:11px;padding:.65rem .95rem;text-decoration:none}
+button:focus-visible,a:focus-visible{outline:3px solid #e48212;outline-offset:3px}
+.row{padding:.65rem;background:var(--paper);border-radius:13px;margin:.7rem 0}
+code{flex:1 1 11rem;overflow-wrap:anywhere;user-select:all;font:600 .96rem/1.5 monospace}
+small{display:block;color:var(--muted);margin-top:.7rem}footer{margin-top:1.3rem;font-size:.88rem;text-align:center}
+[hidden]{display:none}
+@media(prefers-reduced-motion:no-preference){section{animation:appear .24s ease-out backwards}section:nth-of-type(2){animation-delay:.06s}section:nth-of-type(3){animation-delay:.12s}@keyframes appear{from{opacity:0;transform:translateY(5px)}}}
+</style>
+</head>
+<body>
+<main>
+<header><img src="../assets/icon-192.png" width="44" height="44" alt="">Panel Ferry<button id="lang" type="button">Русский</button></header>
+<h1 data-ru="Тестирование Panel Ferry">Test Panel Ferry</h1>
+<p data-ru="Во время тестирования нет рекламы Panel Ferry и дневных лимитов на главы и облачный ИИ. У провайдеров могут быть свои ограничения.">Test without Panel Ferry ads or daily limits on chapters and Cloud AI. Provider limits still apply.</p>
+<section><b>1</b><div>
+<h2 data-ru="Откройте приложение">Get the app</h2>
+<p data-ru="Скачайте тестовую сборку Android или откройте веб-версию.">Download the Android test build or use the web reader.</p>
+<nav><a class="primary" id="apk" href="{{APK}}" data-ru="Скачать APK">Download APK</a><a href="../" target="_blank" rel="noopener" data-ru="Веб-версия">Open web reader</a></nav>
+<small>Android 9+ · {{VERSION}} · GitHub</small>
+<small data-ru="Это тестовый APK вне Google Play с другой подписью. Если приложение уже установлено, используйте веб-версию, чтобы сохранить локальные данные.">This debug APK is outside Google Play and uses a different signing key. If you already have the app, use the web reader to avoid losing local data.</small>
+</div></section>
+<section><b>2</b><div>
+<h2 data-ru="Активируйте доступ тестировщика">Activate tester access</h2>
+<p data-ru="Войдите в Panel Ferry и подтвердите почту. В разделе «Настройки → Тариф → Активировать код» вставьте код и подтвердите.">Sign in to Panel Ferry and verify your email. Go to Settings → Reading plan → Redeem a code. Paste the code and tap Redeem.</p>
+<div class="row" id="invitation" hidden><code id="code"></code><button type="button" id="copy" aria-live="polite" data-ru="Скопировать">Copy code</button></div>
+<p id="missing" data-ru="Для получения кода откройте полную ссылку от организатора тестирования.">Open the full invitation link from the organizer to see your code.</p>
+<small data-ru="Одной активации достаточно для всех устройств с этим аккаунтом. Подписка не нужна. Действующая подписка сохраняется.">Redeem once for all your devices on the same account. No purchase is needed. Existing subscriptions remain active.</small>
+</div></section>
+<section><b>3</b><div>
+<h2 data-ru="Присоединитесь к группе Google Play">Join the Google Play group</h2>
+<p data-ru="Используйте аккаунт Google Play. Для участия в закрытом тестировании потребуется отдельная регистрация в Google Play, когда тест станет доступен.">Use your Play Store account. Joining the group and installing the APK don’t enroll you in the Play closed test. That needs a separate Play opt-in when available.</p>
+<a href="https://groups.google.com/g/panelferry-testers" rel="noopener" target="_blank" data-ru="Открыть группу тестировщиков">Open Panel Ferry Testers</a>
+</div></section>
+<footer><a id="privacy" href="../privacy/" data-ru="Конфиденциальность">Privacy</a> · <a id="terms" href="../terms/" data-ru="Условия">Terms</a></footer>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+let ru=navigator.language.startsWith("ru");
+const strings=Array.from(document.querySelectorAll("[data-ru]"),el=>[el,el.textContent]);
+function translate(){
+  document.documentElement.lang=ru?"ru":"en";
+  byId("lang").textContent=ru?"English":"Русский";
+  for(const [el,en] of strings)el.textContent=ru?el.dataset.ru:en;
+  for(const key of ["privacy","terms"])byId(key).href="../"+key+"/"+(ru?"ru.html":"");
+}
+byId("lang").onclick=()=>{ru=!ru;translate();};
+translate();
+// The shareable invitation stays in the URL fragment. Never send it to GitHub,
+// the group, analytics or a third-party script.
+function showInvitation(){
+  const invite=location.hash.slice(1).toUpperCase();
+  const valid=/^PF-T(?:-[A-F0-9]{8}){4}$/.test(invite);
+  byId("invitation").hidden=!valid;
+  byId("missing").hidden=valid;
+  byId("code").textContent="";
+  byId("copy").onclick=null;
+  byId("copy").textContent=ru?"Скопировать":"Copy code";
+  if(!valid)return;
+  byId("code").textContent=invite;
+  byId("copy").onclick=async()=>{
+    try{
+      await navigator.clipboard.writeText(invite);
+      byId("copy").textContent=ru?"Скопировано":"Copied";
+    }catch{byId("copy").textContent=ru?"Выделите код вручную":"Select code manually";}
+  };
+}
+showInvitation();
+window.addEventListener("hashchange",showInvitation);
+</script>
+</body>
+</html>

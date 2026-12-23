@@ -277,6 +277,43 @@ test("concurrent unique chapter claims cap at two, retries and authorizations re
   assert.equal(report.stats.readersToday,3);
 });
 
+test("one tester invite grants verified accounts cross-device access until rotation, with no gifts or admin rights", async t => {
+  const code = "PF-T-12345678-ABCDEF00-12345678-ABCDEF00";
+  const invite = await digest(code.replaceAll("-", ""));
+  const {send,db,ledger} = fixture(t,{TESTER_INVITE_SHA256:invite});
+  const redeem = {op:"redeem",code:code.toLowerCase()};
+  await send({...alice,verified:false},redeem,403);
+  await send(alice,redeem,403,"null");
+  await send(alice,{...redeem,code:code+"a"},400);
+  assert.equal((await send(alice,{op:"status",tester:true})).tester,false);
+  for (const user of [alice,bob,alice]) {
+    const plan = await send(user,redeem,200,app);
+    assert.ok(plan.tester && plan.plus && !plan.admin && !plan.renewing);
+    assert.equal(plan.source,"tester");
+    assert.ok(!JSON.stringify(plan).includes(invite));
+    await send(user,{op:"admin"},403);
+    for (const i of [1,2,3]) {
+      const chapter=await digest("test"+i);
+      assert.equal((await send(user,{op:"claim",chapter})).allowed,true);
+      assert.equal((await send(user,{op:"check",chapter})).tester,true);
+    }
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM testers").get().n,2);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM gifts").get().n,0);
+  assert.equal((await send({...alice,verified:false},{op:"status"})).tester,false);
+  await send(admin,{op:"block",accountId:reader,reason:"abuse"});
+  await send(alice,redeem,403);
+  await send(alice,{op:"check",chapter:await digest("test1")},403);
+  await send(alice,{op:"delete"});
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM testers").get().n,1);
+  ledger.invite = await digest("replacement");
+  assert.equal((await send(bob,{op:"status"})).source,"free");
+  await send(bob,redeem,400);
+  assert.equal((await send(bob,{op:"claim",chapter:await digest("test4")})).allowed,false);
+  assert.equal((await send({...bob,tester:true},{op:"status"})).source,"tester");
+  await fixture(t).send(bob,redeem,400);
+});
+
 test("configured testers receive unlimited reservations without a subscription", async t => {
   const {send} = fixture(t);
   const tester = {...alice, reader:await digest("tester"), tester:true};

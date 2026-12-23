@@ -37,10 +37,12 @@ export class Membership {
     this.sql = state.storage.sql;
     this.play = new Play(env);
     this.configuredOwner = env.ADMIN_UID_SHA256;
+    this.invite = validDigest(env.TESTER_INVITE_SHA256) ? env.TESTER_INVITE_SHA256 : null;
     this.inflight = new Map();
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS chapters (day INTEGER, reader TEXT, chapter TEXT, PRIMARY KEY(day,reader,chapter));" +
       "CREATE TABLE IF NOT EXISTS gifts (reader TEXT PRIMARY KEY, expires INTEGER NOT NULL);" +
+      "CREATE TABLE IF NOT EXISTS testers (reader TEXT PRIMARY KEY, invite TEXT NOT NULL);" +
       "CREATE TABLE IF NOT EXISTS codes (id TEXT PRIMARY KEY, hash TEXT UNIQUE, hint TEXT, months INTEGER, created INTEGER, " +
         "redeemed INTEGER DEFAULT 0, revoked INTEGER DEFAULT 0, request TEXT UNIQUE, usedBy TEXT);" +
       "CREATE INDEX IF NOT EXISTS recent ON codes(created DESC);" +
@@ -69,6 +71,7 @@ export class Membership {
     this.sql.exec("DELETE FROM deletions WHERE until <= ?", now);
     this.sql.exec("DELETE FROM subscriptions WHERE MAX(checked,expires) < ?", now - 60 * day);
     this.sql.exec("DELETE FROM readers WHERE seen<? AND blocked=0", now - 90 * day);
+    this.sql.exec("DELETE FROM testers WHERE invite<>? OR reader NOT IN (SELECT reader FROM readers)", this.invite || "");
     this.nextCleanup = now + 3_600_000;
   }
 
@@ -121,7 +124,7 @@ export class Membership {
   }
 
   erase(reader, now) {
-    for (const table of ["chapters", "gifts", "attempts", "subscriptions", "readers"]) {
+    for (const table of ["chapters", "gifts", "testers", "attempts", "subscriptions", "readers"]) {
       this.sql.exec("DELETE FROM " + table + " WHERE reader=?", reader);
     }
     this.sql.exec("UPDATE codes SET usedBy=NULL WHERE usedBy=?", reader);
@@ -146,7 +149,7 @@ export class Membership {
     return {
       accountId:reader, admin, tester, plus, source,
       expiresAt:plus && !admin ? Math.max(subscription?.expires || 0, gift?.expires || 0) : 0,
-      renewing:verified && !!subscription?.renewing,
+      renewing:verified && !!subscription?.renewing, hasPlay:verified && !!subscription,
       billingReady:this.play.ready
     };
   }
@@ -298,7 +301,7 @@ export class Membership {
       await this.reconcile(action.token);
       return {ok:true};
     }
-    const {reader, verified, tester=false} = auth;
+    const {reader, verified} = auth;
     const {admin, deletionProtected} = this.role(auth);
     if (removal.has(action.op)) {
       if (deletionProtected) throw protectedAccount();
@@ -336,7 +339,16 @@ export class Membership {
         const revoked = this.sql.exec("UPDATE codes SET revoked=? WHERE id=? AND redeemed=0 AND revoked=0 RETURNING id", now, action.id);
         if (!revoked.toArray().length) throw noCode();
       }
-      if (action.op === "redeem") this.redeem(reader, action, now);
+      if (action.op === "redeem") {
+        if (this.invite && action.hash === this.invite) {
+          // A test invitation is reusable across verified accounts. It never
+          // spends a gift, changes payment dates, or grants administration.
+          if (!verified) throw invalidCode();
+          this.sql.exec("INSERT OR REPLACE INTO testers(reader,invite) VALUES (?,?)", reader, this.invite);
+        } else this.redeem(reader, action, now);
+      }
+      const tester = verified && (auth.tester === true || !!(this.invite &&
+        this.first("SELECT 1 FROM testers WHERE reader=? AND invite=?", reader, this.invite)));
       const plan = {...this.plan(reader, admin, tester, verified, now), deletionProtected, ...access};
       const quota = this.daily(reader, plan.plus, now, action);
       if (access.blocked) return {...plan, ...quota, allowed:false, plus:false, remaining:0, billingReady:false};

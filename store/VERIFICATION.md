@@ -1,8 +1,12 @@
 # Panel Ferry verification
 
+## 2.15.15 · Android 64 and web · December 23, 2026
+
+The signed Android bundle, release APK and debug APK passed package, asset and ad exclusion checks. The release lint report contained 0 errors and 7 warnings. Membership tests cover shared invitation redemption, cross-device authorization, revocation, unverified accounts, moderation and deletion. The Android bridge test covers hiding an existing ad when the account changes. The invitation page is checked at 320 pixels in English and Russian. These automated tests do not establish Google Play approval or the availability of upstream AI providers.
+
 ## 2.15.14 backend release · December 23, 2026
 
-The membership Worker and Cloud AI Worker now support a server-side `TESTER_EMAILS` allowlist. Verified tester accounts receive unlimited chapter reservations and bypass Panel Ferry's Cloud AI request quota. The allowlist is empty until trusted tester addresses are supplied. Provider capacity, safety limits and failures still apply. Membership and Cloud AI unit suites pass 17/17 and 18/18 tests. The Play app was created under the verified developer account, but the signed bundle upload still needs to be completed in Play Console.
+The membership Worker and Cloud AI Worker now support a server-side `TESTER_EMAILS` allowlist. Verified tester accounts receive unlimited chapter reservations and bypass Panel Ferry's Cloud AI request quota. The allowlist is configured separately from Google Groups. Provider capacity, safety limits and failures still apply. Membership and Cloud AI unit suites pass 17/17 and 18/18 tests. The signed build 63 was subsequently published to the internal track.
 
 ## 2.15.14 · Android 63 and web · December 21, 2026
 

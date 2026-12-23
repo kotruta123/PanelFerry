@@ -32,7 +32,7 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
   }
   function ads(){
     const plan=access.plan();
-    const eligible=plan&&!plan.blocked&&!plan.plus&&!plan.tester&&!plan.admin&&FerryAccount.profile()&&!byId("modal").firstChild&&!byId("ferryTour")&&!document.hidden&&
+    const eligible=plan?.source==="free"&&!plan.blocked&&!plan.plus&&!plan.tester&&!plan.admin&&FerryAccount.profile()&&!byId("modal").firstChild&&!byId("ferryTour")&&!document.hidden&&
       ["home","library","shelf"].includes(screen());
     if(nativeAds){
       const next=eligible?screen():"";
@@ -75,11 +75,17 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
       if(access.android())buttons+=action("planManage","Manage in Google Play");
       buttons+=action("planRefresh","Refresh status","","linkbtn");
     }else{
-      heading=plan.plus?(plan.admin?"Panel Ferry Plus · Admin":"Panel Ferry Plus"):"Free plan";
-      if(plan.plus){
+      const testing=plan.tester&&!plan.admin;
+      if(testing){
+        heading="Tester access";
+        detail="No app ads or daily Panel Ferry limits on chapters and Cloud AI during testing. Providers may still limit requests.";
+        if(plan.renewing)detail+="<br>Your existing Google Play subscription still renews.";
+      }else if(plan.plus){
+        heading=plan.admin?"Panel Ferry Plus · Admin":"Panel Ferry Plus";
         detail=plusText;
         if(plan.expiresAt)detail+="<br>"+(plan.renewing?"Renews on ":"Access ends on ")+dateLabel(plan.expiresAt);
       }else{
+        heading="Free plan";
         detail=freeText;
         meter='<div class="plan-usage"><strong>Chapters left today</strong><span>'+
           plan.remaining+' / '+plan.limit+'</span></div><div class="plan-meter" aria-hidden="true">'+
@@ -87,11 +93,11 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
         if(!user.verified)detail+="<br>Verify your email to use Plus.";
       }
       if(plan.admin)buttons+=primary("planAdmin","Admin dashboard");
-      if(access.android()&&plan.source==="google")buttons+=action("planManage","Manage in Google Play");
-      if(access.android()&&user.verified&&plan.billingReady&&!plan.plus){
+      if(access.android()&&(plan.source==="google"||plan.hasPlay))buttons+=action("planManage","Manage in Google Play");
+      if(access.android()&&user.verified&&plan.billingReady&&!plan.plus&&!testing){
         buttons+=primary("planOffer","View Plus details")+action("planRestore","Restore purchases");
       }
-      if(!ios&&user.verified&&!plan.admin&&!plan.renewing)buttons+=action("planCode","Redeem a code");
+      if(!ios&&user.verified&&!plan.admin&&!testing)buttons+=action("planCode","Redeem a code");
       buttons+=action("planRefresh","Refresh status","","linkbtn");
     }
     const reference=plan&&!plan.admin?'<p class="reader-ref"><span>Reader ID</span><code>'+esc(readerRef(plan.accountId))+'</code></p>':"";
@@ -272,7 +278,7 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
         return;
       }
       if(id==="planCode"&&!ios){
-        dialog("Redeem a code",'<label for="giftCode" class="field">Plus gift code</label>'+
+        dialog("Redeem a code",'<label for="giftCode" class="field">Plus gift code or tester invitation</label>'+
           '<input id="giftCode" autocomplete="off" maxlength="80" spellcheck="false"><p id="planError" role="alert" class="error"></p>'+
           primary("planRedeem","Redeem"));
         byId("giftCode").focus();
@@ -280,7 +286,7 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
       }
       if(id==="planRedeem"&&!ios){
         const result=await access.request({op:"redeem",code:byId("giftCode").value.trim()});
-        if(sameView()&&result.plus){closeModal();toast("Plus is active.");}
+        if(sameView()&&result.plus){closeModal();toast(result.tester?"Tester access is active.":"Plus is active.");}
         return;
       }
       if(!access.plan()?.admin)return;

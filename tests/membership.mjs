@@ -1,7 +1,37 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {createServer} from "node:http";
+import {runInNewContext} from "node:vm";
 import {chrome,openChromium} from "./chromium.mjs";
+
+// Exercise the actual Android bridge path, including a tester flag received
+// independently of Plus and an already visible banner during account changes.
+{
+  const calls=[], modal={firstChild:null}, profile={verified:true};
+  let plan=null, screen="home";
+  const api=runInNewContext(readFileSync(new URL("../reader/membership.js",import.meta.url),"utf8")+
+    "\nFerryMembership({screen:()=>screenName()})",{
+    window:{PanelHost:{ads(){}},addEventListener(){}},
+    document:{addEventListener(){},getElementById:id=>id==="modal"?modal:null},
+    MutationObserver:class {observe(){}},
+    FerryAccess:{plan:()=>plan,subscribe(){}},FerryAccount:{profile:()=>profile},
+    FerryDevice:{async call(name,payload){assert.equal(name,"ads");calls.push(payload.op);}},
+    screenName:()=>screen
+  });
+  api.ads();
+  for(const role of [{tester:true},{admin:true},{plus:true},{blocked:true},{source:"tester"},{source:"unknown"}]){
+    plan={source:"free",...role};
+    for(screen of ["home","library","shelf"])api.ads();
+  }
+  assert.deepEqual(calls,[]);
+  plan={source:"free",plus:false};
+  api.ads();api.ads();
+  plan.tester=true;api.ads();
+  screen="library";api.ads();
+  plan.tester=false;api.ads();
+  screen="reader";api.ads();
+  assert.deepEqual(calls,["show","hide","show","hide"]);
+}
 
 if(!chrome){
   console.log("Chromium fixture skipped. Set CHROME_PATH to run the membership regression.");
@@ -79,8 +109,9 @@ try{
         if(extra.allowed)chapters.add(action.chapter);
       }
       if(action.op==="redeem"){
-        if(action.code!=="PF-GIFT")return Response.json({code:"INVALID_CODE"},{status:400});
-        test.plus=true;
+        if(action.code==="PF-T-TEST")test.tester=true;
+        else if(action.code==="PF-GIFT")test.plus=true;
+        else return Response.json({code:"INVALID_CODE"},{status:400});
       }
       if(action.op==="verify"){
         if(action.token!=="verified-token")throw Error("Missing purchase");
@@ -92,7 +123,7 @@ try{
       }
       if(action.op==="revoke")codes[0].revokedAt=Date.now();
       return Response.json({accountId:userId,limit:2,resetsAt:Date.now()+3600000,admin:test.admin,tester:test.tester,remaining:Math.max(0,2-chapters.size),
-        plus:test.plus||test.admin,billingReady:test.billingReady||false,source:test.play?"google":test.plus?"gift":"free",
+        plus:test.plus||test.admin||test.tester,billingReady:test.billingReady||false,source:test.tester?"tester":test.play?"google":test.plus?"gift":"free",
         expiresAt:test.plus?Date.now()+86400000:0,renewing:test.play,blocked:!!test.blocked,
         reason:test.blocked?"spam":"",codes,stats,...extra});
     };
@@ -131,10 +162,20 @@ try{
   assert.match(await evaluate("document.querySelector('#planAd').textContent"),/Реклама.*двух глав.*Скрыть/);
   await language("en");
   await click("settings");
-  await evaluate("test.tester=true; FerryAccess.refresh(true)");
+  await click("planCode");
+  await evaluate("document.querySelector('#giftCode').value='PF-T-TEST'");
+  await click("planRedeem");
+  await until("FerryAccess.plan()?.tester&&!document.querySelector('#giftCode')");
+  assert.match(await evaluate(display),/Tester access.*No app ads.*Cloud AI/);
+  assert.equal(await evaluate("!!document.querySelector('[data-do=planCode]')"),false);
+  await language("ru");
+  assert.match(await evaluate(display),/Доступ тестировщика.*нет рекламы/);
+  await language("en");
   await click("shelf");
   await until("!document.querySelector('#planAd')");
   assert.equal(await evaluate("!!document.querySelector('#planAd')"),false);
+  await evaluate("test.tester=false; FerryAccess.refresh(true)");
+  await until("!!document.querySelector('#planAd')");
   await click("settings");
   await click("planCode");
   await evaluate("document.querySelector('#giftCode').value='invalid'");
