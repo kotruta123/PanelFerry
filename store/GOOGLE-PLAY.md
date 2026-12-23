@@ -1,8 +1,8 @@
 # Panel Ferry on Google Play
 
-Build 2.15.14 (63) · Android package `studio.panelferry.reader` · December 21, 2026
+Build 2.15.14 (63) · Android package `studio.panelferry.reader` · Internal testing published December 23, 2026
 
-Use the [submission checklist](PLAY-SUBMISSION-CHECKLIST.md) for the current blockers and final preflight. The repository contains an unsigned test bundle only; Play upload still requires the private upload key and Play App Signing setup.
+Use the [submission checklist](PLAY-SUBMISSION-CHECKLIST.md) for the current blockers and final preflight. The signed release bundle is published to the active Internal testing track. The upload keystore remains outside the repository.
 
 ## Developer and app profiles
 
@@ -70,9 +70,9 @@ Panel Ferry: Перевод манги
 
 Panel Ferry Plus снимает дневное ограничение на число глав и отключает рекламу приложения. У онлайн-сервисов есть собственные лимиты. Перед покупкой Google Play покажет цену для вашего региона. Подписка продлевается ежемесячно до отмены в Google Play. Доступ сохраняется до конца оплаченного периода.
 
-## Build and sign for internal testing
+## Build and sign for later releases
 
-The public test release contains a debug APK and unsigned AAB. Google Play needs a release AAB signed with your upload identity. Check the existing registered upload certificate before building. Keep the PKCS12 file, password and Google service account key outside this public repository.
+The current internal test release uses a signed AAB and Play App Signing. Later releases need a new version code and the same protected upload identity. Keep the PKCS12 file, password and Google service account key outside this public repository.
 
 The listing below assumes production AdMob IDs are configured in the release build. If you publish with the IDs empty, ads are disabled; change the ads declaration and remove the ad-removal claim from the listing until a later release with the consent and AdMob setup completed.
 
