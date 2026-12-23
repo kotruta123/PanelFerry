@@ -2,16 +2,16 @@
 
 Panel Ferry 2.15.15 (version code 64), package `studio.panelferry.reader` · local preflight and Play Console audit on December 23, 2026
 
-This is a release-readiness checklist, not proof of Play Console approval. The Play Console account `hero.devour@gmail.com` is signed in, has no policy issues, and contains the app. The signed bundle was built locally with a new upload key kept outside the repository. On December 23, 2026, version `63 (2.15.14)` was published to the active Internal testing track. The track has one configured tester in the `Panel Ferry core testers` email list.
+This is a release-readiness checklist, not proof of Play Console approval. The Play Console account `hero.devour@gmail.com` is signed in, has no policy issues, and contains the app. The signed bundle was built locally with a new upload key kept outside the repository. On December 23, 2026, version `64 (2.15.15)` was published to the active Internal testing track. The track has one configured tester in the `Panel Ferry core testers` email list.
 
 ## Release artifact (blocking)
 
 - [ ] Review the signed build, final listing and supported content against the current [ML Kit translation terms](https://developers.google.com/ml-kit/language/translation/translation-terms) and [Google attribution guidelines](https://cloud.google.com/translate/attribution). Include the provider notice and links in both store languages. Verify credit, disclaimer access and provider identification on mixed, cached and exported results.
 - [x] Build a **release** Android App Bundle with the authorized upload key. The archived build 63 artifact is `outputs/2.15.14/play63/app-release.aab`, SHA-256 `3D17E7A63BD5BFA637D4F8B8D43F5B0DCFE71F9A5E5FDD4BBB5F614B666AB87C`. Its upload certificate SHA-256 is `5A:73:34:20:29:33:68:E6:08:C2:A5:50:05:BE:89:08:50:6E:5C:2C:3F:AA:94:96:01:79:CE:80:FC:70:3C:08`.
 - [x] Accept Play App Signing terms during app creation. Play App Signing is enabled for the new app. Keep the local upload certificate and the Play app-signing certificate recorded separately after the first upload.
-- [x] Confirm that version code 63 is greater than the highest code in the new Play record. Increment `android/app/build.gradle` before any later upload if Play reports a higher code.
+- [x] Confirm that version code 64 is greater than the highest code in the new Play record. Increment `android/app/build.gradle` before any later upload if Play reports a higher code.
 - [x] Keep the R8 mapping file for the exact bundle that is uploaded. The archived build 63 mapping file is `outputs/2.15.14/play63/mapping.txt`.
-- [x] Upload and publish version 63 to the active Internal testing track. Play Console reports the release as available to internal testers.
+- [x] Upload and publish version 64 to the active Internal testing track. Play Console reports the release as available to internal testers.
 - [ ] Upload native debug symbols. Play Console currently shows this as a warning because the bundle contains native code.
 - [x] Keep advertising disabled throughout the Android test rollout. Release builds with no `PANELFERRY_ADMOB_APP_ID` and `PANELFERRY_ADMOB_BANNER_ID` make no ad requests; if ads are enabled, supply production IDs, complete UMP consent configuration and declare the corresponding data collection.
 
@@ -50,7 +50,7 @@ These pages are generated in `outputs/pages/` and currently return HTTP 200 on t
 
 - [ ] Complete the App content questionnaire: target audience, content rating, ads, privacy policy and any reviewer access instructions. Base answers on the actual release, not the debug APK.
 - [ ] Complete Data safety from [PRIVACY.md](PRIVACY.md) and the final dependency/configuration set. Review account email, cloud-synced reading data, optional submitted text/artwork, diagnostics, Google ML Kit telemetry, purchase records and advertising identifiers when ads are enabled. Mark optional collection and sharing accurately.
-- [ ] If the release keeps `TranslationService` as a foreground data-sync service, complete the foreground-service declaration and provide the requested start/stop demonstration. Do not claim a foreground service that is not present in the uploaded build.
+- [ ] If the release keeps `TranslationService` as a foreground data-sync service, complete the foreground-service declaration and provide the requested start/stop demonstration. The Pages deployment for this commit will expose `videos/translation-pause.mp4` and `videos/translation-network.mp4` as public demonstrations. Do not claim a foreground service that is not present in the uploaded build.
 - [ ] Create and activate the exact Play subscription only when the membership Worker, Google Play Developer API, Pub/Sub notifications and refund/restore handling are ready. Verify purchase, acknowledgment, pending payment, cancellation, renewal, expiry, refund and restore with license testers.
 - [ ] Provide a reviewer account that does not require a one-time code and has access to a permitted sample. Keep administrator credentials out of the listing and review notes.
 - [ ] Review publisher/catalog permissions and imported-content rights before production distribution.
