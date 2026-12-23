@@ -56,7 +56,7 @@ try{
     const stats={activeSubscriptions:3,activeGifts:1,availableCodes:1,redeemedCodes:2,readersToday:8,chaptersToday:10};
     const codes=[],chapters=new Set();
     const browserFetch=window.fetch;
-    window.test={admin:false,plus:false,play:false,status:"none",calls:[],billing:[],active:true};
+    window.test={admin:false,tester:false,plus:false,play:false,status:"none",calls:[],billing:[],active:true};
     FerryAccount.profile=()=>test.active?{verified:true,email:"reader@example.invalid"}:null;
     FerryAccount.membershipSession=async()=>({token:"fixture",uid:"reader",signal:new AbortController().signal});
     window.fetch=async(url,init)=>{
@@ -91,7 +91,7 @@ try{
         codes.unshift({id:"a".repeat(24),hint:"CODE"+action.months,months:action.months,createdAt:Date.now()});
       }
       if(action.op==="revoke")codes[0].revokedAt=Date.now();
-      return Response.json({accountId:userId,limit:2,resetsAt:Date.now()+3600000,admin:test.admin,remaining:Math.max(0,2-chapters.size),
+      return Response.json({accountId:userId,limit:2,resetsAt:Date.now()+3600000,admin:test.admin,tester:test.tester,remaining:Math.max(0,2-chapters.size),
         plus:test.plus||test.admin,billingReady:test.billingReady||false,source:test.play?"google":test.plus?"gift":"free",
         expiresAt:test.plus?Date.now()+86400000:0,renewing:test.play,blocked:!!test.blocked,
         reason:test.blocked?"spam":"",codes,stats,...extra});
@@ -130,6 +130,11 @@ try{
   await language("ru");
   assert.match(await evaluate("document.querySelector('#planAd').textContent"),/Реклама.*двух глав.*Скрыть/);
   await language("en");
+  await click("settings");
+  await evaluate("test.tester=true; FerryAccess.refresh(true)");
+  await click("shelf");
+  await until("!document.querySelector('#planAd')");
+  assert.equal(await evaluate("!!document.querySelector('#planAd')"),false);
   await click("settings");
   await click("planCode");
   await evaluate("document.querySelector('#giftCode').value='invalid'");

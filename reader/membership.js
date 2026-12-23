@@ -32,7 +32,7 @@ function FerryMembership({dialog,closeModal,action,esc,toast,screen,go,authDialo
   }
   function ads(){
     const plan=access.plan();
-    const eligible=plan&&!plan.blocked&&!plan.plus&&FerryAccount.profile()&&!byId("modal").firstChild&&!byId("ferryTour")&&!document.hidden&&
+    const eligible=plan&&!plan.blocked&&!plan.plus&&!plan.tester&&!plan.admin&&FerryAccount.profile()&&!byId("modal").firstChild&&!byId("ferryTour")&&!document.hidden&&
       ["home","library","shelf"].includes(screen());
     if(nativeAds){
       const next=eligible?screen():"";
