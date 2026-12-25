@@ -44,8 +44,8 @@ def main():
     cli.add_argument("--test-packages", action="store_true",
                      help="Check a debug APK and unsigned CI bundle without requiring release signing")
     cli.add_argument("--ad-free", action="store_true", help="Reject advertising permissions, IDs and SDKs in test packages")
-    cli.add_argument("--version",default="2.15.15")
-    cli.add_argument("--build",type=int,default=64)
+    cli.add_argument("--version",default="2.15.16")
+    cli.add_argument("--build",type=int,default=65)
     cli.add_argument("--signer",default=SIGNER,help="Expected SHA-256 of the authorized APK signing certificate")
     args=cli.parse_args()
     if not args.test_packages and not args.bundletool:

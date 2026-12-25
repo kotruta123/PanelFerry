@@ -1,5 +1,10 @@
 /* Signed-in readers share opted-in text and context with AI Horde. */
 const FerryHorde=(()=>{
+  function schedule(fn,ms){
+    if(typeof FerryDevice!=="undefined"&&FerryDevice.deadline)return FerryDevice.deadline(fn,ms);
+    const timer=setTimeout(fn,ms);
+    return ()=>clearTimeout(timer);
+  }
   const base="https://oai.aihorde.net/v1/";
   const flash="Qwen/Qwen3.8-Flash-Next";
   const preferred=["Qwen/Qwen4-35B-A3B",flash,"koboldcpp/Qwen4-35B-A3B",
@@ -275,6 +280,16 @@ const FerryHorde=(()=>{
     const word=syllables.join(separator);
     return word[0].toUpperCase()+word.slice(1);
   }
+  // Only called on high-confidence text within a ruled form.
+  const formLabels=new Map([
+    ["받는사람",["To","Кому"]],["보내는사람",["From","От кого"]],
+    ["소속",["Affiliation","Организация"]],["작성일",["Date","Дата"]],
+    ["제목",["Subject","Тема"]],["이름",["Name","Имя"]],
+    ["주소",["Address","Адрес"]],["연락처",["Contact","Контакты"]]
+  ]);
+  function fieldLabel(text,to){
+    if(to==="ru"||to==="en")return formLabels.get(text.replace(/\s/gu,""))?.[to==="ru"?1:0];
+  }
   function badgeName(row,to){
     if(!row.nameBadge||row.incomplete||row.lang!=="ko"||!(row.confidence>=.85))return;
     return fullName(row.text,to);
@@ -351,6 +366,10 @@ const FerryHorde=(()=>{
     const scene=[context,...texts].join("\n").replace(/[ \t]/gu,"");
     const notes=[];
     const speech=texts.join("\n");
+    if(/(?:받는사람|보내는사람|편지지|편지쓰|인터넷편지)/u.test(scene)){
+      notes.push("This scene includes a letter. Keep sender and recipient distinct. Infer omitted subjects from the writer and the addressee. Preserve every paragraph, form label and proper name.");
+      if(/전화해|연락해/u.test(speech))notes.push("An imperative ending in 해 asks the addressee to act. 나한테 means to me, never the reverse.");
+    }
     if(/끊지마/u.test(scene)&&/말(?:[.!…\n]|$)/u.test(scene)&&!/(?:전화|통화|수화기)/u.test(scene))
       notes.push("A separate 말 after 끊지 마세요 completes the command to stop interrupting the speaker. Keep both halves in their original balloons.");
     if(/사람도아닙니까/u.test(scene))
@@ -696,6 +715,9 @@ const FerryHorde=(()=>{
     ["후읍읍",["Mmmph","Мммф"]],["하웅",["Ahh","Ах"]],["움찔",["Flinch","Вздрог"]]
   ]);
   const drawnSounds=new Map([
+    ["빠직",["Snap","Хрясь"]],["사각",["Scribble","Скр-скр"]],["사각사각",["Scribble scribble","Скр-скр"]],
+    ["사락",["Rustle","Шурх"]],["바스락",["Rustle","Шорох"]],["덜컥",["Clunk","Клац"]],
+    ["수군수군",["Whisper whisper","Шушуканье"]],["벌떡",["Spring up","Вскочил"]],
     ["빙글",["Twirl","Круть"]],["우웅",["Mmm","М-м-м"]],["우우웅",["Bzzz","Вж-ж"]],["흐응",["Hmm","Хм-м"]],
     ["퍽",["Wham!","Бах!"]],["퍽퍽",["Bam bam!","Бах-бах!"]],["꺄르르",["Giggle","Хи-хи"]],["두근",["Thump","Тук"]],
     ["짜안",["Ta-da!","Та-дам!"]],["스으으",["Swoosh","Шу-ух"]],
@@ -1019,7 +1041,7 @@ const FerryHorde=(()=>{
     const cloud=new AbortController(),horde=new AbortController();
     const stop=()=>{cloud.abort();horde.abort();};
     signal.addEventListener("abort",stop,{once:true});
-    const timeout=setTimeout(()=>cloud.abort(),12000);
+    const timeout=schedule(()=>cloud.abort(),12000);
     let grace;
     try{
       const {from,to,context="",dialogue,texts}=batch;
@@ -1030,7 +1052,7 @@ const FerryHorde=(()=>{
           if(r.texts.every((line,i)=>line&&FerryDevice.usableDialogue(line,texts[i],from,to))){
             // A complete, validated cloud answer keeps a slow queued
             // queue from holding the final few panels indefinitely.
-            grace=setTimeout(()=>horde.abort(),texts.length<=2?3500:6500);
+            grace=schedule(()=>horde.abort(),texts.length<=2?3500:6500);
           }
           return r.texts;
         }).catch(()=>undefined);
@@ -1047,7 +1069,7 @@ const FerryHorde=(()=>{
       result.agreement=second.every((line,i)=>line&&line.trim()===result.texts[i]?.trim());
       return result;
     }finally{
-      clearTimeout(timeout);clearTimeout(grace);
+      timeout();grace?.();
       signal.removeEventListener("abort",stop);
     }
   }
@@ -1080,26 +1102,28 @@ const FerryHorde=(()=>{
     }
   }
   async function queued(batch,signal,waiting){
+    const deadline=Number.isFinite(batch.repairLimit)?Date.now()+batch.repairLimit:Infinity;
     // Keep the current scene in place during a short cooldown, including
     // one inherited from a paused request. After three busy responses, only
     // a successful probe after the deadline re-enables automatic waits.
     let waits=0,refreshed=false;
     for(;;){
-      const delay=waitUntil-Date.now();
+      const delay=waitUntil-Date.now(),remaining=deadline-Date.now();
+      if(remaining<=0)throw Error("AI Horde took too long. Retry remaining.");
       if(delay>0){
-        if(delay>90000||busyResponses>=3||waits>=2)throw Error("AI Horde is busy. Retry remaining shortly.");
+        if(delay>90000||delay>=remaining||busyResponses>=3||waits>=2)throw Error("AI Horde is busy. Retry remaining shortly.");
         waits++;
         waiting?.(Math.ceil(delay/1000));
         await new Promise((resolve,reject)=>{
-          const cancel=()=>{clearTimeout(timer);reject(Error("Paused."));};
-          const timer=setTimeout(()=>{signal.removeEventListener("abort",cancel);resolve();},delay);
+          const cancel=()=>{timer();reject(Error("Paused."));};
+          const timer=schedule(()=>{signal.removeEventListener("abort",cancel);resolve();},delay);
           if(signal.aborted)cancel();
           else signal.addEventListener("abort",cancel,{once:true});
         });
         continue; // Another request may have extended the provider's deadline.
       }
       try{
-        const answer=await attempt(batch,signal);
+        const answer=await attempt(Number.isFinite(remaining)?{...batch,repairLimit:remaining}:batch,signal);
         busyResponses=0;
         return answer;
       }catch(error){
@@ -1111,7 +1135,7 @@ const FerryHorde=(()=>{
       }
     }
   }
-  async function attempt({from,to,texts,context,positions,captions,dialogue,mode,revision=false,finalPass=false,recovery=false},signal,first){
+  async function attempt({from,to,texts,context,positions,captions,dialogue,mode,revision=false,finalPass=false,recovery=false,repairLimit},signal,first){
     const controller=new AbortController();
     const cancel=()=>controller.abort();
     if(signal.aborted)cancel();
@@ -1122,7 +1146,8 @@ const FerryHorde=(()=>{
     // previously spent over five minutes on three consecutive timeouts.
     const generationLimit=mode==="fast"?38000:mode==="all"?revision||texts.length<=2?40000:75000:
       revision||recovery?45000:texts.length<=4?65000:85000;
-    const timer=setTimeout(cancel,first?reviewLimit:generationLimit),combined=controller.signal;
+    const maxWait=Number.isFinite(repairLimit)?Math.min(generationLimit,repairLimit):generationLimit;
+    const timer=schedule(cancel,first?reviewLimit:maxWait),combined=controller.signal;
     let requested;
     try{
       const primary=first?.reviewer||await select(combined,from,to);
@@ -1325,9 +1350,9 @@ const FerryHorde=(()=>{
         }
         throw Error("AI Horde took too long. Retry remaining.");
       }
-      if(error instanceof TypeError)throw Error("Could not reach AI Horde. Check your connection.");
+      if(error instanceof TypeError||error?.name==="TypeError")throw Error("Could not reach AI Horde. Check your connection.");
       throw error;
-    }finally{clearTimeout(timer);signal.removeEventListener("abort",cancel);}
+    }finally{timer();signal.removeEventListener("abort",cancel);}
   }
   // Compact Korean pivots sometimes turn a stammered vocative into a
   // repeated pronoun. Only rebuild a complete arrival question if the
@@ -1572,8 +1597,24 @@ const FerryHorde=(()=>{
       const repair=line.includes("출발")?reversedDeparture(line,draft,to):lostAddress(line,draft,to);
       if(repair)return repair;
     }
+    // A pivot can turn a request to call the writer into a promise
+    // to call oneself. Only repair this complete, unambiguous imperative
+    // and retain the rest of the translated paragraph verbatim.
+    if(draft){
+      const source=text.replace(/\s/gu,"");
+      const call=/(?:^|[.!?。！？])(?:되면|가능하면)?(?:나한테|내게|저한테)(제일먼저|먼저)?전화해(?:줘|주세요|요)?[.!]?$/u;
+      const address=call.exec(source.replace(/알지\?$/u,""));
+      if(address){
+        const first=!!address[1];
+        const when=/되면|가능하면/u.test(address[0]);
+        if(to==="ru")return draft.replace(/(^|[.!?]\s+)я позвоню (?:себе|мне)(?: перв(?:ым|ой))?(?=[.!]|$)/iu,
+          (_,start)=>start+(when?"Как только сможешь, позвони":"Позвони")+(first?" сначала":"")+" мне");
+        return draft.replace(/(^|[.!?]\s+)I(?:['’]ll| will) call (?:me|myself)(?: first)?(?=[.!]|$)/iu,
+          (_,start)=>start+"Call me"+(first?" first":"")+(when?" as soon as you can":""));
+      }
+    }
     return koreanLettering(text,to)||spokenKorean(text,draft,to,scene);
   }
-  return {translate,soundEffect,localDialogue,institutionTitle,badgeName,rejectCopies,maxLines,maxCharacters,feedback,
+  return {translate,soundEffect,localDialogue,institutionTitle,badgeName,fieldLabel,rejectCopies,maxLines,maxCharacters,feedback,
     retryDelay:()=>Math.max(0,waitUntil-Date.now()),canRetry:()=>Date.now()>=waitUntil};
 })();

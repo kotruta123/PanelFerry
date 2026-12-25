@@ -25,6 +25,33 @@ final class TranslationWork {
     private boolean hidden;
     private PowerManager.WakeLock processing;
     private long acquired;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final android.util.SparseArray<Runnable> deadlines = new android.util.SparseArray<>();
+
+    // WebView throttles JavaScript timers after the activity is hidden.
+    // Only the active chapter may schedule bounded, one-shot callbacks.
+    // The callbacks never acquire or extend a wake lock.
+    void deadline(int key, int delay) {
+        Runnable old = deadlines.get(key);
+        if (old != null) {
+            handler.removeCallbacks(old);
+            deadlines.remove(key);
+        }
+        if (delay == 0 || work == null || deadlines.size() >= 32 || activity.isDestroyed()) return;
+        String owner = run;
+        Runnable task = () -> {
+            deadlines.remove(key);
+            if (work != null && owner.equals(run) && !activity.isDestroyed())
+                activity.emit("panelChapterDeadline", ReaderActivity.message("id", Integer.toString(key)));
+        };
+        deadlines.put(key, task);
+        handler.postDelayed(task, delay);
+    }
+
+    private void clearDeadlines() {
+        handler.removeCallbacksAndMessages(null);
+        deadlines.clear();
+    }
 
     TranslationWork(ReaderActivity activity) {
         this.activity = activity;
@@ -90,6 +117,7 @@ final class TranslationWork {
             return;
         }
         releaseWork();
+        clearDeadlines();
         run = id;
         work = status;
         preferences().edit().putString(INTERRUPTED, status.getString("token")).apply();
@@ -151,6 +179,7 @@ final class TranslationWork {
 
     private void stop(boolean forget) {
         releaseWork();
+        clearDeadlines();
         if (work == null) return;
         if (forget) preferences().edit().remove(INTERRUPTED).apply();
         work = null;

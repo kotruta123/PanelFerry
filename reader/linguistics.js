@@ -1,7 +1,7 @@
 /* Local script detection and image-region recognition. No document leaves the device. */
 (() => {
   "use strict";
-  const recognitionVersion=62;
+  const recognitionVersion=63;
   const aliases = {jp:"ja", kr:"ko", cn:"zh", eng:"en", rus:"ru"};
   const ocrCodes = {en:"eng", ru:"rus", ja:"jpn", ko:"kor", zh:"chi_sim", fr:"fra", de:"deu", ro:"ron", es:"spa", it:"ita", uk:"ukr", pt:"por", pl:"pol", tr:"tur", ar:"ara", vi:"vie", th:"tha", id:"ind", hi:"hin"};
   const lex = {en:"the a is are was were in on and to for of this with you your not we it what hello world they she he I am how thanks thank yes no where when chapter book morning here boat ferry last leave read today home",fr:"le la les des une est pour avec vous dans mais que et sur ne pas du bonjour monde merci salut chapitre",es:"el la los las con para una que por del pero está como de y en hola mundo gracias capítulo me mi mí no soy quién puedo vuelto vuelvo loca cuerpo obedece ella él tú nosotros cómo eso más al bien se lo te quiero ven ve voy tío tía",de:"der die das des ein eine ist und für im auf mit von den nicht hallo welt danke kapitel",it:"il lo gli un una che per con non nella delle sono di ma ciao mondo grazie capitolo",ro:"și şi este sunt pentru din cu la un unei care pe în ce sau fără bună lume mersi capitolul",pt:"os uma que para com não dos das você por na no um"};
@@ -246,8 +246,17 @@
     });
   }
   async function timed(task,ms,message) {
-    let t; try {return await Promise.race([task,new Promise((_,no)=>t=setTimeout(()=>no(Error(message)),ms))]);}
-    finally{clearTimeout(t);}
+    let cancel;
+    const timeout=new Promise((_,no)=>{
+      const expire=()=>no(Error(message));
+      if(typeof FerryDevice!=="undefined"&&FerryDevice.deadline)cancel=FerryDevice.deadline(expire,ms);
+      else{
+        const t=setTimeout(expire,ms);
+        cancel=()=>clearTimeout(t);
+      }
+    });
+    try{return await Promise.race([task,timeout]);}
+    finally{cancel?.();}
   }
   async function pack(code,detailed=false) {
     const local=["eng","spa","kor"].includes(code)&&!detailed,storage=detailed?"best:"+code:code;
@@ -1450,6 +1459,38 @@
       rows.splice(0,rows.length,{text:expected,lang:"en",confidence:data.confidence/100,box,ink});
       rows.review=checkLineCoverage(rows,rows.evidence);
     }
+    // A separate recognizer gets just the weak lines. Packing the crops
+    // amortizes the ML Kit bridge and retains source coordinates. Never
+    // let a whole-page native result displace a confirmed Paddle line.
+    async function nativeGaps(img,boxes){
+      if(!device.nativeOCR||!boxes?.length)return [];
+      const W=img.naturalWidth,H=img.naturalHeight;
+      const crops=[];
+      for(const [x,y,w,h] of boxes.slice(0,6)){
+        const a=w*W,b=h*H;
+        if(a<10||b<7||b>150||a>14*b||x<0||y<0||x+w>1.001||y+h>1.001)continue;
+        const scale=Math.min(4,960/a,72/b);
+        crops.push({x,y,w,h,dx:Math.round(a*scale),dy:Math.round(b*scale)});
+      }
+      if(!crops.length)return [];
+      const c=document.createElement("canvas");
+      c.width=64+Math.max(...crops.map(crop=>crop.dx));c.height=128*crops.length;
+      const ctx=c.getContext("2d");
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);
+      for(const [i,{x,y,w,h,dx,dy}] of crops.entries())
+        ctx.drawImage(img,x*W,y*H,w*W,h*H,32,i*128+24,dx,dy);
+      const image=c.toDataURL("image/png").split(",")[1];
+      const result=await device.call("vision",{script:"ko",image});check();
+      const hits=[];
+      for(const row of result.lines||[]){
+        if(!(row.confidence>=.87)||!/^\s*[가-힣][가-힣\s]{1,24}[.!?…]*\s*$/u.test(row.text))continue;
+        const [l,t,a,b]=row.box,slot=Math.floor((t+b/2)*c.height/128),crop=crops[slot];
+        if(!crop||l*c.width<27||t*c.height<slot*128+18||(l+a)*c.width>crop.dx+37||
+          (t+b)*c.height>slot*128+crop.dy+30||a*c.width<crop.dx*.65||b*c.height<crop.dy*.38)continue;
+        hits.push({text:row.text.trim(),confidence:row.confidence,box:[crop.x,crop.y,crop.w,crop.h]});
+      }
+      return hits;
+    }
     async function scanPanel(img,language,detailed,probeRaw){
       if((language==="ko"||probeRaw)&&paddle){
         const rows=await paddle.read(img,detailed);check();
@@ -1463,17 +1504,31 @@
               kept.promotionTop=edge;
               return kept;
             }
-            if(img.naturalHeight<img.naturalWidth&&rows.some(r=>/^MANGA$/i.test(r.text))&&
-              rows.some(r=>/MANH[UW]A/i.test(r.text))){
+            if(!page.local&&img.naturalHeight<img.naturalWidth&&
+              (FerryDialogue.promotion(rows.map(r=>r.text).join(" "))||
+              rows.some(r=>/^MANGA$/i.test(r.text))&&rows.some(r=>/MANH[UW]A/i.test(r.text)))){
               const skip=[];skip.promotion=true;return skip;
             }
           }
           const cover=illustratedTitle(img,rows);
           if(cover)return cover;
-          let result=FerryPaddle.regions(rows,img.naturalWidth,img.naturalHeight);
-          if((result.review||result.rescan)&&paddle.canRefine?.(img)!==false){
-            const retry=await paddle.read(img,!detailed,result.rescan?undefined:result.uncertain);check();
-            if(retry)result=FerryPaddle.regions(FerryPaddle.reconcile(rows,retry),img.naturalWidth,img.naturalHeight);
+          let reading=rows,result=FerryPaddle.regions(rows,img.naturalWidth,img.naturalHeight);
+          const focus=result.focus||result.uncertain;
+          if((result.review||result.rescan)&&paddle.canRefine?.(img,focus)!==false){
+            const retry=await paddle.read(img,!detailed,focus);check();
+            if(retry){
+              reading=FerryPaddle.reconcile(rows,retry);
+              result=FerryPaddle.regions(reading,img.naturalWidth,img.naturalHeight);
+              result.refined=true;
+            }
+          }
+          if(result.review&&result.uncertain?.length&&device.nativeOCR){
+            const hits=await nativeGaps(img,result.uncertain).catch(()=>[]);
+            check();
+            if(hits.length){
+              result=FerryPaddle.regions(FerryPaddle.reconcile(reading,hits),img.naturalWidth,img.naturalHeight);
+              result.refined=true;
+            }
           }
           if(result.length){
             titleCard(img,result);
@@ -1734,7 +1789,7 @@
               }
             }
           }else{
-            const blob=await bytes;check();
+            const blob=await timed(bytes,45000,"Panel download timed out.");check();
             digest=await imageDigest(blob);
             if(digest)old=await cached(digest);
             check();
@@ -1792,6 +1847,7 @@
                       }
                     }
                   }
+                  p.refined=!!p.regions.refined;
                   p.ocrReview=p.regions.review||checkLineCoverage(p.regions,evidence,uncertain)||p.regions.some(r=>
                     r.lang==="ko"&&/\d[)）]/u.test(r.text)&&!/[（(]/u.test(r.text));
                 }
@@ -1856,6 +1912,10 @@
             }
           }
           Object.assign(original,{width,height,regions,ocrReview,promotion,promotionTop,digest,ocr:"ready"});
+          // The alternative detector and focused retry have already run on
+          // these exact bytes. Do not repeat both passes at chapter end.
+          if(p.refined&&ocrReview)original.scanRefined=true;
+          else delete original.scanRefined;
           delete original.ocrIssue;
           if(retainedBlob)hooks.blob?.(i,retainedBlob);
           vote(regions);languages();

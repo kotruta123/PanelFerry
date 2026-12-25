@@ -1,8 +1,8 @@
 # Panel Ferry on Google Play
 
-Build 2.15.15 (64) · Android package `studio.panelferry.reader` · Ad-free testing candidate
+Build 2.15.16 (65) · Android package `studio.panelferry.reader` · Ad-free testing candidate
 
-Use the [submission checklist](PLAY-SUBMISSION-CHECKLIST.md) for the current blockers and final preflight. Build 63 was published to Internal testing. Check Play Console for the current rollout of build 64. The upload keystore remains outside the repository.
+Use the [submission checklist](PLAY-SUBMISSION-CHECKLIST.md) for the current blockers and final preflight. Build 64 reached Internal testing and closed Alpha. Check Play Console for build 65 availability. The upload keystore remains outside the repository.
 
 ## Developer and app profiles
 

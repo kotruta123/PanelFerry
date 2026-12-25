@@ -1311,7 +1311,7 @@ const FerryLettering=(()=>{
       const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.drawImage(img,x,y,w,h,0,0,w,h);
       const lines=(region.ink?.length?region.ink:[region.box]).map(([l,t,a,b])=>[l*W-x,t*H-y,a*W,b*H]);
       let pixels=ctx.getImageData(0,0,w,h).data;
-      if(region.nameBadge){
+      if(region.nameBadge&&!region.field){
         if(wide||lines.length!==1||region.confidence<.85)return null;
         const tag=badgeLayer(pixels,w,h,lines[0]);
         return tag&&{...tag,box:[x/W,y/H,w/W,h/H],w,h};
@@ -1646,6 +1646,64 @@ const FerryLettering=(()=>{
     return layout;
   }
 
+  // Pale coloured credits can look like white paper to a luminance-only
+  // mask. Look for an isolated block of pink print on white paper. Never
+  // cover the corner of a larger logo or a different, adjacent caption.
+  function colouredPrint(img,row,others){
+    if(!row.paddle||row.outlined||row.glowing||row.graphic||row.field||!row.ink?.length||
+       row.effect&&row.effect!=="pink"&&row.effect!=="title")return;
+    const W=img.naturalWidth,H=img.naturalHeight;
+    const [x,y,w,h]=row.box,unit=h*H/row.ink.length;
+    if(unit<12||w*W<35||w*h*W*H>550000)return;
+    const pad=Math.ceil(Math.min(50,Math.max(12,unit*.55)));
+    const left=Math.max(0,Math.floor(x*W)-pad),top=Math.max(0,Math.floor(y*H)-pad);
+    const width=Math.min(W,Math.ceil((x+w)*W)+pad)-left,height=Math.min(H,Math.ceil((y+h)*H)+pad)-top;
+    const c=document.createElement("canvas");
+    // Reject ordinary speech before reading a full second bitmap.
+    c.width=24;c.height=16;
+    const ctx=c.getContext("2d",{willReadFrequently:true});
+    ctx.drawImage(img,x*W,y*H,w*W,h*H,0,0,24,16);
+    const pink=(data,i)=>data[i]>140&&data[i]-data[i+1]>18&&data[i+2]-data[i+1]>3&&data[i]>data[i+2]+8;
+    const probe=ctx.getImageData(0,0,24,16).data;
+    let hits=0,white=0;
+    for(let i=0;i<probe.length;i+=4){
+      if(pink(probe,i))hits++;
+      if(Math.min(probe[i],probe[i+1],probe[i+2])>=233)white++;
+    }
+    if(hits<10||white<105)return;
+    c.width=width;c.height=height;ctx.drawImage(img,-left,-top);
+    const data=ctx.getImageData(0,0,width,height).data;
+    c.width=c.height=1;
+    let l=width,t=height,r=0,b=0,ink=0,solid=0,red=0,green=0,blue=0;
+    const spans=row.ink.map(([a,d,u,v])=>[a*W-left-3,d*H-top-3,(a+u)*W-left+3,(d+v)*H-top+3]);
+    let outside=0;
+    for(let j=0;j<height;j++)for(let k=0;k<width;k++){
+      const i=4*(j*width+k);
+      if(!pink(data,i))continue;
+      if(!spans.some(([a,d,u,v])=>k>=a&&k<=u&&j>=d&&j<=v))outside++;
+      ink++;
+      if(data[i]-data[i+1]>50){solid++;red+=data[i];green+=data[i+1];blue+=data[i+2];}
+      l=Math.min(l,k);t=Math.min(t,j);r=Math.max(r,k);b=Math.max(b,j);
+    }
+    if(ink<w*W*h*H*.04||solid<20)return;
+    // null explicitly vetoes the generic eraser on clipped coloured art.
+    if(outside>ink*.09||l<3||t<3||r>=width-3||b>=height-3||row.confidence<.8)return null;
+    l-=3;t-=3;r+=3;b+=3;
+    const a=r-l+1,d=b-t+1,box=[(left+l)/W,(top+t)/H,a/W,d/H];
+    if(others.some(other=>other!==row&&validBox(other.box)&&FerryDialogue.coverage(box,other.box)>.001))return null;
+    const rgba=new Uint8ClampedArray(a*d*4);
+    for(let j=t;j<=b;j++)for(let k=l;k<=r;k++){
+      const i=4*(j*width+k);
+      if(Math.min(data[i],data[i+1],data[i+2])>=248)continue;
+      // Reject graphics and textured backgrounds. Erase only the sampled
+      // hue and its pale antialiasing, leaving unrelated ink untouched.
+      if(!pink(data,i)&&(data[i]<223||data[i]+5<data[i+1]||data[i+2]+5<data[i+1]))return null;
+      const p=4*((j-t)*a+k-l);rgba.fill(255,p,p+4);
+    }
+    const colour=hexColor([red,green,blue].map(v=>Math.round(v/solid)));
+    return {box,frame:box,w:a,h:d,rgba,inset:0,foreground:colour,
+      style:{cap:Math.round(unit*1.18),weight:700},printedColour:true};
+  }
   function inspect(img,region,others){
     if(!img?.complete||!img.naturalWidth||region?.incomplete||!validBox(region?.box)||!Array.isArray(others))return null;
     if(!cache.has(img))cache.set(img,new WeakMap());const values=cache.get(img);
@@ -1665,7 +1723,9 @@ const FerryLettering=(()=>{
         }
       }
       // The detector already pads its boxes. Trim that padding when it hits a sloping border.
-      if(source)for(const {scale,extra,foil} of attempts){
+      const coloured=source&&colouredPrint(img,source,nearby);
+      if(coloured!==undefined)result=coloured;
+      else if(source)for(const {scale,extra,foil} of attempts){
         const box=candidate(source,nearby,img.naturalWidth,img.naturalHeight,scale,extra);
         if(!box)continue;
         const layer=sampleRepair(img,source,box,!!extra,foil);
@@ -1675,7 +1735,11 @@ const FerryLettering=(()=>{
           break;
         }
         const space=balloonSpace(img,layer,source,nearby);
-        if(space){result={...layer,...space};break;}
+        if(space){
+          result={...layer,...space};
+          if(source.leftAligned)result.leftEdge=source.box[0];
+          break;
+        }
       }
     }catch{}
     values.set(region,{src,layout,ink:region.ink,graphic:region.graphic,result});return result;
@@ -1932,6 +1996,7 @@ const FerryLettering=(()=>{
   function letteredCanvas(img,layer,text){
     const [x,y,w,h]=layer.frame,W=img.naturalWidth,H=img.naturalHeight;
     const [textLeft,textTop,textWidth,textHeight]=layer.textFrame||layer.frame;
+    const left=layer.leftEdge==null?null:Math.max(0,Math.round((layer.leftEdge-textLeft)*W));
     const middle=(textLeft-x+textWidth/2)*W;
     const center=(textTop-y+textHeight/2)*H;
     const c=document.createElement("canvas");c.width=Math.round(w*W);c.height=Math.round(h*H);
@@ -1976,7 +2041,7 @@ const FerryLettering=(()=>{
         layer.style&&!layer.effect&&!layer.tint&&!layer.textured?Math.max(pageCap,32):pageCap);
       // Narrow replies can contain a single long inflected word. Use the
       // actual printable width as well as the page scale for the lower bound.
-      const available=Math.round(textWidth*W)-5-2*layer.inset-(layer.style?.italic?Math.ceil(max*.18):0);
+      const available=Math.round(textWidth*W)-(left||0)-5-2*layer.inset-(layer.style?.italic?Math.ceil(max*.18):0);
       const min=Math.max(5,Math.min(max,Math.ceil(W*.013),Math.floor(textHeight*H*.52),Math.floor(available/9)));
       const layout=fitLines(ctx,text,available,Math.round(textHeight*H)-4,min,max,layer.darkTitle,layer.style);
       if(layout){
@@ -1994,10 +2059,13 @@ const FerryLettering=(()=>{
           ctx.fillStyle=gradient;
           ctx.lineWidth=Math.max(2,size*.12);ctx.lineJoin="round";ctx.strokeStyle="#fff";
         }
+        const alignLeft=left!==null&&ctx.direction!=="rtl";
+        if(alignLeft)ctx.textAlign="left";
+        const anchor=alignLeft?(textLeft-x)*W+left+layer.inset+2:middle;
         lines.forEach((line,i)=>{
           const y=center+(i-(lines.length-1)/2)*lineHeight;
-          if(layer.tint&&!layer.darkTitle)ctx.strokeText(line,middle,y);
-          ctx.fillText(line,middle,y);
+          if(layer.tint&&!layer.darkTitle)ctx.strokeText(line,anchor,y);
+          ctx.fillText(line,anchor,y);
         });
         return c;
       }
@@ -2079,7 +2147,7 @@ const FerryLettering=(()=>{
     if(!region.seam&&!layer)return;
     // At phone widths browser rounding can cost a complete line. Typeset
     // the same patch as the native reader at the original image resolution.
-    if(region.seam||layer.effect||layer.tint||layer.textured||!fitText(el,layer,img.naturalWidth)){
+    if(region.seam||region.leftAligned||layer.printedColour||layer.effect||layer.tint||layer.textured||!fitText(el,layer,img.naturalWidth)){
       const saved=painted.get(mask);
       // Both strips must use the same font cap as adjacent single-panel
       // dialogue even when a desktop reader enlarges the source image.

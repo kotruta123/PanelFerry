@@ -20,7 +20,7 @@ const FerryPaddle=(()=>{
   // panel, another full-page neural pass spends most of its time reading
   // the same good bubbles. Keep generous context around each weak line.
   function retryTiles(width,height,boxes){
-    if(!boxes?.length||boxes.length>3||width*height<1000000||width*height>64000000)return;
+    if(!boxes?.length||boxes.length>4||width*height<300000||width*height>64000000)return;
     const plan=[];
     let pixels=0;
     for(const [x,y,w,h] of boxes){
@@ -30,7 +30,7 @@ const FerryPaddle=(()=>{
       const right=Math.min(width,Math.ceil((x+w)*width+dx)),bottom=Math.min(height,Math.ceil((y+h)*height+dy));
       const area=(right-left)*(bottom-top);
       pixels+=area;
-      if(right-left<200||area>1500000||pixels>width*height*.32)return;
+      if(right-left<140||area>1500000||pixels>width*height*.35)return;
       plan.push({left,top,width:right-left,height:bottom-top});
     }
     return plan;
@@ -48,10 +48,10 @@ const FerryPaddle=(()=>{
     // A second detector scale uses the same original pixels for illustrated
     // effects. Keep these readings for the retry while the image is alive.
     const artwork=new WeakMap();
-    let worker,failed=false,closed=false,rejectPending,timer;
+    let worker,failed=false,closed=false,rejectPending,cancelTimer;
     function close(reuse=false){
       closed=true;
-      clearTimeout(timer);
+      cancelTimer?.();
       if(reuse&&worker&&!failed&&!rejectPending&&!parked){
         // A completed worker can keep the ONNX sessions, but never a page
         // listener or an in-flight reply. Cancellation still terminates it.
@@ -75,12 +75,17 @@ const FerryPaddle=(()=>{
           if(closed){image.close();return;}
           const rows=await new Promise((resolve,reject)=>{
           rejectPending=reject;
-          timer=setTimeout(()=>reject(Error("OCR timeout")),45000);
+          const expire=()=>reject(Error("OCR timeout"));
+          if(typeof FerryDevice!=="undefined"&&FerryDevice.deadline)cancelTimer=FerryDevice.deadline(expire,45000);
+          else{
+            const timer=setTimeout(expire,45000);
+            cancelTimer=()=>clearTimeout(timer);
+          }
           worker.onmessage=({data})=>{
-            clearTimeout(timer);
+            cancelTimer();
             if(data.error)reject(Error(data.error));else resolve(data.rows);
           };
-          worker.onerror=event=>{clearTimeout(timer);reject(Error(event.message));};
+          worker.onerror=event=>{cancelTimer();reject(Error(event.message));};
           const target=targeted&&focus[index];
           const area=target&&[target[0]*width-left,target[1]*height-tile.top,target[2]*width,target[3]*height];
           try{worker.postMessage({image,detail,area,artwork:targeted?[]:retained.get(index)},[image]);}catch(error){image.close();reject(error);}
@@ -107,8 +112,9 @@ const FerryPaddle=(()=>{
     }
     // Both detector presets cap enlargement at 1.6x. On smaller images
     // their raster and the CTC crops are byte-identical; a second scan
-    // cannot add information. Targeted retry tiles require at least 1 MP.
-    const canRefine=img=>Math.max(img.naturalWidth,img.naturalHeight)*1.6>1472;
+    // cannot add information. A focused crop can still use a different detector grid.
+    const canRefine=(img,focus)=>Math.max(img.naturalWidth,img.naturalHeight)*1.6>1472||
+      !!retryTiles(img.naturalWidth,img.naturalHeight,focus);
     return {read,close,canRefine};
   }
   // The isolated block is a second opinion on the syllable. A matching
@@ -209,6 +215,8 @@ const FerryPaddle=(()=>{
   function regions(rows,width,height){
     const accepted=[],uncertain=[];
     let rescan=false;
+    const weak=new Set();
+    const refine=row=>{rescan=true;weak.add(row.box);};
     const marks=rows.filter(r=>r.wordmark);
     if(marks.length){
       rows=rows.filter(r=>!marks.some(mark=>FerryDialogue.coverage(r.box,mark.box)>.4));
@@ -250,10 +258,10 @@ const FerryPaddle=(()=>{
         h*height<width*.03&&/^(?:엑)?스[트툰]$/u.test(row.text)||
         rows.some(other=>/^(?:TOON|TO|ERON)$/iu.test(other.text)&&
           Math.abs(other.box[0]+other.box[2]/2-x-w/2)<.09&&y>other.box[1]&&y-other.box[1]<h*2.2)))continue;
-      if(!row.text&&w>.35&&rows.some(other=>other.outlined&&FerryDialogue.coverage(row.box,other.box)>.3))rescan=true;
+      if(!row.text&&w>.35&&rows.some(other=>other.outlined&&FerryDialogue.coverage(row.box,other.box)>.3))refine(row);
       // At high magnification the circles in a groan can be read as
       // punctuation alone. Check the other scale before discarding them.
-      if(/^[•·ㅇoO0.]{2,}$/u.test(row.text)&&row.confidence<.65&&w*width>h*height*1.6)rescan=true;
+      if(/^[•·ㅇoO0.]{2,}$/u.test(row.text)&&row.confidence<.65&&w*width>h*height*1.6)refine(row);
       // A low row of dots is often decoded as a string of zeroes.
       if(/^[oO0.·…]{3,}$/u.test(row.text)){
         const line=accepted.at(-1);
@@ -275,12 +283,12 @@ const FerryPaddle=(()=>{
       // Vertical speed lines often decode as a row of identical strokes.
       // Retain genuine stammers with punctuation or a confident reading.
       if(!row.outlined&&row.confidence<.74&&/^[이일영]?[이]{2,}$/u.test(row.text)&&h*height<width*.07)continue;
-      if(letters>=2&&brokenSyllable.test(row.text))rescan=true;
+      if(letters>=2&&brokenSyllable.test(row.text))refine(row);
       // Outlined, one-syllable reactions can initially look like a digit and punctuation.
       if(letters<=1&&row.confidence<.90&&/[!?？！]/u.test(row.text)&&
-          h*height<=width*.13&&w*width<=h*height*3)rescan=true;
+          h*height<=width*.13&&w*width<=h*height*3)refine(row);
       const emphasis=(letters>=2||row.display||letters===1&&row.onPaper&&row.confidence>=.94)&&/[!?？！]/u.test(row.text);
-      if(emphasis&&row.confidence<.82)rescan=true;
+      if(emphasis&&row.confidence<.82)refine(row);
       // A slanted shout can fill a burst balloon. Require both a strong
       // recognition and a light paper background at this size.
       const reaction=letters>=2&&/[.。…]$/u.test(row.text)&&row.confidence>=.9;
@@ -298,7 +306,7 @@ const FerryPaddle=(()=>{
         if(!row.outlined&&!row.onPaper&&row.confidence<.48&&(x===0||x+w>=.999)&&
           w*width>h*height*4&&/^([가-힣])\1{2,}[가-힣]?$/u.test(row.text))continue;
         // Isolated oversized effects next to a bubble are not another horizontal dialogue line.
-        if(letters>=2&&h*height>=width*.10&&row.confidence<.45&&!emphasis)rescan=true;
+        if(letters>=2&&h*height>=width*.10&&row.confidence<.45&&!emphasis)refine(row);
         else if(letters>=2&&(h*height<width*.12||w*width>h*height*1.7))uncertain.push(row.box);
         continue;
       }
@@ -353,12 +361,22 @@ const FerryPaddle=(()=>{
       // numbers. An isolated damaged syllable inside Hangul needs review.
       if(r.sourceLines?.some(line=>/^[가-힣][3E][Hh][,，.?!]$/u.test(line))&&
         r.sourceLines.some(line=>/^[가-힣 ]{4,}[.,!?…]*$/u.test(line))){
-        r.incomplete=true;r.uncertainScript=true;rescan=true;
+        r.incomplete=true;r.uncertainScript=true;refine(r);
       }
       if(!badge(r,rows,width,height))continue;
       r.nameBadge=true;
       const [x,,w]=r.box;
       if(r.confidence<.85||x<.012||x+w>.988)r.incomplete=true;
+    }
+    // A name next to a sender/recipient header is a proper noun, even
+    // when its spelling is also a common verb. Never assume other fields
+    // or ordinary three-syllable dialogue are names.
+    for(const row of result){
+      if(!row.field||row.confidence<.93||!(/^[가-힣]{3}$/u.test(row.text)))continue;
+      const [x,y,,h]=row.box;
+      const label=result.filter(r=>r.field&&r.confidence>=.9&&r.box[0]<x&&
+        Math.abs(r.box[1]+r.box[3]/2-y-h/2)<h*.38).sort((a,b)=>b.box[0]-a.box[0])[0];
+      if(label&&/^(?:받는\s*사람|보내는\s*사람|이름|성명)$/u.test(label.text))row.nameBadge=true;
     }
     // A weak duplicate in the middle of a confirmed line is already covered.
     const uncovered=uncertain.filter(box=>!result.some(r=>r.ink.some(line=>FerryDialogue.coverage(box,line)>.65))&&
@@ -368,6 +386,7 @@ const FerryPaddle=(()=>{
     result.review=uncovered.length>0;
     if(result.review)result.uncertain=uncovered;
     result.rescan=rescan;
+    if(weak.size)result.focus=[...new Set([...weak,...uncovered])];
     return result;
   }
   return {scanner,regions,reconcile,tiles,mergeTiles};

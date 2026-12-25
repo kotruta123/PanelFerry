@@ -47,6 +47,14 @@ assert.equal((await request(lines,{engine:"device"}))[0].translated,"Он при
 const punctuation=await request(["I'll buy only four.","I'll buy (only four)."],{engine:"device"});
 assert.deepEqual(Array.from(punctuation,row=>row.translated),["Я куплю только четыре.","Я куплю (только четыре)."]);
 
+native.length=0;
+const adaptive=await request(lines,{engine:"device",localMode:"adaptive"});
+assert.deepEqual(Array.from(adaptive,r=>r.translated),["Он приехал. Поезд ушёл.","Уходим."]);
+assert.equal(native.length,2,"Adaptive needs no back-translation or check of a sound single sentence.");
+assert.deepEqual(native[1].texts,["He arrived.","The train left."]);
+assert.equal(online,0);
+assert.equal((await request(lines,{engine:"device",localMode:"adaptive"}))[0].translated,expected[0]);
+assert.equal(native.length,2,"Adaptive has a separate cache.");
 const partial=["He is here.","Only 17 minutes remain."];
 for(const engine of ["horde","ai"]){
   cache.clear();native.length=0;
@@ -70,6 +78,21 @@ for(const engine of ["horde","ai"]){
   const strict=await request(partial,{engine});
   assert.ok(strict[1].translationIssue,"A local repair cannot masquerade as an AI response.");
   assert.equal(strict[1].translated,partial[1]);
+}
+{
+  const horde=vm.runInContext("FerryHorde",env),calls=[];
+  horde.translate=async r=>{
+    calls.push(r);
+    return {primary:{id:"test"},texts:r.texts.map(t=>t.includes("17")?null:"Он здесь.")};
+  };
+  cache.clear();
+  const result=await request(partial,{engine:"horde",hordeMode:"fast",finishOffline:true});
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].repairLimit,16000);
+  assert.ok(calls[1].repairLimit>0&&calls[1].repairLimit<=12000);
+  assert.deepEqual(Array.from(calls[1].texts),[partial[1]]);
+  assert.equal(result[1].translated,"Осталось 17 минут.");
+  assert.equal(result[0].translationProvider,"AI Horde");
 }
 for(const [lang,original] of [["ja","動かないで！"],["ko","움직이지 마!"],["es","¡No te muevas!"],["zh","别动！"]]){
   assert.equal(device.usableDialogue("Move!",original,lang,"en"),false);

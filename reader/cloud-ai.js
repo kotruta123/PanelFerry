@@ -28,7 +28,12 @@ const FerryCloudAI=(()=>{
       if(!token)return {status:401,error:"Sign in again to use Context AI."};
       // Automatic mode has an on-device fallback. A stalled request there
       // should not hold the first readable panel for the full cloud timeout.
-      timer=setTimeout(()=>controller.abort(),automatic?15000:35000);
+      const wait=automatic?15000:35000;
+      if(typeof FerryDevice!=="undefined"&&FerryDevice.deadline)timer=FerryDevice.deadline(abort,wait);
+      else{
+        const handle=setTimeout(abort,wait);
+        timer=()=>clearTimeout(handle);
+      }
       const response=await fetch(origin()+"/v1/translate",{method:"POST",redirect:"error",signal:controller.signal,
         credentials:"omit",referrerPolicy:"no-referrer",cache:"no-store",
         headers:{"content-type":"application/json",authorization:"Bearer "+token,...(chapterKey?{"X-Panel-Chapter":chapterKey}:{})},
@@ -42,7 +47,7 @@ const FerryCloudAI=(()=>{
       return {status:0,error:"Context AI could not be reached."};
     }finally{
       if(translation===controller)translation=null;
-      clearTimeout(timer);signal?.removeEventListener("abort",abort);session?.removeEventListener("abort",abort);
+      timer?.();signal?.removeEventListener("abort",abort);session?.removeEventListener("abort",abort);
     }
   }
   async function translate({from,to,texts,context,dialogue,chapterKey,positions,automatic},signal){
@@ -191,6 +196,11 @@ const FerryCloudAI=(()=>{
       }
       const prior=exact[0]||matches[0];
       if(prior?.publisherLine!==undefined&&!exact.length)continue;
+      // Reject a small, weak crop that would replace an entire strong
+      // paragraph. A missing line can be added only outside existing ink.
+      if(!prior&&regions.some(r=>validBox(r.box)&&FerryDialogue.coverage(r.box,row.box)>.4))continue;
+      if(prior&&!prior.incomplete&&!exact.length&&prior.confidence>=.9&&
+        (row.confidence<.8||text.length<prior.text.length*.55))continue;
       const stable=prior&&!prior.incomplete&&prior.confidence>=.59&&prior.ink?.length;
       const region={text,lang,translated,box:stable?prior.box:row.box,cropped:true,
         confidence:stable?prior.confidence:row.confidence,uncertainBox:!stable,visionTarget:to,translationProvider:imageProvider};
@@ -203,6 +213,8 @@ const FerryCloudAI=(()=>{
         if(prior.display)region.display=true;
         if(prior.paddle)region.paddle=true;
         if(prior.outlined)region.outlined=true;
+        if(prior.leftAligned)region.leftAligned=true;
+        if(prior.field)region.field=true;
         if(prior.glowing)region.glowing=true;
       }
       if(prior)regions[regions.indexOf(prior)]=region;

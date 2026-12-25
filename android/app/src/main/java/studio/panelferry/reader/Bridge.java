@@ -39,6 +39,10 @@ public final class Bridge {
             catch (JSONException ignored) {}
         });
     }
+    @JavascriptInterface public void chapterDeadline(final int id, final int delay) {
+        if (id < 1 || delay < 0 || delay > 240000) return;
+        activity.runOnUiThread(() -> activity.translationWork.deadline(id, delay));
+    }
     @JavascriptInterface public String interruptedTranslation() {
         return activity.translationWork.interrupted();
     }

@@ -74,13 +74,47 @@ try{
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label+" "+screen+" overflow");screens++;
           assert.deepEqual(await buttonTextIssues(page),[],label+" "+screen+" button text layout");
         }
+        // Chapter-end layout from the phone report. Check word breaks
+        // separately, since splitting a word still fits its button box.
+        const footer=await page.evaluate(async scale=>{
+          const host=document.createElement("section");host.className="reader";
+          host.innerHTML='<div class="spread footline"><span class="small muted">End of this page</span>'+
+            '<button class="btn" data-do="prepareNext"><svg class="ic"></svg>Prepare next chapter</button>'+
+            '<button class="btn" data-do="next"><svg class="ic"></svg>Read next page</button></div>';
+          document.querySelector("main").append(host);
+          const bar=host.firstElementChild;
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          const errors=[];
+          for(const el of bar.children){
+            const box=el.getBoundingClientRect(),node=el.lastChild;
+            if(el.scrollWidth>el.clientWidth+1||box.right>innerWidth+1||box.left<-1)errors.push("footer overflow");
+            if(innerWidth<=700&&Math.abs(bar.clientWidth-box.width)>1)errors.push("actions should stack");
+            for(const m of node.textContent.matchAll(/\S+/gu)){
+              const range=document.createRange();range.setStart(node,m.index);range.setEnd(node,m.index+m[0].length);
+              const rects=[...range.getClientRects()];
+              if(rects.some(r=>Math.abs(r.top-rects[0].top)>2))errors.push("split word "+m[0]);
+            }
+          }
+          const caption=bar.textContent;
+          const previous=document.querySelector("#end-test");
+          previous?.remove();
+          host.id="end-test";
+          return {errors,caption};
+        },scale);
+        if(name==="chromium"&&width===360&&locale==="ru"){
+          const path=new URL("../outputs/responsive/footer-ru-"+scale+".png",import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/,"");
+          await page.locator("#end-test .footline").screenshot({path});
+        }
+        await page.locator("#end-test").evaluate(el=>el.remove());
+        assert.deepEqual(footer.errors,[],label+" chapter end");
+        assert.match(footer.caption,locale==="ru"?/Конец страницы.*Подготовить следующую главу.*Следующая страница/u:/Prepare next chapter/);
       }
       // Signed-in tools must fit too. Use a local identity fixture without network calls.
       await page.setViewportSize({width:320,height:568});
       await page.evaluate(()=>{FerryAccount.profile=()=>({verified:true});window.PanelHost={compact(){}};});
       await page.locator('.bottomnav [data-do=settings]').click();
       await page.locator("#translationPreferences").evaluate(node=>node.open=true);
-      for(const [engine,mode,value] of [["device","localMode","checked"],["horde","finishOffline","off"]]){
+      for(const [engine,mode,value] of [["device","localMode","adaptive"],["device","localMode","checked"],["horde","finishOffline","off"]]){
         await page.locator('[data-pref=engine][data-val='+engine+']').click();
         await page.locator('[data-pref='+mode+'][data-val='+value+']').click();
         await page.locator("#translationPreferences").evaluate(node=>node.open=true);

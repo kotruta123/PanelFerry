@@ -1,8 +1,14 @@
 # Google Play submission checklist
 
-Panel Ferry 2.15.15 (version code 64), package `studio.panelferry.reader` · local preflight and Play Console audit on December 23, 2026
+Panel Ferry 2.15.16 (version code 65), package `studio.panelferry.reader` · December 25, 2026
 
-This is a release-readiness checklist, not proof of Play Console approval. The Play Console account `hero.devour@gmail.com` is signed in, has no policy issues, and contains the app. The signed bundle was built locally with a new upload key kept outside the repository. On December 23, 2026, version `64 (2.15.15)` was published to the active Internal testing track. The track has one configured tester in the `Panel Ferry core testers` email list.
+The previous submission and its checks below refer to build 64 unless otherwise indicated. On December 25, Play Console showed build 64 available to selected Alpha testers. The Play Console account `hero.devour@gmail.com` is signed in, has no policy issues, and contains the app. The signed bundle was built locally with a new upload key kept outside the repository. On December 23, 2026, version `64 (2.15.15)` was published to the active Internal testing track. The track has one configured tester in the `Panel Ferry core testers` email list.
+
+### Build 65
+
+- [x] Signed bundle and matching APK verified locally. AAB SHA-256 is `961EF6A2E698630D987A3E52D23D903D757855B2B9ACF4DEC01923ECFA559844`. Keep the corresponding mapping file under `outputs/2.15.16/`.
+- [x] Uploaded the AAB once and selected the same version from the Play library for Internal testing. Both previews showed zero phone or tablet exclusions compared with build 64. Play warned that native symbols were unavailable. The included ML Kit binaries are stripped.
+- [ ] Publish to the internal track and submit the closed Alpha rollout for Google review. Confirm actual availability on each track before announcing the Play update.
 
 ## Release artifact (blocking)
 

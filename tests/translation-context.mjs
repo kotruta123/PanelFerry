@@ -751,6 +751,12 @@ assert.equal(recall([signs[0],structuredClone(signs[0])],labelRow),undefined,"Tw
 assert.equal(recall(signs,labelRow),"Северные ворота");
 assert.equal(recall([...signs,sign("Ворота севера","C")],labelRow),undefined);
 assert.equal(recall(signs,{...labelRow,display:false}),undefined);
+const fieldRow={...labelRow,field:true,display:false};
+const fields=structuredClone(signs);
+for(const panel of fields)Object.assign(panel.regions[0],fieldRow);
+assert.equal(recall(fields,fieldRow),"Северные ворота");
+assert.equal(recall(signs,fieldRow),undefined,"Do not transfer sign meanings into form fields.");
+assert.equal(recall(fields,labelRow),undefined);
 let sameBatch=0;
 env.fetch=async(_,options)=>{
   const body=JSON.parse(options.body);sameBatch++;
@@ -768,6 +774,11 @@ console.log(introductions.length+" scenes used "+sceneRequests+" requests vs "+f
 // Bad compact drafts from the Android fixture. Run through the actual device
 // routing to check that the model still receives the unshortened addressee.
 const koreanRepair=vm.runInContext("FerryHorde.localDialogue",env);
+assert.equal(koreanRepair("되면 나한테 제일 먼저 전화해. 알지?","ru","","Я позвоню мне первым. Понял?"),
+  "Как только сможешь, позвони сначала мне. Понял?");
+assert.equal(koreanRepair("내게 전화해.","en","","I will call myself."),"Call me.");
+assert.equal(koreanRepair("내게 전화해.","en","","Give me a call."),"Give me a call.");
+assert.equal(koreanRepair("내가 먼저 전화할게.","en","","I will call myself."),"I will call myself.");
 const originalCompact=env.PanelHost.compact;
 const arrival="스,슬아 왔어?",departure="서둘러. 마지막 배가 곧 출발한대!";
 for(const [to,wrong,expected] of [

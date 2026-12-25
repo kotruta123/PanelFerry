@@ -179,6 +179,15 @@ console.log("The first panel was translated while the second was held. Resume re
   const retained=await run([original]);
   assert.equal(retained.doc.items[0].regions[0].translated,"Моя правка");
   assert.equal(retained.status().partial,1,"Empty rescans preserve the previous translation and warning.");
+  hidden.FerryLanguage.analyze=async(_s,_p,_a,_d,_o,h)=>{
+    Object.assign(h.page.items[0],{ocr:"ready",ocrReview:false,regions:[
+      {lang:"en",text:"New line",box:[.2,.7,.3,.1]}]});h.ready(0);
+  };
+  const combined=await run([original]);
+  assert.deepEqual(Array.from(combined.doc.items[0].regions,r=>r.text),["Keep me","New line"]);
+  assert.equal(combined.doc.items[0].regions[0].translated,"Моя правка");
+  assert.equal(combined.doc.items[0].regions[1].translated,"Перевод");
+  assert.equal(combined.status().partial,1,"Disjoint detections are preserved with an honest review flag.");
   console.log("Hidden retries, cooldown bounds, manual pause, quota handling and edit preservation passed.");
 }
 

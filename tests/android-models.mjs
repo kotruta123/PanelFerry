@@ -222,6 +222,8 @@ try{
         page.items[0].regions[0].text="The train leaves tomorrow. Take your ticket.";
         const checked=await run({engine:"device",localMode:"checked"});
         result.push({engine:"checked",text:checked.items[0].regions[0].translated});
+        const adaptive=await run({engine:"device",localMode:"adaptive"});
+        result.push({engine:"adaptive",text:adaptive.items[0].regions[0].translated});
         return result;
       }finally{
         FerryAccount.aiSession=saved;FerryHorde.translate=original;
@@ -236,6 +238,8 @@ try{
     }
     assert.match(checks[2].text,/поезд/iu);
     assert.match(checks[2].text,/билет/iu);
+    assert.match(checks[3].text,/поезд/iu);
+    assert.match(checks[3].text,/билет/iu);
   }
   assert.deepEqual(errors,[]);
 }finally{

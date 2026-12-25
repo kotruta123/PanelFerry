@@ -602,7 +602,37 @@ function repeatedImpact(data,width,box,reading){
 // Two touching balloons can share a short neck of paper. Verify the
 // inward curve on BOTH sides, with quiet white paper at the join, before
 // treating centered lines as separate speakers.
+// A letter or form can have several columns of short text separated by
+// horizontal rules. Grouping vertically erases those rules and translates
+// different fields as a single phrase. Require a continuous dark divider
+// on light paper across more than just the text in either cell.
+function separateFields(rows,pixels,width,height){
+  if(rows.length<3)return;
+  for(const r of rows){
+    if(r.effect||r.outlined||r.confidence<.75||!/[가-힣]/u.test(r.text))continue;
+    const [x,y,w,h]=r.box,size=h*height;
+    if(size<12||size>width*.095||w>.38)continue;
+    const left=Math.max(0,Math.floor(x*width-size)),right=Math.min(width,Math.ceil((x+w)*width+size));
+    if(right-left<size*3)continue;
+    const light=(l,t)=>pixels[(t*width+l)*4+1];
+    const rule=(start,end)=>{
+      for(let t=Math.max(3,Math.floor(start));t<=Math.min(height-4,end);t++){
+        let ink=0;
+        for(let i=left;i<right;i+=2){
+          const v=light(i,t);
+          if(v<175&&light(i,t-3)-v>51&&light(i,t+3)-v>51)ink++;
+        }
+        if(ink*2>=(right-left)*.85)return true;
+      }
+      return false;
+    };
+    if(rule((y-.48*h)*height,(y+.18*h)*height)&&rule((y+.82*h)*height,(y+1.52*h)*height)){
+      r.field=true;
+    }
+  }
+}
 function separateBalloons(rows,pixels,width,height){
+  separateFields(rows,pixels,width,height);
   for(let i=1;i<rows.length;i++){
     const upper=rows[i-1],lower=rows[i];
     if(upper.paperTone!=="light"||lower.paperTone!=="light"||upper.effect||lower.effect)continue;
@@ -847,7 +877,11 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
           }
         }
       }
-      if(!outlined&&h>=width*.09&&h<=width*.31&&w>h*1.2){
+      // Fine handwriting on artwork needs its white inner strokes separated
+      // from the black outline too. Restrict the small pass to weak Hangul.
+      const smallOutline=h>=Math.max(24,width*.045)&&h<width*.09&&reading.confidence<.84&&
+        /[가-힣]/u.test(reading.text)&&w<h*5;
+      if(!outlined&&(smallOutline||h>=width*.09)&&h<=width*.31&&w>h*1.2){
         const crop=outlineCrop(pixels,width,height,Math.floor(x),Math.floor(y),Math.floor(w),Math.floor(h),true);
         if(crop){
           const [l,t,a,b]=crop.box;
@@ -858,7 +892,7 @@ async function recognize(image,detail,allowGlow,artwork,fullPage=false,area){
               if(plain.confidence>=.78&&plain.confidence>reading.confidence&&/[가-힣]{2}/u.test(plain.text))reading=plain;
             }
           }
-          const minimum=crop.dark&&h>width*.22?.92:.75;
+          const minimum=smallOutline?.86:crop.dark&&h>width*.22?.92:.75;
           if(reading.confidence>=minimum&&/[가-힣]{2}/u.test(reading.text)){
             outlined=true;
             [x,y,w,h]=[l,t,a,b];

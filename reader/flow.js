@@ -1,5 +1,10 @@
 /* One OCR lane and one translation lane. Each finished section is published and saved independently. */
 const FerryFlow=(()=>{
+  const schedule=(callback,ms)=>{
+    if(FerryDevice.deadline&&globalThis.PanelHost?.chapterDeadline)return FerryDevice.deadline(callback,ms);
+    const timer=setTimeout(callback,ms);
+    return ()=>clearTimeout(timer);
+  };
   function preserveCorrections(regions,previous){
     const edits=previous.filter(r=>r.edited&&(Array.isArray(r.box)||r.unplaced&&Number.isInteger(r.publisherLine)));
     if(!edits.length)return regions;
@@ -463,11 +468,19 @@ const FerryFlow=(()=>{
             beforeRetry.delete(i);
             // A second pass must not discard a good line, its edit, or
             // a safe page-text fallback just to remove a warning.
-            const lost=old.regions?.some(r=>!r.incomplete&&r.text&&
+            const missing=old.regions?.filter(r=>!r.incomplete&&r.text&&
               !it.regions?.some(next=>!next.incomplete&&(
                 Number.isInteger(r.publisherLine)?next.publisherLine===r.publisherLine:
                 r.box&&next.box?FerryDialogue.coverage(r.box,next.box)>.65:next.text===r.text)));
-            if(it.ocr==="failed"||it.digest===old.digest&&(lost||!it.regions?.length)){
+            // Keep genuinely new, disjoint finds even when a later pass
+            // skipped an earlier bubble. Never cross image boundaries or
+            // combine overlapping masks from two different segmentations.
+            if(it.ocr==="ready"&&it.digest&&it.digest===old.digest&&missing?.length&&it.regions?.length&&
+               missing.every(r=>r.box&&!r.seam&&!r.unplaced&&it.regions.every(next=>next.box&&!next.seam&&
+                 !next.unplaced&&FerryDialogue.coverage(r.box,next.box)===0))){
+              it.regions=[...it.regions,...missing].sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
+              it.ocrReview=true;
+            }else if(it.ocr==="failed"||it.digest===old.digest&&(missing?.length||!it.regions?.length)){
               doc.items[i]={...old,detailedRetry:true};
               retryEdits.delete(i);changed(i);pump(stamp);return;
             }
@@ -491,7 +504,7 @@ const FerryFlow=(()=>{
     }
     function ordered(){return doc.items.map((_,i)=>(i+priority)%doc.items.length);}
     function clearSceneWait(){
-      if(sceneWait)clearTimeout(sceneWait.timer);
+      if(sceneWait)sceneWait.timer();
       sceneWait=null;
     }
     // Wait briefly for the next turn, not for the entire next scan. Keep
@@ -501,11 +514,11 @@ const FerryFlow=(()=>{
       clearSceneWait();
       const wait={first,expired:false};
       sceneWait=wait;
-      wait.timer=setTimeout(()=>{
+      wait.timer=schedule(()=>{
         if(!valid(stamp)||sceneWait!==wait)return;
         wait.expired=true;
         pump(stamp);
-      },firstArtwork?2400:750);
+      },options.hordeMode==="fast"?(firstArtwork?850:300):firstArtwork?2400:750);
       return true;
     }
     async function enhance(i,stamp){
@@ -545,7 +558,7 @@ const FerryFlow=(()=>{
     const permanent=message=>/quota|allowance|daily limit|sign in|verif(?:y|ied)|permission|denied|paused|cancelled|no translation model|unsupported|not supported|API key|billing/i.test(message);
     const transient=message=>!permanent(message)&&/timed? ?out|too long|offline|network|connection|fetch|busy|unavailable|could not (?:reach|accept|produce)|incomplete|did not respond|retry remaining|temporar|server error/i.test(message);
     function cancelWait(){
-      if(retryTimer!==null)clearTimeout(retryTimer);
+      if(retryTimer!==null)retryTimer();
       retryTimer=null;retryPhase="";
       globalThis.removeEventListener?.("online",wakeRecovery);
     }
@@ -559,7 +572,7 @@ const FerryFlow=(()=>{
     function waitForRecovery(delay,scanning){
       retryPhase=scanning?"Rescanning missed text":"Retrying unfinished translations";
       const offline=delay>0&&globalThis.navigator?.onLine===false;
-      retryTimer=setTimeout(wakeRecovery,offline?Math.max(15000,delay):delay);
+      retryTimer=schedule(wakeRecovery,offline?Math.max(15000,delay):delay);
       if(offline)globalThis.addEventListener?.("online",wakeRecovery);
       events.status?.();
     }
@@ -583,7 +596,7 @@ const FerryFlow=(()=>{
           /clearer source|source language uncertain/i.test(problem);
         const attempts=it.scanRetries||0;
         if(it.type==="image"&&typeof FerryLanguage.analyze==="function"&&(failed&&attempts<2&&!permanent(it.ocrIssue)||
-          !failed&&review&&!it.detailedRetry&&scanOptions.ocrDetail!=="detailed"&&
+          !failed&&review&&!it.detailedRetry&&(!it.scanRefined||it.placementReview)&&scanOptions.ocrDetail!=="detailed"&&
           !it.regions?.some(r=>r.seam||r.visionTarget||r.edited&&!it.digest)&&!doc.items[i-1]?.regions?.some(r=>r.seam))){
           if(!failed)beforeRetry.set(i,{...it,regions:it.regions?.map(r=>({...r}))});
           it.scanRetries=attempts+1;

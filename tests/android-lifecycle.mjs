@@ -118,6 +118,15 @@ try{
     while(!protectedCPU()&&Date.now()<lockDeadline)await sleep(300);
     assert.ok(protectedCPU(),"Android did not protect the background CPU work.");
   }
+  // Force a lost JS timer. The active Android service should still be
+  // able to advance a waiting chapter with its one-shot callback.
+  assert.equal(await evaluate(`(async()=>{
+    const saved=window.setTimeout;
+    try{
+      window.setTimeout=()=>0;
+      return await new Promise(resolve=>FerryDevice.deadline(()=>resolve(document.hidden),500));
+    }finally{window.setTimeout=saved;}
+  })()`,10000),true,"A hidden reader must receive a native deadline without a JS timer.");
   assert.equal(status.target,"","The foreground service must start during scanning before target selection.");
   await evaluate('globalThis.__androidBackgroundFlow.select("ru","",{engine:"device"})');
   const ocrDeadline=Date.now()+30000;

@@ -1,6 +1,6 @@
 # Store submission
 
-Panel Ferry 2.15.15 (build 64) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
+Panel Ferry 2.15.16 (build 65) is a synchronized Play-readiness release for Android and the web only. GitHub Actions prepares a debug APK, an unsigned Android App Bundle and the web reader from the same commit. The legacy iOS source is retained; no iOS package is built or published. The CI debug certificate can differ between APK builds. Preserve local reading data before changing signing identities.
 
 ## Google Play
 
@@ -16,6 +16,14 @@ Use the [Play Console setup and bilingual listing](GOOGLE-PLAY.md) to prepare bi
 [Android app signing](https://developer.android.com/studio/publish/app-signing)
 [Google Play target API requirements](https://developer.android.com/google/play/requirements/target-sdk)
 [Android 16 KB page support](https://developer.android.com/guide/practices/page-sizes)
+
+## 2.15.16 release notes
+
+- Scanner 63 separates ruled fields and paragraphs in Korean letters. It checks weak regions at a different size and can ask Android's local recognizer for a second reading. Reprocess older chapters to update the scan.
+- On Android, choose **On-device → Adaptive** to check likely omissions without a back-translation. **AI translation → Standard** remains the starting point for dialogue. **Fast** with **Finish on device** limits the time spent on missing replies. Cloud image recognition works in these modes only after you enable it for your account.
+- The Android service can deliver translation and retry timers when the hidden WebView stalls. You can still pause from the notification. System restrictions still apply.
+- Chapter actions stack on small screens. The reader checks pink titles and credits against the surrounding paper before covering them. Uncertain placements stay in page text.
+- Both Android test packages keep advertising disabled. The web and Android reader share the same scanner, cloud validation and translation changes.
 
 ## 2.15.15 release notes
 

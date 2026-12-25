@@ -222,7 +222,7 @@ const FerryDialogue=(()=>{
   }
   function affinity(a,b,height){
     // A reflowed line already represents the complete vertical balloon.
-    if(a.vertical||b.vertical||b.newBalloon)return -1;
+    if(a.vertical||b.vertical||b.newBalloon||a.field||b.field)return -1;
     if(a.paperTone&&b.paperTone&&a.paperTone!==b.paperTone)return -1;
     if(a.standaloneEffect||b.standaloneEffect)return -1;
     const A=a.box,B=b.box;
@@ -237,6 +237,7 @@ const FerryDialogue=(()=>{
     // apart, separately paused replies must not share an erasure mask.
     if(a.group==="crop-paddle"&&sameCrop&&gap>letterHeight*.62&&
        /^[.…]/u.test(a.text)&&/^[.…]/u.test(b.text))return -1;
+    if(a.leftAligned&&b.leftAligned&&gap>letterHeight*.45)return -1;
     const overlap=dx/Math.min(A[2],B[2]);
     if(overlap<(sameCrop?.28:.58)||Math.min(A[3],B[3])<Math.max(A[3],B[3])*.45)return -1;
     const center=Math.abs(A[0]+A[2]/2-B[0]-B[2]/2)/Math.max(A[2],B[2]);
@@ -249,6 +250,10 @@ const FerryDialogue=(()=>{
 
   function promotion(value){
     const text=normalize(value);
+    // OCR may read a tilted site's slogan from right to left, dropping
+    // the coloured domain. Require the entire promotional combination.
+    if(/\bthanks\b/iu.test(text)&&/\bvisiting\b/iu.test(text)&&/\breading\b/iu.test(text)&&
+       /\bmanga\b/iu.test(text)&&/\bmanh[uw]a\b/iu.test(text))return true;
     return /\b(?:read|watch)\s+(?:comics?|manga|manhwa|webtoons?).{0,44}online.{0,32}(?:free|18\+)|\b(?:join\s+instacams|cam\s+to\s+cam\s+now)\b|\bvis[ií]tanos\s+en\s*:?\s*.{0,35}\.(?:com|net|org)\b/iu.test(text);
   }
   function promotionHeader(rows,width,height){
@@ -339,6 +344,16 @@ const FerryDialogue=(()=>{
       }
     }
 
+    // A page of left-aligned prose has a stable left margin and varying
+    // right edges. Preserve its paragraph breaks and original alignment.
+    const columns=dedup.filter(r=>r.group==="crop-paddle"&&!r.outlined&&!r.field&&!r.effect&&r.box[0]<.32);
+    if(columns.length>=4)for(const row of columns){
+      const [x,y,w,h]=row.box;
+      const aligned=columns.filter(r=>Math.abs(r.box[0]-x)*width<h*height*.24&&
+        Math.abs(r.box[3]-h)<h*.27&&Math.abs(r.box[1]-y)<h*12);
+      if(aligned.length>=4&&aligned.some(r=>r.box[2]>.4)&&
+         Math.max(...aligned.map(r=>r.box[2]))-Math.min(...aligned.map(r=>r.box[2]))>.18)row.leftAligned=true;
+    }
     const bubbles=[];
     dedup.sort((a,b)=>{
       const gap=a.box[1]-b.box[1];
@@ -372,6 +387,8 @@ const FerryDialogue=(()=>{
       if(!isolated&&!sensible(text,confidence,cropped)||promotion(text)||/^(?:https?:\/\/|www\.)?[^\s]+\.(?:com|net|org|io)(?:\/\S*)?$/i.test(text)||
         /^read (?:manga|manhwa|webtoons?) (?:online|on).{0,50}(?:free|english)$/i.test(text))continue;
       results.push({text,lang,confidence,box,ink:lines.map(r=>r.box),cropped,
+        ...(lines[0].field?{field:true}:{}),
+        ...(lines.every(r=>r.leftAligned)?{leftAligned:true}:{}),
         ...(isolated?{isolated:true}:{}),
         ...(lines.length===1&&lines[0].display?{display:true}:{}),
         ...(lines.every(r=>r.outlined)?{outlined:true}:{}),
@@ -573,7 +590,7 @@ const FerryDialogue=(()=>{
   const modelDraft=/^(?:Context AI(?: image recognition)?|AI Horde|On-device translation|Android translation|Browser translation|OPUS-MT(?: via English)?)$/u;
   const termKey=(lang,word)=>lang+":"+word.normalize("NFC").replace(/\s+/gu," ").trim().toLowerCase();
   function label(row){
-    return row.display===true&&row.text?.length<=40&&/^[\p{L}\p{M}][\p{L}\p{M}'’ -]+$/u.test(row.text)&&
+    return (row.display===true||row.field===true)&&row.text?.length<=40&&/^[\p{L}\p{M}][\p{L}\p{M}'’ -]+$/u.test(row.text)&&
       row.text.trim().split(/\s+/u).length<=5;
   }
   function nameCall(row,lang){
@@ -587,6 +604,7 @@ const FerryDialogue=(()=>{
   // effect immediately. Nothing is written to generic translation memory.
   function chapterVocabulary(items,first,scene,to,saved){
     const names=new Map(),labels=new Map(),wanted=new Set();
+    const labelKey=(lang,row)=>(row.field?"field/":"display/")+termKey(lang,row.text);
     const target=to.split("-")[0];
     const eligible=row=>row?.text&&!row.edited&&!row.manual&&!row.incomplete&&!row.chapterTerm&&
       !row.translationIssue&&!row.aiIssue&&!saved?.has(row.text)&&!isEffect(row)&&
@@ -594,7 +612,7 @@ const FerryDialogue=(()=>{
     for(const item of scene)for(const row of item.regions||[]){
       if(!eligible(row)||!row.lang||row.lang==="und")continue;
       const lang=row.lang.split("-")[0],call=nameCall(row,lang);
-      if(call||label(row))wanted.add(termKey(lang,call?.name||row.text));
+      if(call||label(row))wanted.add(call?termKey(lang,call.name):labelKey(lang,row));
     }
     if(!wanted.size)return;
     function record(table,key,value,page){
@@ -609,14 +627,14 @@ const FerryDialogue=(()=>{
       for(const row of item.regions||[]){
         if(!row.lang||!row.translated||!modelDraft.test(row.translationProvider))continue;
         const source=sourceName(row);
-        if(!source&&!row.display||!eligible(row))continue;
+        if(!source&&!row.display&&!row.field||!eligible(row))continue;
         const lang=row.lang.split("-")[0];
         if(lang===target)continue;
         if(source){
           const translated=introduced(row.translated,target);
           if(translated&&!saved?.has(source))record(names,termKey(lang,source),translated,item);
         }else if(label(row)&&label({...row,text:row.translated})&&row.text!==row.translated){
-          record(labels,termKey(lang,row.text),row.translated,item.digest||item);
+          record(labels,labelKey(lang,row),row.translated,item.digest||item);
         }
       }
     }
@@ -628,7 +646,7 @@ const FerryDialogue=(()=>{
         const entry=names.get(termKey(lang,call.name));
         if(entry&&!entry.conflict)return punctuate(entry.value,to,call.end,call.pause);
       }else if(label(row)){
-        const entry=labels.get(termKey(lang,row.text));
+        const entry=labels.get(labelKey(lang,row));
         if(entry&&!entry.conflict&&entry.count>=2)return entry.value;
       }
     }

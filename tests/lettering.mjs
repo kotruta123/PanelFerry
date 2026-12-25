@@ -1497,6 +1497,33 @@ if(chrome){
     assert.ok(crossing.worst<=2&&!crossing.falsePositive,"Restore the dark rule behind the sound without treating prose as an effect.");
     // Narrow blue fringes on dark ink are part of the text, not colored
     // illustrations. Use known pen widths and slants, not installed fonts.
+    const credit=await browser.evaluate(`(async()=>{
+      const c=document.createElement("canvas");c.width=580;c.height=360;
+      const ctx=c.getContext("2d");
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,580,360);
+      ctx.fillStyle="#d47e98";ctx.font="bold 33px sans-serif";
+      for(const y of [110,154,198])ctx.fillText("KIRA",360,y);
+      const box=[359/580,81/360,78/580,117/360];
+      const row={box,lang:"ko",text:"원작 각색 그림",confidence:.98,paddle:true,cropped:true,
+        ink:[81,125,169].map(y=>[359/580,y/360,78/580,29/360]),translated:"Автор Кира"};
+      const read=async()=>{
+        const img=new Image();img.src=c.toDataURL();await img.decode();
+        return FerryLettering.inspect(img,row,[row]);
+      };
+      const layer=await read();
+      if(!layer?.printedColour)return {error:"credit not placed"};
+      const source=ctx.getImageData(0,0,580,360).data;
+      let residue=0;
+      for(let y=0;y<360;y++)for(let x=0;x<580;x++){
+        if(source[(y*580+x)*4+1]>239)continue;
+        const col=x-Math.round(layer.box[0]*580),line=y-Math.round(layer.box[1]*360);
+        if(layer.rgba[4*(line*layer.w+col)+3]!==255)residue++;
+      }
+      ctx.fillRect(420,178,108,24);
+      const title=await read();
+      return {residue,rejected:!title};
+    })()`);
+    assert.deepEqual(credit,{residue:0,rejected:true},"Erase all pink type on white paper or leave the entire logo untouched.");
     const styles=await browser.evaluate(`(async()=>{
       const results=[];
       for(const italic of [false,true])for(const bold of [false,true]){

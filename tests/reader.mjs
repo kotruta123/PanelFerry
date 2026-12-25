@@ -310,6 +310,10 @@ assert.equal(merged.regions[2].uncertainBox,true,"A new model-only box must pass
 assert.equal(imageAI.mergePanel(localOCR,imageRegions,"ru").added,0,"Reject English output for Russian.");
 assert.equal(imageAI.mergePanel(localOCR,imageRegions,"ja").added,0,"Reject English output for Japanese.");
 assert.equal(imageAI.mergePanel([], [{...cloudText,text:"¿Esto es una prueba?"}],"en").added,0,"Keep questions as questions.");
+const protectedLine={...localOCR[0],leftAligned:true,field:true,text:"La primera frase. La segunda frase."};
+assert.equal(imageAI.mergePanel([protectedLine],[{...imageRegions[0],text:"Frase.",translated:"Sentence.",confidence:.6}],"en").added,0);
+const correctedVision=imageAI.mergePanel([protectedLine],[{...imageRegions[0],text:protectedLine.text,translated:"The first sentence. The second sentence."}],"en");
+assert.ok(correctedVision.regions[0].leftAligned&&correctedVision.regions[0].field);
 const visionPage={lang:"en",items:[{type:"image",regions:merged.regions.filter(r=>!r.edited)}]};
 const imageEdition=await env.FerryDevice.translate(visionPage,"en","",()=>{},()=>true,()=>true,{engine:"device",cloudVision:true});
 assert.equal(imageEdition.engine,"Context AI image recognition");
@@ -805,6 +809,10 @@ console.log("Horde uses public wait estimates and keeps rejected worker feedback
   assert.equal(requests[1].models.length,2);
   assert.ok(requests[1].models.every(id=>id!==routingCards[1].id));
   assert.equal(requests.length,3,"A recovery request goes to one queue, never a fan-out.");
+  await ranking.translate({from:"en",to:"ru",texts:["Where is the train?"],mode:"fast",repairLimit:16000},new AbortController().signal);
+  assert.ok(deadlines.at(-1)>0&&deadlines.at(-1)<=16000,"Fast limits the initial wait with phone recovery.");
+  await ranking.translate({from:"en",to:"ru",texts:["Where is the train?"],mode:"fast",revision:true,repairLimit:2300},new AbortController().signal);
+  assert.ok(deadlines.at(-1)>0&&deadlines.at(-1)<=2300,"Do not restart the entire timeout on a later repair.");
 }
 // A review can be fluent and still contradict a number. Prefer a
 // complete alternative, preserve the source of each bubble on cache hits.

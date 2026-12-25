@@ -201,6 +201,26 @@ const dims=[];
 const worker=vm.createContext({URL,importScripts(){},self:{location:{href:"https://fixture.invalid/paddle-worker.js"}},
   ort:{env:{wasm:{}},Tensor:class {constructor(_,data,shape){this.data=data;this.dims=shape;}}}});
 vm.runInContext(readFileSync(new URL("../reader/paddle-worker.js",import.meta.url),"utf8"),worker);
+{
+  const rows=[];
+  const W=600,H=950,pixels=new Uint8ClampedArray(W*H*4).fill(255);
+  const add=(x,y,w,text)=>rows.push({text,confidence:.98,box:[x/W,y/H,w/W,30/H]});
+  for(const y of [12,52,92])pixels.fill(0,y*W*4,(y+1)*W*4);
+  add(28,17,95,"받는 사람");add(180,17,81,"이준형");
+  add(28,57,95,"보내는 사람");add(180,57,81,"이주하");
+  for(let i=0;i<4;i++){
+    add(50,150+i*92,350,"오랜만에 편지를 쓴다.");
+    add(51,182+i*92,110,"잘 지내?");
+  }
+  worker.separateFields(rows,pixels,W,H);
+  const found=paddle.regions(rows,W,H);
+  assert.equal(found.filter(r=>r.field).length,4,"Keep separate fields on both sides of the rule.");
+  assert.equal(found.filter(r=>r.nameBadge).length,2,"A sender and recipient are separate names.");
+  assert.equal(found.filter(r=>r.leftAligned).length,4,"Preserve all four paragraphs.");
+  assert.ok(found.slice(-4).every(r=>r.ink.length===2));
+  assert.ok(vm.runInContext('FerryDialogue.promotion("S FOR THANKS READING AND VISITING -MANHWA A - MANHUA MANGA AT")',env));
+  assert.equal(vm.runInContext('FerryDialogue.promotion("Thanks for reading my manga!")',env),false);
+}
 const detector={inputNames:["pixels"],outputNames:["map"],async run({pixels}){
   const [,,h,w]=pixels.dims;
   dims.push([w,h]);

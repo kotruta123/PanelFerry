@@ -2,7 +2,25 @@
   "use strict";
   const ios=window.webkit?.messageHandlers?.panel,pending=new Map(),unavailable=new Map(),readyPairs=new Set();
   let serial=0,worker=null,workerTask=null,idle;const id=()=>String(++serial);
-  window.panelDeviceReply=r=>{const p=pending.get(r.id);if(p){clearInterval(p.timer);pending.delete(r.id);p.resolve(r);}};
+  const deadlines=new Map();
+  window.panelChapterDeadline=event=>deadlines.get(event?.id)?.();
+  function deadline(callback,ms){
+    // Keep the browser timer as a fallback if a foreground service has
+    // stopped or a non-Android build is running. First delivery wins.
+    const key=id();
+    const native=typeof window.PanelHost?.chapterDeadline==="function"&&ms>0&&ms<=240000;
+    const cancel=()=>{
+      if(!deadlines.delete(key))return;
+      clearTimeout(timer);
+      if(native)try{window.PanelHost.chapterDeadline(+key,0);}catch{}
+    };
+    const fire=()=>{if(deadlines.has(key)){cancel();callback();}};
+    const timer=setTimeout(fire,ms);
+    deadlines.set(key,fire);
+    if(native)try{window.PanelHost.chapterDeadline(+key,Math.ceil(ms));}catch{}
+    return cancel;
+  }
+  window.panelDeviceReply=r=>{const p=pending.get(r.id);if(p){p.cancel();pending.delete(r.id);p.resolve(r);}};
   const browser=typeof FerryWeb!=="undefined"&&FerryWeb.web?FerryWeb:null;
   let browserPair;
   function prepareBrowser(from,to){
@@ -32,14 +50,15 @@
       // Background chapter work must be able to recover from a missing
       // bridge response. Do not count hidden time spent in a user dialog.
       const processing=!ios&&!!window.PanelHost&&(["vision","compact","ocr","identify","translate"].includes(kind)||
-        kind==="cloud"&&payload.op==="translate");
+        kind==="cloud"&&payload.op==="translate"||kind==="account"&&!!window.panelPauseTranslation);
       const clock=()=>globalThis.performance?.now?.()??Date.now();
       let left=wait,at=clock();
-      const timer=setInterval(()=>{const now=clock(),delta=Math.max(0,now-at);at=now;
+      const native=processing&&typeof window.PanelHost.chapterDeadline==="function";
+      const timer=native?deadline(()=>window.panelDeviceReply({id:key,timeout:true}),wait):setInterval(()=>{const now=clock(),delta=Math.max(0,now-at);at=now;
         if(processing||!document.hidden&&delta<5000&&!(kind==="cloud"&&payload.op==="configure"))left-=delta;
         if(left<=0)window.panelDeviceReply({id:key,timeout:true});
       },1000);
-      pending.set(key,{resolve,timer});const message={...payload,id:key};
+      pending.set(key,{resolve,cancel:native?timer:()=>clearInterval(timer)});const message={...payload,id:key};
       try{if(ios)ios.postMessage({kind,...message});else if(window.PanelHost?.[kind])window.PanelHost[kind](JSON.stringify(message));else window.panelDeviceReply({id:key});}
       catch{window.panelDeviceReply({id:key});}
     });
@@ -382,13 +401,20 @@
   // An optional second reading with the same phone packs. A compact
   // decoder can skip one of two sentences or mistake display lettering
   // for a name. Keep the whole utterance as the primary draft.
-  async function checkLocal(batch,values,from,to,check){
+  async function checkLocal(batch,values,from,to,check,adaptive=false){
     const variants=new Map(),parts=new Set();
     for(const [i,job] of batch.entries()){
       const source=job.localText;
       if(!job.dialogue||source.length>240||source.length<2)continue;
-      let chunks=source.split(/(?<=[。！？!?])\s*(?=[\p{L}¡¿])|(?<=[\p{Ll}]{2}\.)\s+(?=[\p{Lu}¡¿])/u);
+      let chunks=source.split(/(?<=[。！？!?])\s*(?=[\p{L}¡¿])|(?<=[\p{Ll}]{2}\.)\s+(?=[\p{Lu}¡¿])|(?<=[가-힣]\.)(?:\s+)(?=[가-힣])/u);
       if(chunks.length>4||chunks.some(s=>!/\p{L}/u.test(s)))continue;
+      // Adaptive uses a second decode only for rejected drafts, lost
+      // sentence boundaries and likely omissions. No back-translation.
+      if(adaptive){
+        const draft=translatedText(values[i],job,to);
+        const ends=draft?.match(/[.!?。！？]+(?=\s|$|[\p{L}])/gu)?.length||0;
+        if(usable(draft,job,to)&&(chunks.length===1||ends>=chunks.length))continue;
+      }
       if(chunks.length===1){
         const plain=source.replace(/^[…\s]+|[…~～〜]+$/gu,"").trim();
         if(!plain)continue;
@@ -426,7 +452,7 @@
       if(segments.length>1&&segments.some(s=>key(s)===key(primary))){
         result[i]=other;continue;
       }
-      if(key(job.localText).length<4||from==="zh-Hant")continue;
+      if(adaptive||key(job.localText).length<4||from==="zh-Hant")continue;
       alternatives.set(i,[primary,other]);reverse.add(primary);reverse.add(other);
     }
     // Back-translation is a tie breaker, never a quality percentage.
@@ -502,7 +528,7 @@
     const contextAvailable=(ai||options.cloudVision)&&typeof FerryCloudAI!=="undefined"&&FerryCloudAI.available();
     const rescue=onlineOnly&&compact&&options.finishOffline===true;
     const assisted=ai&&!onlineOnly;
-    const checked=compact&&!cloud&&options.localMode==="checked";
+    const checked=compact&&!cloud&&["checked","adaptive"].includes(options.localMode);
     let session=null,offlineReason="";
     const check=()=>{
       if(session?.aborted)throw Error("Sign in again to use online AI.");
@@ -593,7 +619,9 @@
         const sound=typeof FerryHorde!=="undefined"&&FerryHorde.soundEffect(rec.text,to,drawn,rec.graphic,effects);
         if(drawn)effects.push(rec.text);
         const name=!drawn&&rec.nameBadge&&typeof FerryHorde!=="undefined"&&FerryHorde.badgeName?.(rec,to);
-        const local=name||sound||(!cloud&&!drawn&&FerryDialogue.localReply(rec.text,sourceOf(rec),to,previous.get(rec),rec))||
+        const field=rec.field&&sourceOf(rec)==="ko"&&rec.confidence>=.9&&typeof FerryHorde!=="undefined"&&
+          FerryHorde.fieldLabel?.(rec.text,to);
+        const local=field||name||sound||(!cloud&&!drawn&&FerryDialogue.localReply(rec.text,sourceOf(rec),to,previous.get(rec),rec))||
           (!cloud&&scenes.has(rec)&&typeof FerryHorde!=="undefined"&&FerryHorde.localDialogue?.(rec.text,to,scenes.get(rec)));
         if(local){
           if(community&&!drawn)reactions.push(rec.text);
@@ -688,7 +716,7 @@
           }
         }
         const localText=FerryDialogue.localInput(text,e.from,dialogue?previous.get(e.rec):"");
-        const localKey=JSON.stringify(["pf30",checked&&dialogue?"checked":compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,localText,...(e.voice?[e.voice]:[])]);
+        const localKey=JSON.stringify(["pf30",checked&&dialogue?options.localMode:compact?"compact":fallbackOnly?"portable":"local",quality,dialogue,e.from,to,localText,...(e.voice?[e.voice]:[])]);
         // Identical lines in the same scene can have different speakers or referents.
         const key=community?JSON.stringify(["pf29","horde-v17",hordeMode,dialogue,e.from,to,context,position,text]):
           ai?JSON.stringify(["pf29","context-ai-v11",dialogue,e.from,to,context,indexed?position:null,text]):
@@ -742,7 +770,7 @@
     // A translated heading, a second language, or a single local fallback
     // can still be pending. Publish only validated complete bubbles meanwhile.
     function previewReady(){
-      if(!options.preview||!ai||community||done>=entries.length)return;
+      if(!options.preview||!ai||done>=entries.length)return;
       let changed=false;
       for(const [rec,refs] of links){
         if(!speech.has(rec)||!refs.length||!refs.every(job=>job.value))continue;
@@ -809,19 +837,32 @@
             // Retry missing keys in smaller sets. Limit the final pass to
             // isolated failures instead of fanning out a failed whole batch.
             const firstLimit=hordeMode==="all"&&aiReady?8:FerryHorde.maxLines;
-            for(const limit of [firstLimit,6,3,1]){
+            // Keep the first online pass intact. With a phone fallback,
+            // bound all repair requests in a scene together, so five bad
+            // lines cannot each hold the next panel for a full timeout.
+            let repairUntil=0;
+            const budget=hordeMode==="fast"?12000:hordeMode==="standard"?28000:36000;
+            repairs:for(const limit of [firstLimit,6,3,1]){
               const missing=pendingJobs();
-              if(!missing.length||limit===1&&missing.length>3)break;
+              if(!missing.length||limit===1&&(missing.length>3||rescue&&hordeMode==="fast"))break;
               // If the worker truncated an entire large reply, two half
               // batches usually suffice. Skip this pass for individual gaps.
               if(limit===6&&missing.length<8)continue;
               if(limit===3&&missing.length===1&&hordeMode==="all")continue;
               const revision=limit<firstLimit;
               for(const batch of cloudBatches(missing,true,true,limit)){
+                // Do not spend the full slow-queue timeout in Fast when
+                // the reader explicitly selected a phone fallback.
+                let repairLimit=rescue&&!revision&&hordeMode==="fast"?16000:undefined;
+                if(rescue&&revision){
+                  repairUntil||=Date.now()+budget;
+                  repairLimit=repairUntil-Date.now();
+                  if(repairLimit<1200||FerryHorde.retryDelay?.()>repairLimit)break repairs;
+                }
                 check();progress(revision?"Checking untranslated lines":"Translating with AI Horde",done,entries.length);
                 const request={from,to,context,dialogue:batch[0].dialogue,texts:batch.map(j=>j.text),
                   chapterKey:options.chapterKey,positions:batch.map(j=>j.position),captions:batch.map(j=>j.caption),
-                  mode:hordeMode,revision,finalPass:limit===1,recovery:!!options.retrying};
+                  mode:hordeMode,revision,repairLimit,finalPass:limit===1,recovery:!!options.retrying};
                 const result=await FerryHorde.translate(request,controller.signal,seconds=>
                   progress("AI Horde is busy · retrying in "+seconds+"s",done,entries.length),
                   (values,sameModel)=>{
@@ -884,12 +925,15 @@
                 if(reviewed)engines.add("AI Horde review");
                 const save=!["team","all"].includes(hordeMode)||!request.dialogue||reviewed===batch.length||result.agreement;
                 await accept(batch,result.texts,aiName,save?"key":null);
+                // A failed batch may contain several independent halves.
+                // Give each half its first repair within the time budget.
+                if(rescue&&revision&&hordeMode==="fast"&&batch.every(job=>!job.value))break repairs;
               }
             }
           }catch(error){
             check();
             if(!rescue||controller.signal.aborted||!session||
-               !/busy|retry remaining|connection|took too long|unavailable/iu.test(error.message))throw error;
+               !/busy|retry remaining|connection|fetch failed|network|took too long|unavailable/iu.test(error.message))throw error;
             reason=error.message;
           }finally{if(communityRequest===controller)communityRequest=null;}
         }else if(offlineReason)reason=offlineReason;
@@ -977,7 +1021,7 @@
             if(valid(r.texts,texts.length)){
               readyPairs.add(pairId);
               const values=expand(r.texts);
-              await accept(batch,checked?await checkLocal(batch,values,from,to,check):values,"On-device translation","localKey");
+              await accept(batch,checked?await checkLocal(batch,values,from,to,check,options.localMode==="adaptive"):values,"On-device translation","localKey");
             }else break;
           }
         }
@@ -1087,7 +1131,7 @@
     get nativeOCR(){return typeof window.PanelHost?.vision==="function";},
     get identify(){return !!ios||typeof window.PanelHost?.identify==="function";},
     get compact(){return typeof window.PanelHost?.compact==="function";},
-    call,open,translate,cancel,installed,usableDialogue,prepareBrowser,contextReady,
+    call,deadline,open,translate,cancel,installed,usableDialogue,prepareBrowser,contextReady,
     retryDelay:engine=>engine==="ai"&&contextAIWait&&!contextAIWait.session?.aborted?
       Math.max(0,contextAIWait.until-Date.now()):0,
     resetDeepL:()=>deeplWait.clear(),remove:async pair=>{cancel();stopWorker();await deletePack(pair);}};

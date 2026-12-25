@@ -65,7 +65,7 @@
   prefs.notifyUpdates??="off";
   prefs.notifyReady??="off";
   prefs.engine=translationEngine(prefs.engine);
-  prefs.localMode=prefs.localMode==="checked"?"checked":"fast";
+  prefs.localMode=["adaptive","checked"].includes(prefs.localMode)?prefs.localMode:"fast";
   prefs.finishOffline=prefs.finishOffline==="off"?"off":"on";
   if(!["fast","team","all"].includes(prefs.hordeMode))prefs.hordeMode="standard";
   delete prefs.deepLDefault;
@@ -598,12 +598,12 @@
     const engines=[["device","On-device"],["portable","Offline language packs"],["horde","AI translation"]];
     if(contextReady())engines.push(["ai","Cloud AI"]);
     const guide='<div class="engine-guide"><strong>Recommended for manga dialogue</strong>'+
-      '<span>Choose AI translation → Standard for everyday reading. Use Multiple AI checks for difficult scenes or Fast for shorter waits.</span></div>';
+      '<span>Start with Standard for dialogue. Use Multiple AI checks for difficult scenes. For the shortest wait, use On-device → Fast.</span></div>';
     const online=["ai","horde"].includes(selectedEngine());
     const local=FerryDevice.compact&&!online&&selectedEngine()==="device"&&!cloudFirst()?
       '<div class="engine-local"><strong>Offline dialogue</strong>'+
-      picker("localMode",[["fast","Fast"],["checked","Double-check"]])+
-      '<span>'+(prefs.localMode==="checked"?"Compares alternate readings of tricky dialogue on your phone. Takes longer. No chapter limit.":"Fastest after the first language download. No chapter limit.")+'</span></div>':"";
+      picker("localMode",[["fast","Fast"],["adaptive","Adaptive"],["checked","Double-check"]])+
+      '<span>'+(prefs.localMode==="adaptive"?"Rechecks missing sentences on your phone. No chapter limit.":prefs.localMode==="checked"?"Compares alternate readings of tricky dialogue on your phone. Takes longer. No chapter limit.":"Fastest after the first language download. No chapter limit.")+'</span></div>':"";
     const recovery=online&&FerryDevice.compact?
       '<div class="engine-local"><strong>When AI misses a line</strong>'+
       picker("finishOffline",[["on","Finish on device"],["off","Keep original"]])+
@@ -615,7 +615,7 @@
     if(selectedEngine()!=="horde")return tabs+(screen==="choose"&&!canUseCloud()?sharing:"");
     const help={
       standard:"AI Horde uses nearby dialogue and avoids workers that returned unusable lines. Tap a translation to see its model.",
-      fast:"Sends one request to the first available compatible model. Queue times vary.",
+      fast:"Uses the first available compatible model. Finish on device limits the wait for missing lines.",
       team:"A second online model checks the draft against the original when available. This takes longer.",
       all:"AI and Cloud AI draft in parallel. Another available model checks disagreements. Cloud AI needs a verified email and available quota."
     };
@@ -1472,11 +1472,14 @@
     }
     if(options.engine==="horde"&&prefs.hordeMode!=="standard")options.hordeMode=prefs.hordeMode;
     if(FerryDevice.compact){
-      if(options.engine==="device"&&!cloudFirst()&&prefs.localMode==="checked")options.localMode="checked";
+      if(options.engine==="device"&&!cloudFirst()&&prefs.localMode!=="fast")options.localMode=prefs.localMode;
       if(["horde","ai"].includes(options.engine)&&prefs.finishOffline==="on")options.finishOffline=true;
     }
     if(cloudFirst())options.contextAI=true;
-    if((["team","all"].includes(options.hordeMode)||!["portable","horde"].includes(options.engine))&&visionEnabled())options.cloudVision=true;
+    // Image review is a separate, per-account opt-in. Honour it in
+    // Standard and Fast too. Artwork is sent only to the cloud vision
+    // endpoint. The community text service never receives image bytes.
+    if(options.engine!=="portable"&&visionEnabled())options.cloudVision=true;
     if(notes?.trim()&&(options.contextAI||["ai","horde"].includes(options.engine)))options.translationNotes=notes.trim().slice(0,320);
     return options;
   }
